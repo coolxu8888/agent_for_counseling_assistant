@@ -1,19 +1,21 @@
 # 咨询师助理 Agent
 
-当前产品由两个表面组成：`ios-app/` 是面向咨询师的原生 iOS 客户端，也是唯一 App Store 应用根目录；`web-workbench/` 与 `scripts/web_workbench.py` 组成保留的独立托管 Web/API 产品。产品阶段为 `App Store Release Candidate`，首个公开版本为 `1.0.0 (1)`。Web 服务及其服务端能力不会进入 iOS 包。
+当前优先开发 **Web 端咨询师产品**：`web-workbench/` 与 `scripts/web_workbench.py` 组成独立的 Web/API 单服务。当前阶段为“Web 首发开发中”，不是功能齐全或已完成生产上线。`ios-app/` 的原生客户端代码与方案保留，暂停开发和上架工作。
 
-文件名、路径、schema 或 API 中的 `v0.1` / `0.1.0` / `MVP` 仅为历史兼容标识，不代表当前产品阶段或能力版本。版本与目录边界以 [`docs/product-editions-and-directory-contract.md`](docs/product-editions-and-directory-contract.md) 为准，当前迭代状态以 [`docs/product-loop-state.md`](docs/product-loop-state.md) 为准。
+开发主干为本地 `main`。方向、优先级和当前状态统一以 [当前权威方案](docs/product-loop-state.md) 为准；交互按 [Web 界面设计](docs/superpowers/specs/2026-07-28-web-agent-rehearsal-ui-design.md) 推进。聊天式工作台、可编辑文档区、智能续写和个案进展时间线尚未全部实现，不能把方案当作交付。
+
+文件名、路径、schema 或 API 中的 `v0.1` / `0.1.0` / `MVP` 仅为历史兼容标识。版本与目录边界以 [目录契约](docs/product-editions-and-directory-contract.md) 为准；iOS 的 `1.0.0 (1)` 仅是保留的工程配置，不代表发布就绪。
 
 > 安全提示：仅使用去标识化材料；所有模型输出都必须由具备相应资质的专业人员人工复核，不能替代诊断、风险评估、危机处置或临床决策。
 
 ## 产品目录
 
-| 目录 | 定位 | 是否进入 App Store 包 |
+| 目录 | 当前定位 | 是否进入恢复后的 App Store 包 |
 |---|---|---|
-| `ios-app/` | 原生 SwiftUI 主产品、iOS 测试与上架元数据 | 是，且仅限该 target 声明的资源 |
+| `ios-app/` | 暂停的原生 SwiftUI 原型、测试与上架元数据 | 是，且仅限该 target 声明的资源 |
 | `scripts/` | 共享后端、Agent、RAG、评测与独立 Web/API host | 否 |
-| `web-workbench/` | 保留的托管 Web 产品前端 | 否 |
-| `render.yaml` | 独立 Web 服务的 Render 部署定义 | 否 |
+| `web-workbench/` | 当前优先开发的 Web 产品前端 | 否 |
+| `render.yaml` | 保留的单服务 Render 部署参考，不代表已落实中国大陆部署 | 否 |
 | `rag/`、`eval-*` | 服务端知识与工程评测 | 否 |
 
 ## 本地 Web 运行
@@ -26,9 +28,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-web-workbench.ps
 
 默认地址：`http://127.0.0.1:8765`
 
-## Native iOS App
+## iOS（保留并暂停）
 
-iOS 工程、XcodeGen 生成方式、签名占位配置与完整移动端 API 合同见 [`ios-app/README.md`](ios-app/README.md)。本地可先运行包边界检查：
+iOS 的已有能力、缺口与恢复条件见 [暂停方案](docs/ios-paused-plan.md)。工程与移动 API 合同见 [`ios-app/README.md`](ios-app/README.md)。保留源码及共享 `/api/mobile/v1`，不把原生上架作为当前 Web 的完成门槛。包边界仍可独立检查：
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File ios-app\scripts\validate-package-boundary.ps1
@@ -36,7 +38,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ios-app\scripts\validate-pac
 
 原生客户端通过 `/api/mobile/v1` 使用 bearer session 调用登录、会话、个案、Agent 运行、历史重开和受控产物下载接口；workspace token 存储在 iOS Keychain，模型供应商密钥始终留在服务端。
 
-真正的 App Store readiness 必须在 macOS/Xcode 环境完成生成、编译、单元/UI 测试、模拟器与设备验收、签名归档、TestFlight 和 App Store Connect 校验。
+用户明确恢复 iOS 后，再在 macOS/Xcode 环境进行生成、编译、单元/UI 测试、模拟器与设备验收、签名归档、TestFlight 和 App Store Connect 校验；目前这些原生发布验证尚未完成。
 
 ## W1–W6 完成度
 
@@ -46,11 +48,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ios-app\scripts\validate-pac
 python scripts/workflow_completion.py --check
 ```
 
-## Render Web
+## Web 部署状态
 
-Render 只部署一个服务：`counselor-agent-web`。
+首发目标为中国大陆服务与存储，实际服务器、域名、持久存储与恢复验收尚待落实。本次主线统一没有推送或部署。
 
-规范生产地址：`https://counselor-agent-web.onrender.com`
+现有 `render.yaml` 只声明 `counselor-agent-web`。现有代码合同中的参考地址为 `https://counselor-agent-web.onrender.com`，不是已完成验收的中国大陆生产地址；W1–W6 托管证据仍标记为过期、待重验。下列命令保留用于该参考环境，实际首发需替换目标地址并重新验收。
 
 > 存储警告：当前服务把上传文件、运行历史和生成产物保存在实例本地文件系统；实例重建、迁移或清理可能导致数据丢失，`WORKBENCH_RETENTION_DAYS` 只是清理窗口，不是持久性或备份保证。运营方必须按保留策略定期导出/备份；进入真实试点或生产前，应迁移到具备访问控制、备份和恢复能力的持久存储。即使在试用环境，也只应处理去标识化材料。
 
@@ -89,6 +91,8 @@ python scripts/hosted_smoke.py --base-url https://counselor-agent-web.onrender.c
 - `DEEPSEEK_BASE_URL`
 - `DEEPSEEK_MODEL`
 - `DEEPSEEK_TIMEOUT_SECONDS`
+
+首发按“管理员创建或邀请账号”配置并验收，不开放自由注册。`WORKBENCH_ALLOW_SIGNUP` 与 `WORKBENCH_SIGNUP_INVITE_CODE` 是现有配置入口，不代表完整管理员后台已完成；不得无邀请码直接开放注册。邮箱验证、二次验证和手机号/微信接入不作为当前前置功能。
 
 ## 运行时 Prompt 清单
 
