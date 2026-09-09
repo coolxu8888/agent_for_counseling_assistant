@@ -1,0 +1,42 @@
+# Web task E 交接（2026-09-09）
+
+## 交付范围
+
+本任务只做本地基线核查、独立合成验收和中国大陆部署/恢复准备；没有部署、购买资源、修改业务入口、修改共享测试、调用真实 DeepSeek 或更新 `workflow-completion.json`。
+
+当前 worktree 为应用管理的独立 detached worktree，起点是干净的 `16d476d186de1d0ce55e7232f00e6ddc08cc79e1`，已包含分工要求的 `d37e0ab`，没有执行 merge。
+
+## 文件与提交
+
+- `scripts/test_web_release_acceptance.py`：独立门禁脚本。每次把服务 SQLite、上传、运行和日志根目录重定向到临时目录；`--mode baseline` 检查既有切片，`--mode release --json` 将新功能未接通和目标环境未验明确输出为 `MISSING/UNVERIFIED`，非零退出。
+- `docs/web-release-readiness-2026-09-09.md`：权威验收场景矩阵、实测证据、依赖缺口，以及大陆服务器/HTTPS/受控账号/监测/一致性备份/独立恢复/回滚清单。
+- 本交接文件：协调任务接入说明和未完成依赖。
+
+提交由本任务产生，最终 commit hash 在提交后回报；只包含上述三个文件，不包含临时数据、上传物、运行目录或密钥。
+
+## 实测命令与结果
+
+环境：`PYTHONPATH=scripts`、`NO_PROXY=127.0.0.1,localhost,::1`、`DEEPSEEK_API_KEY=''`；均在本 worktree 执行。
+
+1. `python -m unittest discover -s scripts -p 'test_*.py'`（Codex Python runtime）：`517` 项，`125.020s`，`OK`。
+2. `node scripts/test_web_workbench_frontend.mjs`：`web-workbench frontend DOM contract: PASS`。
+3. `python scripts/workflow_completion.py --check`：退出 `0`；未改动统一完成矩阵，hosted 仍为待重验/过期。
+4. `python -m unittest scripts.test_web_release_acceptance -v`：`2` 项，`OK`。
+5. `python scripts/test_web_release_acceptance.py --mode baseline`：退出 `1`，`PASS=3, FAIL=1`。失败是实测的桌面 `/api/run` 和 `/api/upload` 接受外账号 `case_id`（均返回 `200`），不是跳过测试。
+6. `python scripts/test_web_release_acceptance.py --mode release --json`：`$LASTEXITCODE=2`，`PASS=3, FAIL=1, MISSING=5, UNVERIFIED=2`。
+7. `git diff --check`：退出 `0`。
+
+脚本中的模型、账号、个案、上传和文件均为合成数据；超时测试的 `synthetic provider timeout` 只用于验证脱敏，不是真实供应商错误。
+
+## 协调任务接入顺序
+
+- 先请 C 修复并补测试：桌面 `/api/run`、`/api/upload` 在绑定 `case_id` 前必须由服务端确认当前用户拥有该个案；同一边界要覆盖文档读写、历史、导出和下载。修复后重新运行 `--mode baseline`，期望 `FAIL=0`。
+- B 交付 `docs/contracts/web-document-contract-2026-09-09.md`、`web-workbench/document-editor.js`、`scripts/workbench_documents.py` 及其测试后，A/C 完成 HTTP/前端接线；E 再把文档保存、revision 冲突、重生成覆盖确认、下载和历史恢复走一遍。
+- A 交付聊天式工作台和续写模块后，E 重新验证材料保留/重试、中文 `compositionstart/compositionend`、Tab/Esc、取消/过期响应和无诊断 UI；当前静态页面仍有 `jsonPane`、`checksPane`、`dryRunToggle`。
+- C 的 usage 标准化、单一个案脱敏 JSON/CSV 导出和受控账号生命周期完成后，再消除脚本对应 `MISSING`；普通用户响应不得带诊断数据。
+- A/B/C 合并结果稳定后，协调任务安排一次真实 DeepSeek 合成材料冒烟和浏览器验收；本任务本轮没有重复付费调用。
+- 目标云资源、域名、HTTPS 证书、模型数据处理区域和监测端点确定并获准后，按报告中的生产备份/独立空目录恢复清单执行；在此之前保留 `UNVERIFIED`，不改 Render 证据。
+
+## 已知风险
+
+当前已有基线的跨账号绑定缺口是发布阻断项。Render 单服务配置、工作区本地 SQLite/文件和现有 hosted smoke 不证明中国大陆生产持久性或恢复能力。报告明确区分“文件/SQLite 存储位置”和“服务调用 DeepSeek 的模型处理数据流”，没有新增法律或条款结论。
