@@ -6,7 +6,7 @@
 
 iOS 是保留且暂停开发的原生客户端原型，不是当前交付主线，也未达到 Release Candidate 或 App Store 就绪状态。`1.0.0 (1)` 仅保留为现有工程版本配置。
 
-当前优先开发 Web，本地统一目标分支为 `main`。产品方向与目录边界以 [`product-loop-state.md`](product-loop-state.md) 和 [`product-editions-and-directory-contract.md`](product-editions-and-directory-contract.md) 为准。本方案保留已有工作和缺口，不安排暂停期间的 iOS 开发。
+当前优先开发 Web，本地统一目标分支为 `main`。产品方向与目录边界以 [`web-product-authority.md`](web-product-authority.md) 和 [`product-editions-and-directory-contract.md`](product-editions-and-directory-contract.md) 为准。本方案保留已有工作和缺口，不安排暂停期间的 iOS 开发；Loop Engineering 的 `product-loop-state.md` 暂存。
 
 ## 保留范围与历史基线
 

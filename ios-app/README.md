@@ -2,7 +2,7 @@
 
 `ios-app/` 是保留且暂停开发的原生客户端原型。当前开发主线是 Web，本地统一目标分支为 `main`；只有用户明确要求重启 iOS 后，才恢复原生功能开发与上架验收。
 
-产品方向以 [`docs/product-loop-state.md`](../docs/product-loop-state.md) 和 [`docs/product-editions-and-directory-contract.md`](../docs/product-editions-and-directory-contract.md) 为准。保留范围、未完成事项和恢复条件见 [`docs/ios-paused-plan.md`](../docs/ios-paused-plan.md)。
+产品方向以 [`docs/web-product-authority.md`](../docs/web-product-authority.md) 和 [`docs/product-editions-and-directory-contract.md`](../docs/product-editions-and-directory-contract.md) 为准。Loop Engineering 的 [`docs/product-loop-state.md`](../docs/product-loop-state.md) 暂存。保留范围、未完成事项和恢复条件见 [`docs/ios-paused-plan.md`](../docs/ios-paused-plan.md)。
 
 ## 保留的工程配置
 

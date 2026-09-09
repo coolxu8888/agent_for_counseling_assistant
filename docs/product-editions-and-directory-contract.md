@@ -2,7 +2,7 @@
 
 Last updated: 2026-09-08
 
-本文件约束产品阶段、版本语义和目录边界。当前方向与任务顺序以 [当前权威方案](product-loop-state.md) 为准。
+本文件约束产品阶段、版本语义和目录边界。当前方向与任务顺序以 [Web 产品唯一权威方案](web-product-authority.md) 为准；Loop Engineering 的 `product-loop-state.md` 暂存，不作为执行规则。
 
 ## Product Direction
 
@@ -87,9 +87,10 @@ No model-provider secret is stored in the app. Server responses must remain revi
 
 When documents conflict, use this order:
 
-1. `docs/product-loop-state.md` for current work and next priority.
+1. `docs/web-product-authority.md` for current Web work, UI scope, and next priority.
 2. This file for product/version/directory boundaries.
 3. 活动 Web 界面设计及 2026-09-03 补充描述预期交互；当前 API schemas 和可执行测试证明实际实现，不以设计存在代替交付。
 4. `workflow-completion.json` 是 W1–W6 验收状态事实源，不以旧运行日志覆盖。
 5. `docs/ios-paused-plan.md` 为 iOS 恢复安排，须用户明确恢复。
-6. 历史迭代记录、旧 W1–W6 plans/specs、`v0.1`/MVP 文档和证据只供追溯，不授权恢复旧优先级。
+6. `docs/product-loop-state.md` 是暂存的 Loop Engineering 历史方案，不执行其中规则。
+7. 历史迭代记录、旧 W1–W6 plans/specs、`v0.1`/MVP 文档和证据只供追溯，不授权恢复旧优先级。

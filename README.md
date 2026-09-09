@@ -2,7 +2,7 @@
 
 当前优先开发 **Web 端咨询师产品**：`web-workbench/` 与 `scripts/web_workbench.py` 组成独立的 Web/API 单服务。当前阶段为“Web 首发开发中”，不是功能齐全或已完成生产上线。`ios-app/` 的原生客户端代码与方案保留，暂停开发和上架工作。
 
-开发主干为本地 `main`。方向、优先级和当前状态统一以 [当前权威方案](docs/product-loop-state.md) 为准；交互按 [Web 界面设计](docs/superpowers/specs/2026-07-28-web-agent-rehearsal-ui-design.md) 推进。聊天式工作台、可编辑文档区、智能续写和个案进展时间线尚未全部实现，不能把方案当作交付。
+开发主干为本地 `main`。方向、优先级和当前状态统一以 [Web 产品唯一权威方案](docs/web-product-authority.md) 为准；交互按 [Web 界面设计](docs/superpowers/specs/2026-07-28-web-agent-rehearsal-ui-design.md) 推进。Loop Engineering 方案暂存，不作为执行规则。聊天式工作台、可编辑文档区、智能续写和个案进展时间线尚未全部实现，不能把方案当作交付。
 
 文件名、路径、schema 或 API 中的 `v0.1` / `0.1.0` / `MVP` 仅为历史兼容标识。版本与目录边界以 [目录契约](docs/product-editions-and-directory-contract.md) 为准；iOS 的 `1.0.0 (1)` 仅是保留的工程配置，不代表发布就绪。
 
@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ios-app\scripts\validate-pac
 
 ## W1–W6 完成度
 
-`workflow-completion.json` 是 W1–W6 五道验收门的机器可读事实源；可读矩阵位于 [`docs/product-loop-state.md`](docs/product-loop-state.md#w1-w6-unified-completion-matrix)。运行以下命令检查状态文件和进度文档是否一致：
+`workflow-completion.json` 是 W1–W6 五道验收门的机器可读事实源；可读矩阵位于 [`docs/web-product-authority.md`](docs/web-product-authority.md#w1-w6-unified-completion-matrix)。Loop Engineering 的 [`product-loop-state.md`](docs/product-loop-state.md) 暂存，不作为当前开发规则。运行以下命令检查状态文件和进度文档是否一致：
 
 ```powershell
 python scripts/workflow_completion.py --check

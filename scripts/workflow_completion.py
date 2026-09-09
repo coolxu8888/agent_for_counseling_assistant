@@ -220,7 +220,7 @@ def _parser() -> argparse.ArgumentParser:
     repo_root = Path(__file__).resolve().parents[1]
     parser.add_argument("--matrix", type=Path, default=repo_root / "workflow-completion.json")
     parser.add_argument(
-        "--document", type=Path, default=repo_root / "docs" / "product-loop-state.md"
+        "--document", type=Path, default=repo_root / "docs" / "web-product-authority.md"
     )
     return parser
 
