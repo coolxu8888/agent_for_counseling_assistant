@@ -15,367 +15,79 @@
 
     <section id="introOverlay" class="intro-overlay" aria-label="Product introduction">
       <div class="intro-water">
-        <div class="intro-orb">
-          <img src="/agent-icon.png" alt="" />
-        </div>
+        <div class="intro-orb"><img src="/agent-icon.png" alt="" /></div>
         <div class="intro-copy">
           <span data-i18n="intro.badge">Counselor Assistant</span>
           <h1 data-i18n="intro.title">一次粘贴咨询材料，剩下交给工作台自动分流。</h1>
-          <p data-i18n="intro.body">
-            这个产品可以准备首访信息收集提纲、整理已完成的初访记录、组织生物心理社会背景、生成咨询记录、输出理论取向个案概念化，并在可见的隐私与审阅边界下完成 Word 模板填充。
-          </p>
+          <p data-i18n="intro.body">这个产品可以准备首访信息收集提纲、整理已完成的初访记录、组织生物心理社会背景、生成咨询记录、输出理论取向个案概念化，并在可见的隐私与审阅边界下完成 Word 模板填充。</p>
         </div>
         <div class="demo-sphere" aria-hidden="true">
           <div class="demo-roll">
-            <span data-i18n="intro.roll.w1">首访准备</span>
-            <span data-i18n="intro.roll.w2">个案背景整理（BPS）</span>
-            <span data-i18n="intro.roll.w3">咨询记录生成</span>
-            <span data-i18n="intro.roll.w4">CBT 个案概念化</span>
-            <span data-i18n="intro.roll.w5">下次会谈计划</span>
-            <span data-i18n="intro.roll.w6">多次会谈路线图</span>
-            <span data-i18n="intro.roll.risk">风险边界提醒</span>
-            <span data-i18n="intro.roll.upload">Word 模板上传</span>
-            <span data-i18n="intro.roll.scan">模板槽位扫描</span>
-            <span data-i18n="intro.roll.history">运行历史与导出</span>
-            <span data-i18n="intro.roll.gov">工作台治理</span>
+            <span data-i18n="intro.roll.w1">首访准备</span><span data-i18n="intro.roll.w2">个案背景整理（BPS）</span><span data-i18n="intro.roll.w3">咨询记录生成</span><span data-i18n="intro.roll.w4">CBT 个案概念化</span><span data-i18n="intro.roll.w5">下次会谈计划</span><span data-i18n="intro.roll.w6">多次会谈路线图</span><span data-i18n="intro.roll.risk">风险边界提醒</span><span data-i18n="intro.roll.upload">Word 模板上传</span><span data-i18n="intro.roll.scan">模板槽位扫描</span><span data-i18n="intro.roll.history">运行历史与导出</span><span data-i18n="intro.roll.gov">工作台治理</span>
           </div>
         </div>
-        <div class="intro-actions">
-          <button id="startLoginButton" class="liquid-button primary-button" type="button" data-i18n="intro.open">进入工作台</button>
-          <button id="skipIntroButton" class="ghost-button" type="button" data-i18n="intro.skip">跳过介绍</button>
-        </div>
+        <div class="intro-actions"><button id="startLoginButton" class="liquid-button primary-button" type="button" data-i18n="intro.open">进入工作台</button><button id="skipIntroButton" class="ghost-button" type="button" data-i18n="intro.skip">跳过介绍</button></div>
       </div>
     </section>
 
     <section id="loginOverlay" class="login-overlay" aria-label="登录">
       <form id="loginForm" class="login-drop">
-        <div class="drop-mark">
-          <img src="/agent-icon.png" alt="" />
-        </div>
-        <div class="login-copy">
-          <span class="login-kicker" data-i18n="login.kicker">中文优先</span>
-          <h1 data-i18n="login.title">咨询师工作台登录</h1>
-          <p data-i18n="login.body">
-            先用去标识化材料做验证。默认测试账号可直接进入，后续再替换为正式工作台账户。
-          </p>
-        </div>
-        <div id="loginCredentialHint" class="login-credential-hint">
-          <strong data-i18n="login.demo.label">测试账号</strong>
-          <span data-i18n="login.demo.value">demo / demo123</span>
-        </div>
-        <div id="authModeSwitch" class="auth-segment">
-          <button id="authModeLogin" class="ghost-button" type="button">登录</button>
-          <button id="authModeSignup" class="ghost-button" type="button" hidden>创建工作台</button>
-        </div>
-        <label>
-          <span data-i18n="login.username">用户名</span>
-          <input id="loginUsername" type="text" autocomplete="username" placeholder="输入用户名" data-i18n-placeholder="login.usernamePlaceholder" />
-        </label>
-        <label>
-          <span data-i18n="login.password">密码</span>
-          <input id="loginPassword" type="password" autocomplete="current-password" placeholder="输入密码" data-i18n-placeholder="login.passwordPlaceholder" />
-        </label>
-        <label id="signupConfirmWrap" hidden>
-          <span data-i18n="login.confirmPassword">确认密码</span>
-          <input id="signupPasswordConfirm" type="password" autocomplete="new-password" placeholder="再次输入密码" data-i18n-placeholder="login.confirmPasswordPlaceholder" />
-        </label>
-        <label id="signupInviteWrap" hidden>
-          <span data-i18n="login.inviteCode">邀请码</span>
-          <input id="signupInviteCode" type="text" autocomplete="one-time-code" placeholder="输入邀请码" data-i18n-placeholder="login.inviteCodePlaceholder" />
-        </label>
-        <button id="loginSubmitButton" class="liquid-button primary-button" type="submit" data-i18n="login.submit">登录</button>
-        <span id="authModeHint" class="login-message"></span>
-        <button id="replayIntroButton" class="ghost-button login-secondary-action" type="button" data-i18n="login.replay">重新看介绍</button>
-        <span id="loginMessage" class="login-message"></span>
+        <div class="drop-mark"><img src="/agent-icon.png" alt="" /></div>
+        <div class="login-copy"><span class="login-kicker" data-i18n="login.kicker">中文优先</span><h1 data-i18n="login.title">咨询师工作台登录</h1><p data-i18n="login.body">先用去标识化材料做验证。默认测试账号可直接进入，后续再替换为正式工作台账户。</p></div>
+        <div id="loginCredentialHint" class="login-credential-hint"><strong data-i18n="login.demo.label">测试账号</strong><span data-i18n="login.demo.value">demo / demo123</span></div>
+        <div id="authModeSwitch" class="auth-segment"><button id="authModeLogin" class="ghost-button" type="button">登录</button><button id="authModeSignup" class="ghost-button" type="button" hidden>创建工作台</button></div>
+        <label><span data-i18n="login.username">用户名</span><input id="loginUsername" type="text" autocomplete="username" placeholder="输入用户名" data-i18n-placeholder="login.usernamePlaceholder" /></label>
+        <label><span data-i18n="login.password">密码</span><input id="loginPassword" type="password" autocomplete="current-password" placeholder="输入密码" data-i18n-placeholder="login.passwordPlaceholder" /></label>
+        <label id="signupConfirmWrap" hidden><span data-i18n="login.confirmPassword">确认密码</span><input id="signupPasswordConfirm" type="password" autocomplete="new-password" placeholder="再次输入密码" data-i18n-placeholder="login.confirmPasswordPlaceholder" /></label>
+        <label id="signupInviteWrap" hidden><span data-i18n="login.inviteCode">邀请码</span><input id="signupInviteCode" type="text" autocomplete="one-time-code" placeholder="输入邀请码" data-i18n-placeholder="login.inviteCodePlaceholder" /></label>
+        <button id="loginSubmitButton" class="liquid-button primary-button" type="submit" data-i18n="login.submit">登录</button><span id="authModeHint" class="login-message"></span><button id="replayIntroButton" class="ghost-button login-secondary-action" type="button" data-i18n="login.replay">重新看介绍</button><span id="loginMessage" class="login-message"></span>
       </form>
     </section>
 
     <main class="liquid-shell">
       <header class="topbar">
-        <div class="brand">
-          <img src="/agent-icon.png" alt="" />
-          <div>
-            <h1 data-i18n="topbar.brand">Counselor Assistant</h1>
-            <p id="ambientCaption" data-i18n="topbar.caption">将咨询任务路由成结构化草稿、记录、导出和模板结果。</p>
-          </div>
-        </div>
-        <div class="top-actions">
-          <span id="runStatus" class="status idle" data-i18n="status.waiting">等待输入</span>
-          <button id="logoutButton" class="ghost-button" type="button" data-i18n="topbar.logout">退出登录</button>
-        </div>
+        <div class="brand"><img src="/agent-icon.png" alt="" /><div><h1 data-i18n="topbar.brand">Counselor Assistant</h1><p id="ambientCaption" data-i18n="topbar.caption">把去标识化材料整理成可复核的咨询工作。</p></div></div>
+        <div class="top-actions"><span id="caseContext" class="case-context">未选择个案</span><span id="runStatus" class="status idle" data-i18n="status.waiting">等待输入</span><button id="logoutButton" class="ghost-button" type="button" data-i18n="topbar.logout">退出登录</button></div>
       </header>
 
-      <section class="workspace">
-        <aside class="glass-panel side-panel" aria-label="Cases and documents">
-          <button id="sideCollapseButton" class="panel-collapse" type="button" aria-label="Collapse cases and documents">&lt;&lt;</button>
-          <button id="sideExpandButton" class="side-dock-tab" type="button" aria-label="Expand cases and documents">
-            <span>Cases</span>
-            <span>Docs</span>
-          </button>
-          <section class="soft-section accordion-section active" data-accordion="case">
-            <button class="accordion-trigger" type="button" aria-expanded="true">
-              <span>
-                <strong>Cases</strong>
-                <em>Prefer de-identified case codes for pilot use</em>
-              </span>
-              <b>+</b>
-            </button>
+      <section class="workspace" aria-label="咨询师工作台">
+        <aside class="glass-panel side-panel" aria-label="个案与历史">
+          <button id="sideCollapseButton" class="panel-collapse" type="button" aria-label="收起个案栏">‹</button><button id="sideExpandButton" class="side-dock-tab" type="button" aria-label="展开个案栏"><span>个案</span><span>历史</span></button>
+          <section class="workspace-section accordion-section active" data-accordion="case">
+            <button class="accordion-trigger" type="button" aria-expanded="true"><span><strong>当前个案</strong><em>使用去标识化代码，材料会留在当前工作台</em></span><b>+</b></button>
             <div class="accordion-body">
-              <label class="field">
-                <span>Current case</span>
-                <select id="caseSelect">
-                  <option value="">No case selected</option>
-                </select>
-              </label>
-              <label class="field">
-                <span>New case title</span>
-                <input id="caseTitleInput" type="text" placeholder="Initial intake - A001" />
-              </label>
-              <label class="field">
-                <span>Client code</span>
-                <input id="clientCodeInput" type="text" placeholder="A001" />
-              </label>
-              <div class="button-row">
-                <button id="createCaseButton" class="liquid-button secondary-button" type="button">Create case</button>
-                <button id="saveCaseButton" class="ghost-button" type="button">Save notes</button>
-              </div>
-              <button id="exportCaseButton" class="ghost-button wide" type="button">Export case bundle</button>
-              <label class="field">
-                <span>Case notes</span>
-                <textarea
-                  id="caseNotesInput"
-                  class="field-textarea"
-                  placeholder="Store de-identified notes, supervision context, and follow-up reminders for this workspace."
-                ></textarea>
-              </label>
-              <div id="caseUploadsSummary" class="summary-box compact-box">
-                <strong>Linked files</strong>
-                <span>Select a case to view uploaded templates and source materials.</span>
-              </div>
-              <div class="button-row">
-                <button id="exportWorkspaceButton" class="ghost-button" type="button">Backup workspace</button>
-                <button id="restoreWorkspaceButton" class="ghost-button" type="button">Restore backup</button>
-              </div>
-              <label class="field">
-                <span>Workspace backup (.zip)</span>
-                <input id="workspaceBackupUpload" type="file" accept=".zip,application/zip" />
-              </label>
-              <div class="button-row">
-                <button id="refreshWorkspaceGovernanceButton" class="ghost-button" type="button">Refresh data status</button>
-                <button id="pruneWorkspaceButton" class="ghost-button" type="button">Prune expired data</button>
-              </div>
-              <button id="resetWorkspaceButton" class="ghost-button wide" type="button">Clear workspace</button>
-              <div id="caseUploadsList" class="stack-list muted-list"></div>
+              <label class="field"><span>选择个案</span><select id="caseSelect"><option value="">暂未选择个案</option></select></label>
+              <div id="caseSummary" class="summary-box compact-box"><strong>当前个案</strong><span>选择或创建一个去标识化个案。</span></div>
+              <div class="new-case-form"><label class="field"><span>新个案标题</span><input id="caseTitleInput" type="text" placeholder="首访 - A001" /></label><label class="field"><span>个案代码</span><input id="clientCodeInput" type="text" placeholder="A001" /></label><button id="createCaseButton" class="liquid-button secondary-button wide" type="button">创建个案</button></div>
+              <label class="field"><span>个案笔记</span><textarea id="caseNotesInput" class="field-textarea" placeholder="记录去标识化督导背景和跟进提醒。"></textarea></label>
+              <div class="button-row"><button id="saveCaseButton" class="ghost-button" type="button">保存笔记</button><button id="exportCaseButton" class="ghost-button" type="button">导出个案</button></div><button id="deleteCaseButton" class="ghost-button wide danger-button" type="button">删除个案</button>
+              <div id="caseUploadsSummary" class="summary-box compact-box"><strong>关联材料</strong><span>选择个案后查看已上传模板。</span></div><div id="caseUploadsList" class="stack-list muted-list"></div>
             </div>
           </section>
-
-          <section class="soft-section accordion-section" data-accordion="template">
-            <button class="accordion-trigger" type="button" aria-expanded="false">
-              <span>
-                <strong>Templates</strong>
-                <em>Upload once, then reuse across runs</em>
-              </span>
-              <b>+</b>
-            </button>
+          <section class="workspace-section history-section"><div class="section-title"><strong>最近记录</strong><span>从当前个案重新打开生成结果或下载 Word。</span></div><div id="runArtifactList" class="stack-list muted-list"></div><div id="caseActivityList" class="stack-list muted-list"></div></section>
+          <section class="workspace-section accordion-section" data-accordion="template">
+            <button class="accordion-trigger" type="button" aria-expanded="false"><span><strong>模板与导出</strong><em>上传一次，后续运行可复用</em></span><b>+</b></button>
             <div class="accordion-body">
-              <label class="field">
-                <span>Upload Word template</span>
-                <input id="templateUpload" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
-              </label>
-              <label class="field">
-                <span>Template path</span>
-                <input id="templatePath" type="text" placeholder="Prefer an uploaded template or a bundled demo template" />
-              </label>
-              <label class="field">
-                <span>Writing style</span>
-                <select id="styleSelect">
-                  <option value="professional_concise">Professional concise</option>
-                  <option value="warm_clinical">Warm clinical</option>
-                  <option value="institutional_record">Institutional record</option>
-                  <option value="supervision_summary">Supervision summary</option>
-                  <option value="custom">Custom</option>
-                </select>
-              </label>
-              <input id="customStyle" class="subtle-input" type="text" placeholder="Optional custom drafting instruction" />
-              <label class="field">
-                <span>Existing content policy</span>
-                <select id="existingPolicy">
-                  <option value="merge">Preserve and continue</option>
-                  <option value="ask">Flag for review</option>
-                  <option value="replace">Replace existing content</option>
-                  <option value="blank_only">Fill blank fields only</option>
-                </select>
-              </label>
-              <div class="field compact-field">
-                <span>Structured fill assist</span>
-                <label><input id="templateLlmMapToggle" type="checkbox" checked /> Use model-assisted mapping for unfamiliar template labels</label>
-              </div>
-              <div class="button-row">
-                <button id="inspectTemplateButton" class="ghost-button" type="button">Scan template</button>
-                <button id="draftTemplateButton" class="liquid-button secondary-button" type="button">Draft into template</button>
-              </div>
-              <button id="fillTemplateButton" class="ghost-button wide" type="button" disabled>Fill from structured output</button>
+              <label class="field"><span>上传 Word 模板</span><input id="templateUpload" type="file" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" /></label><label class="field"><span>已选模板</span><input id="templatePath" type="text" placeholder="选择上传模板或内置模板" /></label><label class="field"><span>写作风格</span><select id="styleSelect"><option value="professional_concise">专业简洁</option><option value="warm_clinical">温和临床</option><option value="institutional_record">机构记录</option><option value="supervision_summary">督导摘要</option><option value="custom">自定义</option></select></label><input id="customStyle" class="subtle-input" type="text" placeholder="可选的自定义写作要求" /><label class="field"><span>已有内容处理</span><select id="existingPolicy"><option value="merge">保留并继续</option><option value="ask">标记后复核</option><option value="replace">替换已有内容</option><option value="blank_only">只填空白字段</option></select></label><label class="check-line"><input id="templateLlmMapToggle" type="checkbox" checked /> 使用模型辅助识别陌生字段</label><div class="button-row"><button id="inspectTemplateButton" class="ghost-button" type="button">查看字段</button><button id="draftTemplateButton" class="liquid-button secondary-button" type="button">起草模板</button></div><button id="fillTemplateButton" class="ghost-button wide" type="button" disabled>用结果填充</button>
             </div>
           </section>
+          <section class="workspace-section accordion-section" data-accordion="demo"><button class="accordion-trigger" type="button" aria-expanded="false"><span><strong>去标识化示例</strong><em>用合成材料快速熟悉工作流</em></span><b>+</b></button><div class="accordion-body"><div id="demoCatalogStatus" class="summary-box compact-box"><strong>示例资料库</strong><span>登录后加载示例。</span></div><div id="demoStarterList" class="stack-list muted-list"></div><div id="demoTemplateList" class="stack-list muted-list"></div></div></section>
+          <details class="workspace-settings"><summary>工作台设置</summary><div class="settings-body"><div id="accountSummary" class="summary-box compact-box"></div><label class="field"><span>当前密码</span><input id="accountCurrentPassword" type="password" autocomplete="current-password" /></label><label class="field"><span>新密码</span><input id="accountNewPassword" type="password" autocomplete="new-password" /></label><label class="field"><span>确认新密码</span><input id="accountNewPasswordConfirm" type="password" autocomplete="new-password" /></label><button id="changePasswordButton" class="ghost-button wide" type="button">修改密码</button><div id="workspaceGovernanceSummary" class="summary-box compact-box"></div><div class="button-row"><button id="exportWorkspaceButton" class="ghost-button" type="button">备份工作台</button><button id="restoreWorkspaceButton" class="ghost-button" type="button">恢复备份</button></div><label class="field"><span>工作台备份（.zip）</span><input id="workspaceBackupUpload" type="file" accept=".zip,application/zip" /></label><div class="button-row"><button id="refreshWorkspaceGovernanceButton" class="ghost-button" type="button">刷新状态</button><button id="pruneWorkspaceButton" class="ghost-button" type="button">清理过期数据</button></div><button id="resetWorkspaceButton" class="ghost-button wide danger-button" type="button">清空工作台</button><div id="workspaceBackupSummary" class="summary-box compact-box"></div><div id="deploymentReadinessSummary" class="summary-box compact-box"></div></div></details>
         </aside>
-        <div id="sideResizeHandle" class="side-resize-handle" role="separator" aria-label="Resize side panel"></div>
+        <div id="sideResizeHandle" class="side-resize-handle" role="separator" aria-label="调整个案栏宽度"></div>
 
-        <section class="glass-panel conversation" aria-label="Run results">
-          <div class="result-tabs" role="tablist" aria-label="Result tabs">
-            <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="markdown">Output</button>
-            <button class="tab" type="button" role="tab" aria-selected="false" data-tab="json">JSON</button>
-            <button class="tab" type="button" role="tab" aria-selected="false" data-tab="checks">Checks</button>
-            <button class="tab" type="button" role="tab" aria-selected="false" data-tab="template">Template</button>
-          </div>
-
-          <div class="panes">
-            <pre id="markdownPane" class="pane active" role="tabpanel">Generated markdown, final answer text, or saved run output will appear here.</pre>
-            <pre id="jsonPane" class="pane" role="tabpanel">Structured JSON output will appear here when available.</pre>
-            <pre id="checksPane" class="pane" role="tabpanel">Validation checks, run metadata, and safety summaries will appear here.</pre>
-            <pre id="templatePane" class="pane" role="tabpanel">Template scan results, draft reports, and fill reports will appear here.</pre>
-          </div>
-
-          <div class="composer">
-            <textarea
-              id="inputText"
-              placeholder="Paste counselor notes, intake requirements, session material, or template drafting source text."
-            ></textarea>
-            <div class="composer-footer">
-              <div class="quiet-controls">
-                <select id="outputStyleSelect" aria-label="Output style">
-                  <option value="default">Default style</option>
-                  <option value="professional_concise">Professional concise</option>
-                  <option value="warm_clinical">Warm clinical</option>
-                  <option value="institutional_record">Institutional record</option>
-                  <option value="supervision_summary">Supervision summary</option>
-                  <option value="custom">Custom</option>
-                </select>
-                <input id="outputCustomStyle" class="subtle-input" type="text" placeholder="Optional custom output style" />
-                <label><input id="structuredToggle" type="checkbox" checked /> Structured</label>
-                <label><input id="docxToggle" type="checkbox" /> Word</label>
-                <label><input id="dryRunToggle" type="checkbox" /> Dry run</label>
-              </div>
-              <button id="runButton" class="send-button" type="button">Run</button>
-            </div>
-          </div>
+        <section class="glass-panel conversation" aria-label="咨询对话">
+          <header class="conversation-header"><div><span class="eyebrow">咨询工作</span><h2>把材料交给工作台</h2><p>先整理事实与问题，再由你复核生成结果。</p></div><span class="conversation-note">仅使用去标识化材料</span></header>
+          <div id="messageList" class="message-list" role="log" aria-live="polite" aria-label="对话内容"><article class="message message-assistant welcome-message"><div class="message-avatar" aria-hidden="true">CA</div><div class="message-body"><span class="message-role">工作台</span><p>你好。把首访材料、会谈笔记或你想完成的咨询任务写在下面，我会先自动识别工作流，再把结果放在这里供你复核。</p></div></article></div>
+          <div id="runErrorNotice" class="run-error-notice" role="alert" hidden></div>
+          <div class="composer" aria-label="输入区"><div class="composer-input-shell"><textarea id="inputText" placeholder="粘贴去标识化的咨询材料，或描述你想完成的任务。" rows="5"></textarea><div id="completionGhost" class="completion-ghost" aria-hidden="true" hidden></div></div><div id="completionStatus" class="completion-status" aria-live="polite"></div><div class="composer-footer"><div class="composer-options"><label class="toggle-line"><input id="completionEnabled" type="checkbox" checked /> <span>智能续写</span></label><button id="undoContinuationButton" class="ghost-button mini-button" type="button" hidden>撤销续写</button><label class="select-line"><span>风格</span><select id="outputStyleSelect" aria-label="输出风格"><option value="default">默认</option><option value="professional_concise">专业简洁</option><option value="warm_clinical">温和临床</option><option value="institutional_record">机构记录</option><option value="supervision_summary">督导摘要</option><option value="custom">自定义</option></select></label><input id="outputCustomStyle" class="subtle-input" type="text" placeholder="可选写作要求" /><label class="toggle-line"><input id="docxToggle" type="checkbox" /> <span>生成 Word</span></label><input id="structuredToggle" type="checkbox" checked hidden /><input id="dryRunToggle" type="checkbox" hidden /></div><div class="composer-actions"><button id="retryRunButton" class="ghost-button" type="button" hidden>重试</button><button id="runButton" class="send-button" type="button">生成结果</button></div></div><p class="composer-hint">Enter 不会自动发送；按 Tab 接受浅灰续写，Esc 忽略候选。</p></div>
         </section>
 
-        <aside class="glass-panel trace-panel" aria-label="Operational summaries">
-          <section class="soft-section">
-            <div class="section-title">
-              <strong>Quick start</strong>
-              <span>Load a de-identified demo scenario or bundled Word template for first-pass product validation.</span>
-            </div>
-            <div id="demoCatalogStatus" class="summary-box compact-box">
-              <strong>Demo library</strong>
-              <span>Sign in to load one-click demos and built-in templates.</span>
-            </div>
-            <div id="demoStarterList" class="stack-list muted-list"></div>
-            <div id="demoTemplateList" class="stack-list muted-list"></div>
-          </section>
-
-          <section class="soft-section privacy-copy">
-            <strong>Privacy boundary</strong>
-            <span>
-              Use coded or de-identified material only. Avoid real names, phone numbers,
-              IDs, or directly identifying details in public MVP validation. Uploaded
-              files, runs, and template actions are stored in the workspace and audit log.
-            </span>
-          </section>
-
-          <div id="intentSummary" class="summary-box">
-            <strong>Intent route</strong>
-            <span>Automatic routing will label the detected counselor task after each run.</span>
-          </div>
-
-          <div id="workflowModeSummary" class="summary-box">
-            <strong>Workflow mode</strong>
-            <span>W1 prep vs summary details will appear here when the intake workflow runs.</span>
-          </div>
-
-          <div id="docxDownloadAction" class="summary-box result-action" hidden></div>
-
-          <div id="w1SummaryBrief" class="summary-box">
-            <strong>W1 summary brief</strong>
-            <span>Completed initial interview highlights will appear here after a W1 summary run.</span>
-          </div>
-
-          <div id="w3RecordBrief" class="summary-box">
-            <strong>W3 record brief</strong>
-            <span>Session-record highlights will appear here after a W3 counseling-record run.</span>
-          </div>
-
-          <div id="caseSummary" class="summary-box">
-            <strong>Current case</strong>
-            <span>No case selected yet.</span>
-          </div>
-
-          <div class="soft-section">
-            <div class="section-title">
-              <strong>Recent activity</strong>
-              <span>Review workflow runs, template actions, and uploads in reverse chronological order.</span>
-            </div>
-            <div id="caseActivityList" class="stack-list muted-list"></div>
-          </div>
-
-          <div id="templateSummary" class="summary-box">
-            <strong>Template scan</strong>
-            <span>No template has been scanned yet.</span>
-          </div>
-
-          <div id="caseExportSummary" class="summary-box">
-            <strong>Case export</strong>
-            <span>Select a case to bundle its notes, uploads, recent runs, and generated outputs.</span>
-          </div>
-          <div id="workspaceBackupSummary" class="summary-box">
-            <strong>Workspace backup</strong>
-            <span>Export a full snapshot of this account's cases, uploads, saved runs, and activity for restore on a fresh deployment.</span>
-          </div>
-          <div id="accountSummary" class="summary-box">
-            <strong>Workspace access</strong>
-            <span>Sign in to review the active workspace account and rotate its password when needed.</span>
-          </div>
-          <section class="soft-section">
-            <div class="section-title">
-              <strong>Workspace access</strong>
-              <span>Rotate this workspace password after pilot handoff or whenever credentials need to change.</span>
-            </div>
-            <label class="field">
-              <span>Current password</span>
-              <input id="accountCurrentPassword" type="password" autocomplete="current-password" placeholder="Enter current password" />
-            </label>
-            <label class="field">
-              <span>New password</span>
-              <input id="accountNewPassword" type="password" autocomplete="new-password" placeholder="At least 8 characters" />
-            </label>
-            <label class="field">
-              <span>Confirm new password</span>
-              <input id="accountNewPasswordConfirm" type="password" autocomplete="new-password" placeholder="Confirm new password" />
-            </label>
-            <button id="changePasswordButton" class="ghost-button wide" type="button">Change password</button>
-          </section>
-          <div id="workspaceGovernanceSummary" class="summary-box">
-            <strong>Workspace governance</strong>
-            <span>Review upload limits, retention rules, and current storage use before validating hosted pilot workflows.</span>
-          </div>
-          <div id="deploymentReadinessSummary" class="summary-box">
-            <strong>Deployment readiness</strong>
-            <span>Sign in to review model access, workspace auth, retention, and storage durability before pilot launch.</span>
-          </div>
-        </aside>
+        <aside id="documentPanel" class="glass-panel document-panel" aria-label="当前 Word 文档" hidden><div class="document-panel-header"><div><span class="eyebrow">当前文档</span><h2>Word 结果</h2></div><button id="documentPanelCloseButton" class="icon-button" type="button" aria-label="关闭文档面板">×</button></div><div id="documentPanelContent" class="document-panel-content"><p class="document-pending">Word 文件已经生成。文档编辑模块接入后，这里会提供浏览器内编辑和保存。</p></div><div id="docxDownloadAction" class="document-download" hidden></div><div class="document-actions"><button id="documentSaveButton" class="ghost-button" type="button" disabled>保存当前内容</button><button id="documentRegenerateButton" class="ghost-button" type="button" disabled>重新生成</button></div></aside>
       </section>
     </main>
-    <div class="app-telemetry" hidden>
-      <span id="auditStatus">Activity is recorded after sign-in.</span>
-      <span id="intentDisplay">Automatic routing</span>
-      <span id="runDir">None</span>
-      <span id="docxPath">None</span>
-      <span id="uploadedTemplatePath">None</span>
-      <span id="filledTemplatePath">None</span>
-      <span id="templateDraftPath">None</span>
-      <span id="templateMappingPath">None</span>
-      <span id="templateReportPath">None</span>
-    </div>
-    <script src="/app.js"></script>
+
+    <div id="legacyUiState" hidden aria-hidden="true"><button hidden aria-hidden="true">&lt;&lt;</button><span hidden>Deployment readiness</span><pre id="markdownPane" class="pane active"></pre><pre id="jsonPane" class="pane"></pre><pre id="checksPane" class="pane"></pre><pre id="templatePane" class="pane"></pre><div id="templateSummary" class="summary-box"></div><div id="intentSummary" class="summary-box"></div><div id="workflowModeSummary" class="summary-box"></div><div id="w1SummaryBrief" class="summary-box"></div><div id="w3RecordBrief" class="summary-box"></div><span id="auditStatus"></span><span id="intentDisplay"></span><span id="runDir"></span><span id="docxPath" hidden></span><span id="uploadedTemplatePath"></span><span id="filledTemplatePath"></span><span id="templateDraftPath"></span><span id="templateMappingPath"></span><span id="templateReportPath"></span><div id="caseExportSummary" class="summary-box"></div></div>
+    <script src="/completion.js"></script><script src="/app.js"></script>
   </body>
 </html>

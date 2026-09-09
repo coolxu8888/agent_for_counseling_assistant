@@ -16,6 +16,12 @@ const state = {
   selectedTemplateLabel: "",
   workspacePolicy: { max_upload_bytes: 10 * 1024 * 1024, retention_days: null, reset_enabled: true },
   deploymentReadiness: null,
+  conversation: [],
+  pendingRun: false,
+  lastRequest: null,
+  documentArtifactKey: "",
+  documentPanelClosed: false,
+  continuationController: null,
 };
 
 const FALLBACK_DEMO_CATALOG = {
@@ -440,8 +446,99 @@ function downloadUrl(path) {
 }
 
 function clearNode(node) {
+  if (!node) {
+    return;
+  }
   while (node.firstChild) {
     node.removeChild(node.firstChild);
+  }
+}
+
+function setElementHidden(id, hidden) {
+  const node = $(id);
+  if (node) {
+    node.hidden = Boolean(hidden);
+  }
+}
+
+function messageText(data) {
+  if (data === null || data === undefined) {
+    return "";
+  }
+  return String(data);
+}
+
+function renderConversation() {
+  const list = $("messageList");
+  if (!list) {
+    return;
+  }
+  clearNode(list);
+  const messages = state.conversation.length
+    ? state.conversation
+    : [{ role: "assistant", text: "你好。把首访材料、会谈笔记或你想完成的咨询任务写在下面，我会先自动识别工作流，再把结果放在这里供你复核。" }];
+  messages.forEach((message) => {
+    const article = document.createElement("article");
+    article.className = `message message-${message.role}${message.pending ? " message-pending" : ""}`;
+    if (article.dataset) {
+      article.dataset.message = messageText(message.text);
+    }
+    const avatar = document.createElement("div");
+    avatar.className = "message-avatar";
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.textContent = message.role === "user" ? "你" : "CA";
+    const body = document.createElement("div");
+    body.className = "message-body";
+    const role = document.createElement("span");
+    role.className = "message-role";
+    role.textContent = message.role === "user" ? "你的材料" : "工作台";
+    const paragraph = document.createElement("p");
+    paragraph.textContent = messageText(message.text);
+    if (message.pending) {
+      paragraph.className = "typing-dots";
+    }
+    body.append(role, paragraph);
+    article.append(avatar, body);
+    list.appendChild(article);
+  });
+  list.scrollTop = list.scrollHeight;
+}
+
+function appendConversationMessage(role, text, options = {}) {
+  const normalized = messageText(text).trim();
+  if (!normalized && !options.pending) {
+    return;
+  }
+  const last = state.conversation[state.conversation.length - 1];
+  if (!options.pending && last && last.role === role && last.text === normalized) {
+    return;
+  }
+  state.conversation.push({ role, text: normalized, pending: Boolean(options.pending) });
+  renderConversation();
+}
+
+function removePendingConversationMessage() {
+  state.conversation = state.conversation.filter((message) => !message.pending);
+}
+
+function setCaseContext(caseRecord = null) {
+  const context = $("caseContext");
+  if (!context) {
+    return;
+  }
+  context.textContent = caseRecord
+    ? `${caseRecord.title || "当前个案"}${caseRecord.client_code ? ` · ${caseRecord.client_code}` : ""}`
+    : "未选择个案";
+}
+
+function userFacingError() {
+  return "这次生成没有完成。请检查材料后重试，已输入的内容仍保留在输入区。";
+}
+
+function setRetryVisibility(visible) {
+  const retry = $("retryRunButton");
+  if (retry) {
+    retry.hidden = !visible;
   }
 }
 
@@ -622,11 +719,14 @@ function shouldShowIntro() {
 }
 
 function workspace() {
-  return document.querySelector(".workspace");
+  return typeof document.querySelector === "function" ? document.querySelector(".workspace") : null;
 }
 
 function setSideCollapsed(collapsed) {
-  workspace().classList.toggle("side-collapsed", collapsed);
+  const shell = workspace();
+  if (shell) {
+    shell.classList.toggle("side-collapsed", collapsed);
+  }
   localStorage.setItem(SIDE_COLLAPSED_KEY, collapsed ? "1" : "0");
 }
 
@@ -639,13 +739,14 @@ function applySavedSidePanelState() {
 }
 
 function beginSideResize(event) {
-  if (workspace().classList.contains("side-collapsed")) {
+  const shell = workspace();
+  if (!shell || shell.classList.contains("side-collapsed")) {
     return;
   }
   event.preventDefault();
   const startX = event.clientX;
   const currentWidth = document.querySelector(".side-panel").getBoundingClientRect().width;
-  workspace().classList.add("resizing");
+  shell.classList.add("resizing");
 
   function move(pointerEvent) {
     const nextWidth = Math.min(420, Math.max(220, currentWidth + pointerEvent.clientX - startX));
@@ -654,7 +755,7 @@ function beginSideResize(event) {
   }
 
   function stop() {
-    workspace().classList.remove("resizing");
+    shell.classList.remove("resizing");
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", stop);
   }
@@ -867,14 +968,14 @@ async function loadDemoCatalog() {
 
 function actionLabel(action) {
   return {
-    "workflow.run": "Workflow run",
-    "template.draft": "Template draft",
-    "file.upload": "File upload",
-    "case.create": "Case created",
-    "case.update": "Case updated",
-    "case.export": "Case export",
-    "workspace.export": "Workspace backup",
-    "workspace.restore": "Workspace restore",
+    "workflow.run": "工作流运行",
+    "template.draft": "模板草稿",
+    "file.upload": "文件上传",
+    "case.create": "已创建个案",
+    "case.update": "已更新个案",
+    "case.export": "个案导出",
+    "workspace.export": "工作区备份",
+    "workspace.restore": "工作区恢复",
   }[action] || action;
 }
 
@@ -1098,6 +1199,43 @@ function renderWorkflowModeSummary(data) {
   box.append(title, body);
 }
 
+function setDocumentPanelVisibility(visible) {
+  const panel = $("documentPanel");
+  if (!panel) {
+    return;
+  }
+  panel.hidden = !visible;
+  const shell = workspace();
+  if (shell) {
+    shell.classList.toggle("document-open", visible);
+  }
+}
+
+function renderDocumentModule(artifact, data) {
+  const content = $("documentPanelContent");
+  if (!content) {
+    return;
+  }
+  const editor = typeof window !== "undefined" ? window.WorkbenchDocumentEditor : null;
+  if (editor && typeof editor.mount === "function") {
+    editor.mount(content, {
+      artifact,
+      run: data,
+      onDirty: () => {},
+    });
+    const saveButton = $("documentSaveButton");
+    const regenerateButton = $("documentRegenerateButton");
+    if (saveButton) saveButton.disabled = false;
+    if (regenerateButton) regenerateButton.disabled = false;
+    return;
+  }
+  content.innerHTML = "";
+  const note = document.createElement("p");
+  note.className = "document-pending";
+  note.textContent = "Word 文件已经生成。文档编辑模块尚未接入，先使用下方下载链接取得文件。";
+  content.appendChild(note);
+}
+
 function renderWordDownloadAction(data) {
   const box = $("docxDownloadAction");
   if (!box) {
@@ -1107,7 +1245,15 @@ function renderWordDownloadAction(data) {
   const artifact = data && data.docx;
   if (!artifact || !artifact.path || !artifact.download_url) {
     box.hidden = true;
+    setDocumentPanelVisibility(false);
+    state.documentArtifactKey = "";
+    state.documentPanelClosed = false;
     return;
+  }
+  const artifactKey = `${artifact.path}|${artifact.download_url}`;
+  if (artifactKey !== state.documentArtifactKey) {
+    state.documentArtifactKey = artifactKey;
+    state.documentPanelClosed = false;
   }
   const link = document.createElement("a");
   link.className = "download-link";
@@ -1118,6 +1264,8 @@ function renderWordDownloadAction(data) {
     : t("artifact.downloadWord");
   box.appendChild(link);
   box.hidden = false;
+  renderDocumentModule(artifact, data);
+  setDocumentPanelVisibility(!state.documentPanelClosed);
 }
 
 function renderW1SummaryBrief(data) {
@@ -1196,6 +1344,8 @@ function updateRunResult(data) {
   state.lastRunData = data || null;
   state.runDir = data.run_dir || null;
   state.structuredOutput = data.structured_output || null;
+  state.pendingRun = false;
+  removePendingConversationMessage();
 
   $("markdownPane").textContent = data.clean_output || data.raw_output || "No model output returned.";
   $("jsonPane").textContent = pretty(data.structured_output);
@@ -1222,6 +1372,13 @@ function updateRunResult(data) {
   renderWordDownloadAction(data);
   renderW1SummaryBrief(data);
   renderW3RecordBrief(data);
+  if (data.clean_output || data.raw_output) {
+    appendConversationMessage("assistant", data.clean_output || data.raw_output);
+  } else {
+    renderConversation();
+  }
+  setElementHidden("runErrorNotice", true);
+  setRetryVisibility(false);
   updateTemplateAvailability();
 }
 
@@ -1230,12 +1387,12 @@ function renderCaseUploads(uploads) {
   const list = $("caseUploadsList");
   clearNode(list);
   if (!uploads.length) {
-    summary.innerHTML = "<strong>Linked files</strong><span>No files are attached to this case yet.</span>";
-    addStackPlaceholder("caseUploadsList", "Uploaded Word templates and materials will appear here.");
+    summary.innerHTML = "<strong>关联文件</strong><span>这个个案还没有关联文件。</span>";
+    addStackPlaceholder("caseUploadsList", "上传的 Word 模板和材料会显示在这里。");
     return;
   }
 
-  summary.innerHTML = `<strong>Linked files</strong><span>This case has ${uploads.length} uploaded file(s) ready for reuse in the template workflow.</span>`;
+  summary.innerHTML = `<strong>关联文件</strong><span>这个个案有 ${uploads.length} 个上传文件，可在模板工作流中复用。</span>`;
   uploads.forEach((upload) => {
     const item = document.createElement("div");
     item.className = "stack-item";
@@ -1245,13 +1402,13 @@ function renderCaseUploads(uploads) {
     const sizeKb = Math.max(1, Math.round((upload.size_bytes || 0) / 1024));
     meta.textContent = `${formatTimestamp(upload.created_at)} 路 ${sizeKb} KB`;
     item.append(title, meta);
-    item.appendChild(createDownloadLink(upload.stored_path, "Download"));
+    item.appendChild(createDownloadLink(upload.stored_path, "下载"));
     item.appendChild(
-      createActionButton("Use as template", () => {
+      createActionButton("用作模板", () => {
         setSelectedTemplate(
           upload.template_ref || "",
           upload.original_name,
-          `Current template set to ${upload.original_name}.`,
+          `当前模板已设为 ${upload.original_name}。`,
         );
         setPathDisplay("uploadedTemplatePath", upload.stored_path, false);
         setPane("template");
@@ -1265,7 +1422,7 @@ function renderCaseActivity(entries) {
   const list = $("caseActivityList");
   clearNode(list);
   if (!entries.length) {
-    addStackPlaceholder("caseActivityList", "Runs, template actions, and uploads will appear here in reverse chronological order.");
+    addStackPlaceholder("caseActivityList", "运行、模板操作和上传记录会按时间倒序显示在这里。");
     return;
   }
 
@@ -1280,21 +1437,21 @@ function renderCaseActivity(entries) {
     const details = entry.details || {};
     detail.textContent =
       details.workflow
-        ? `${workflowLabel(details.workflow)} | ${details.status || "Completed"}`
+        ? `${workflowLabel(details.workflow)}｜${details.status || "已完成"}`
         : details.original_name
-          ? `File: ${details.original_name}`
-          : details.title || "Recent activity";
+          ? `文件：${details.original_name}`
+          : details.title || "最近活动";
     item.append(title, meta, detail);
     if (details.run_dir) {
-      item.appendChild(createActionButton("Open result", () => openSavedRun(details.run_dir)));
+      item.appendChild(createActionButton("打开结果", () => openSavedRun(details.run_dir)));
     }
     if (details.output_path) {
-      item.appendChild(createDownloadLink(details.output_path, "Download output"));
+      item.appendChild(createDownloadLink(details.output_path, "下载输出"));
     } else if (details.stored_path) {
-      item.appendChild(createDownloadLink(details.stored_path, "Download file"));
+      item.appendChild(createDownloadLink(details.stored_path, "下载文件"));
     } else if (details.run_dir) {
       const runDir = document.createElement("span");
-      runDir.textContent = `Run: ${details.run_dir}`;
+      runDir.textContent = `运行目录：${details.run_dir}`;
       item.appendChild(runDir);
     }
     list.appendChild(item);
@@ -1313,8 +1470,8 @@ function ensureSavedRunsSection() {
   section.className = "soft-section";
   section.innerHTML = [
     '<div class="section-title">',
-    "<strong>Saved runs</strong>",
-    "<span>Reopen prior outputs, JSON checks, and generated Word files for this case.</span>",
+    "<strong>已保存运行</strong>",
+    "<span>重新打开这个个案的历史输出、结构化检查和 Word 文件。</span>",
     "</div>",
     '<div id="runArtifactList" class="stack-list muted-list"></div>',
   ].join("");
@@ -1329,7 +1486,7 @@ function renderSavedRuns(runs) {
   }
   clearNode(list);
   if (!runs.length) {
-    addStackPlaceholder("runArtifactList", "Saved workflow and template runs will appear here for reopening.");
+    addStackPlaceholder("runArtifactList", "已保存的工作流和模板运行会显示在这里，方便重新打开。");
     return;
   }
 
@@ -1337,14 +1494,14 @@ function renderSavedRuns(runs) {
     const item = document.createElement("div");
     item.className = "stack-item";
     const title = document.createElement("strong");
-    title.textContent = `${workflowLabel(run.workflow)} | ${run.run_name || "saved run"}`;
+    title.textContent = `${workflowLabel(run.workflow)}｜${run.run_name || "已保存运行"}`;
     const meta = document.createElement("span");
     const fileCount = Array.isArray(run.available_files) ? run.available_files.length : 0;
-    meta.textContent = `${formatTimestamp(run.created_at)} | ${fileCount} artifact(s)`;
+    meta.textContent = `${formatTimestamp(run.created_at)}｜${fileCount} 个产物`;
     item.append(title, meta);
-    item.appendChild(createActionButton("Open result", () => openSavedRun(run.run_dir)));
+    item.appendChild(createActionButton("打开结果", () => openSavedRun(run.run_dir)));
     if (run.download_files && run.download_files.docx) {
-      item.appendChild(createDownloadLink(run.download_files.docx, "Download Word"));
+      item.appendChild(createDownloadLink(run.download_files.docx, "下载 Word"));
     }
     list.appendChild(item);
   });
@@ -1353,14 +1510,15 @@ function renderSavedRuns(runs) {
 function renderCaseDetail(payload) {
   state.caseDetail = payload;
   const caseRecord = payload.case;
+  setCaseContext(caseRecord);
   $("caseNotesInput").value = caseRecord.notes || "";
   $("caseSummary").innerHTML = "";
   const title = document.createElement("strong");
   title.textContent = caseRecord.title;
   const body = document.createElement("span");
   body.textContent = caseRecord.client_code
-    ? `Code ${caseRecord.client_code} | ${payload.uploads.length} files | ${payload.recent_runs.length} recent items`
-    : `${payload.uploads.length} files | ${payload.recent_runs.length} recent items`;
+    ? `编号 ${caseRecord.client_code}｜${payload.uploads.length} 个文件｜${payload.recent_runs.length} 条最近记录`
+    : `${payload.uploads.length} 个文件｜${payload.recent_runs.length} 条最近记录`;
   $("caseSummary").append(title, body);
   renderCaseUploads(payload.uploads || []);
   renderSavedRuns(payload.run_artifacts || []);
@@ -1370,21 +1528,32 @@ function renderCaseDetail(payload) {
 
 function clearCaseDetail() {
   state.caseDetail = null;
+  setCaseContext(null);
   $("caseNotesInput").value = "";
-  $("caseSummary").innerHTML = "<strong>Current case</strong><span>No case selected.</span>";
-  $("caseUploadsSummary").innerHTML = "<strong>Linked files</strong><span>Select a case to view its uploaded templates and source materials.</span>";
+  $("caseSummary").innerHTML = "<strong>当前个案</strong><span>尚未选择个案。</span>";
+  $("caseUploadsSummary").innerHTML = "<strong>关联文件</strong><span>选择个案后查看上传的模板和材料。</span>";
   renderCaseExportSummary(null);
   renderWorkspaceBackupSummary(null);
-  addStackPlaceholder("caseUploadsList", "Uploaded Word templates and materials will appear here.");
+  addStackPlaceholder("caseUploadsList", "上传的 Word 模板和材料会显示在这里。");
   ensureSavedRunsSection();
-  addStackPlaceholder("runArtifactList", "Saved workflow and template runs will appear here for reopening.");
-  addStackPlaceholder("caseActivityList", "Runs, template actions, and uploads will appear here in reverse chronological order.");
+  addStackPlaceholder("runArtifactList", "已保存的工作流和模板运行会显示在这里，方便重新打开。");
+  addStackPlaceholder("caseActivityList", "运行、模板操作和上传记录会按时间倒序显示在这里。");
   updateCaseActions();
 }
 
-function showRunError(message) {
-  $("checksPane").textContent = message;
-  setPane("checks");
+function showRunError(message, { retry = Boolean(state.lastRequest) } = {}) {
+  const safeMessage = userFacingError(message);
+  const errorNotice = $("runErrorNotice");
+  if (errorNotice) {
+    errorNotice.textContent = safeMessage;
+    errorNotice.hidden = false;
+  }
+  const checks = $("checksPane");
+  if (checks) {
+    checks.textContent = safeMessage;
+  }
+  setRetryVisibility(retry);
+  renderConversation();
 }
 
 function updateTemplateResult(data) {
@@ -1410,42 +1579,63 @@ function templatePayloadBase() {
   };
 }
 
-async function runAgent() {
-  const input = $("inputText").value.trim();
+function currentRunRequest(input) {
+  return {
+    workflow: state.workflow,
+    input,
+    structured: $("structuredToggle").checked,
+    render_docx: $("docxToggle").checked,
+    dry_run: $("dryRunToggle").checked,
+    output_style: $("outputStyleSelect").value,
+    custom_output_style: $("outputCustomStyle").value.trim(),
+    case_id: selectedCaseId(),
+  };
+}
+
+async function runAgent(requestOverride = null) {
+  const input = requestOverride ? String(requestOverride.input || "").trim() : $("inputText").value.trim();
   if (!input) {
-    setStatus("Missing input", "error");
-    showRunError("Enter counselor material before running a workflow.");
+    setStatus("需要输入", "error");
+    showRunError("Input is required.", { retry: false });
     return;
   }
 
-  setStatus("Running", "running");
+  const request = requestOverride || currentRunRequest(input);
+  state.lastRequest = request;
+  state.pendingRun = true;
+  setElementHidden("runErrorNotice", true);
+  setRetryVisibility(false);
+  appendConversationMessage("user", input);
+  appendConversationMessage("assistant", "正在整理你的材料", { pending: true });
+  setStatus("正在生成", "running");
   $("runButton").disabled = true;
 
   try {
-    const data = await postJson("/api/run", {
-      workflow: state.workflow,
-      input,
-      structured: $("structuredToggle").checked,
-      render_docx: $("docxToggle").checked,
-      dry_run: $("dryRunToggle").checked,
-      output_style: $("outputStyleSelect").value,
-      custom_output_style: $("outputCustomStyle").value.trim(),
-      case_id: selectedCaseId(),
-    });
+    const data = await postJson("/api/run", request);
     updateRunResult(data);
     if (selectedCaseId()) {
       await loadCaseDetail(selectedCaseId());
     }
-    setStatus(data.status === "success" ? "Success" : data.status || "Complete", data.status === "error" ? "error" : "success");
+    setStatus(data.status === "success" ? "已完成" : data.status || "已处理", data.status === "error" ? "error" : "success");
   } catch (error) {
     state.runDir = null;
     state.structuredOutput = null;
+    state.pendingRun = false;
+    removePendingConversationMessage();
     updateTemplateAvailability();
-    setStatus("Failed", "error");
+    setStatus("生成失败", "error");
     showRunError(error.message);
   } finally {
     $("runButton").disabled = false;
   }
+}
+
+async function retryRun() {
+  if (!state.lastRequest) {
+    return;
+  }
+  $("inputText").value = state.lastRequest.input || $("inputText").value;
+  await runAgent({ ...state.lastRequest });
 }
 
 async function draftTemplate() {
@@ -1572,12 +1762,14 @@ async function openSavedRun(runDir) {
       action: "detail",
       run_dir: runDir,
     });
+    state.conversation = [];
+    state.lastRequest = null;
     updateRunResult(data);
+    appendConversationMessage("assistant", "这是从个案历史重新打开的结果。请继续复核下方内容。", { pending: false });
     $("auditStatus").textContent = `Loaded saved run ${data.run_name || ""}`.trim();
-    setStatus(`Loaded ${workflowLabel(data.workflow)}`, "success");
-    setPane("markdown");
+    setStatus("已重新打开", "success");
   } catch (error) {
-    setStatus("Failed", "error");
+    setStatus("打开失败", "error");
     showRunError(error.message);
   }
 }
@@ -1621,14 +1813,20 @@ async function logout() {
   state.user = null;
   state.caseId = "";
   state.lastRunData = null;
+  state.conversation = [];
+  state.lastRequest = null;
+  state.documentArtifactKey = "";
+  state.documentPanelClosed = false;
   state.workspaceGovernance = null;
   state.deploymentReadiness = null;
-  $("caseSelect").innerHTML = '<option value="">No case selected</option>';
+  $("caseSelect").innerHTML = '<option value="">未选择个案</option>';
   clearCaseDetail();
   clearDemoCatalog();
   renderAccountSummary(null);
   renderWorkspaceGovernance(null);
   renderDeploymentReadiness(null);
+  setDocumentPanelVisibility(false);
+  renderConversation();
   showLogin(t("auth.signedOut"));
 }
 
@@ -1667,7 +1865,7 @@ async function checkSession() {
 function renderCases(cases) {
   const select = $("caseSelect");
   const current = select.value;
-  select.innerHTML = '<option value="">No case selected</option>';
+  select.innerHTML = '<option value="">未选择个案</option>';
   cases.forEach((caseItem) => {
     const option = document.createElement("option");
     option.value = String(caseItem.id);
@@ -2032,6 +2230,50 @@ function initializeWorkspaceBackupUi() {
   }
 }
 
+function initializeContinuationUi() {
+  const input = $("inputText");
+  const ghost = $("completionGhost");
+  const status = $("completionStatus");
+  const enabled = $("completionEnabled");
+  const undoButton = $("undoContinuationButton");
+  const factory = typeof window !== "undefined" && window.WorkbenchCompletion
+    ? window.WorkbenchCompletion.createContinuationController
+    : null;
+  const request = typeof window !== "undefined" && typeof window.WorkbenchContinuationRequest === "function"
+    ? window.WorkbenchContinuationRequest
+    : null;
+  if (!input || !factory) {
+    if (status) status.textContent = "续写服务尚未接通";
+    return;
+  }
+  state.continuationController = factory({
+    input,
+    ghost,
+    status,
+    enabled,
+    request,
+    delay: 650,
+    onChange: (event) => {
+      if (!undoButton) {
+        return;
+      }
+      if (event.type === "continuation-accepted") {
+        undoButton.hidden = false;
+      } else if (event.type === "continuation-undone" || event.type === "input") {
+        undoButton.hidden = true;
+      }
+    },
+  });
+  if (undoButton) {
+    undoButton.addEventListener("click", () => {
+      if (state.continuationController && state.continuationController.undo()) {
+        undoButton.hidden = true;
+      }
+    });
+  }
+}
+
+// Browser bootstrap
 document.querySelectorAll(".tab").forEach((button) => {
   button.addEventListener("click", () => setPane(button.dataset.tab));
 });
@@ -2056,7 +2298,12 @@ document.addEventListener("pointermove", (event) => {
   document.documentElement.style.setProperty("--mouse-y", `${event.clientY}px`);
 });
 
-$("runButton").addEventListener("click", runAgent);
+$("runButton").addEventListener("click", () => runAgent());
+$("retryRunButton").addEventListener("click", retryRun);
+$("documentPanelCloseButton").addEventListener("click", () => {
+  state.documentPanelClosed = true;
+  setDocumentPanelVisibility(false);
+});
 $("sideCollapseButton").addEventListener("click", () => setSideCollapsed(true));
 $("sideExpandButton").addEventListener("click", () => setSideCollapsed(false));
 $("sideResizeHandle").addEventListener("pointerdown", beginSideResize);
@@ -2103,4 +2350,6 @@ clearCaseDetail();
 clearDemoCatalog();
 renderAccountSummary(null);
 renderWorkspaceGovernance(null);
+renderConversation();
+initializeContinuationUi();
 checkSession();

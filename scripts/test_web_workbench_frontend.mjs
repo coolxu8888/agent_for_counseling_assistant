@@ -12,7 +12,27 @@ class ElementStub {
     this._innerHTML = "";
     this.className = "";
     this.hidden = hidden;
-    this.classList = { contains: () => false, toggle: () => {} };
+    this.value = "";
+    this.checked = false;
+    this.disabled = false;
+    this.dataset = {};
+    this.style = {};
+    this.attributes = new Map();
+    this.listeners = new Map();
+    this.selectionStart = 0;
+    this.selectionEnd = 0;
+    this.classList = {
+      contains: (name) => this.className.split(/\s+/).includes(name),
+      toggle: (name, force) => {
+        const names = new Set(this.className.split(/\s+/).filter(Boolean));
+        const next = force === undefined ? !names.has(name) : Boolean(force);
+        if (next) names.add(name);
+        else names.delete(name);
+        this.className = [...names].join(" ");
+      },
+      add: (name) => this.classList.toggle(name, true),
+      remove: (name) => this.classList.toggle(name, false),
+    };
   }
 
   append(...children) {
@@ -26,6 +46,43 @@ class ElementStub {
 
   removeChild(child) {
     this.children = this.children.filter((item) => item !== child);
+  }
+
+  addEventListener(type, listener) {
+    const listeners = this.listeners.get(type) || [];
+    listeners.push(listener);
+    this.listeners.set(type, listeners);
+  }
+
+  removeEventListener(type, listener) {
+    this.listeners.set(type, (this.listeners.get(type) || []).filter((item) => item !== listener));
+  }
+
+  dispatchEvent(event) {
+    const next = event || {};
+    next.target = next.target || this;
+    (this.listeners.get(next.type) || []).forEach((listener) => listener(next));
+    return true;
+  }
+
+  setAttribute(name, value) {
+    this.attributes.set(name, String(value));
+  }
+
+  getAttribute(name) {
+    return this.attributes.get(name) || null;
+  }
+
+  setSelectionRange(start, end) {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+  }
+
+  focus() {}
+
+  insertAdjacentElement(_position, element) {
+    this.parentNode?.appendChild(element);
+    return element;
   }
 
   closest() {
@@ -49,12 +106,15 @@ class ElementStub {
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const appPath = path.resolve(scriptDir, "../web-workbench/app.js");
 const source = fs.readFileSync(appPath, "utf8");
-const bootstrapStart = source.lastIndexOf('document.querySelectorAll(".tab")');
+const bootstrapStart = source.indexOf('// Browser bootstrap');
 assert.ok(bootstrapStart > 0, "frontend function definitions must load before browser bootstrap");
 
 const elements = new Map();
 elements.set("docxPath", new ElementStub("span", { hidden: true }));
 elements.set("docxDownloadAction", new ElementStub("div", { hidden: true }));
+elements.set("messageList", new ElementStub("section"));
+elements.set("inputText", new ElementStub("textarea"));
+elements.set("retryRunButton", new ElementStub("button", { hidden: true }));
 const getElement = (id) => {
   if (!elements.has(id)) elements.set(id, new ElementStub());
   return elements.get(id);
@@ -64,20 +124,29 @@ const documentStub = {
   getElementById: getElement,
   createElement: (tagName) => new ElementStub(tagName),
   querySelectorAll: () => [],
+  addEventListener: () => {},
 };
 const context = vm.createContext({
   console,
   document: documentStub,
+  window: { location: { search: "" }, addEventListener: () => {} },
   localStorage: { setItem: () => {}, getItem: () => null },
 });
 vm.runInContext(source.slice(0, bootstrapStart), context, { filename: appPath });
 
 const indexSource = fs.readFileSync(path.resolve(scriptDir, "../web-workbench/index.html"), "utf8");
+assert.match(indexSource, /id="messageList"/, "the workbench must render a conversation message list");
+assert.match(indexSource, /id="completionEnabled"/, "the composer must expose the continuation toggle");
+assert.match(indexSource, /id="retryRunButton"/, "failed runs must expose an explicit retry action");
+assert.match(indexSource, /id="documentPanel"/, "the workbench must include a hidden document drawer");
+assert.doesNotMatch(indexSource, /class="result-tabs"/, "engineering result tabs must not be visible in the product shell");
+assert.doesNotMatch(indexSource, /data-tab="json"/, "raw JSON must not be exposed as a product tab");
+assert.match(source, /\$\("runButton"\)\.addEventListener\("click", \(\) => runAgent\(\)\)/, "the run click handler must not pass the click event as a request override");
 const visibleActionIndex = indexSource.indexOf('id="docxDownloadAction"');
 assert.ok(visibleActionIndex >= 0, "application markup must include the visible Word action container");
 assert.ok(
-  visibleActionIndex < indexSource.indexOf('class="app-telemetry"'),
-  "visible Word action container must be in the application UI, not hidden telemetry",
+  visibleActionIndex < indexSource.indexOf('id="legacyUiState"'),
+  "visible Word action container must be in the application UI, not hidden compatibility state",
 );
 
 const payload = {
@@ -98,8 +167,19 @@ const payload = {
   },
 };
 
+getElement("inputText").value = "保留这段材料";
+context.showRunError("模型暂时不可用");
+assert.equal(getElement("inputText").value, "保留这段材料", "a failed run must preserve the submitted material");
+vm.runInContext('state.lastRequest = { input: "保留这段材料" }; showRunError("synthetic failure");', context);
+assert.equal(getElement("retryRunButton").hidden, false, "a failed run with a request must expose retry");
+
 context.__payload = payload;
 vm.runInContext('applyLocale("zh-CN"); updateRunResult(__payload);', context);
+
+assert.ok(
+  getElement("messageList").children.some((item) => /结构化首访提纲/.test(item.dataset?.message || "")),
+  "successful runs must render assistant output as a conversation message",
+);
 
 const modeBox = getElement("workflowModeSummary");
 assert.equal(modeBox.children.length, 2, "rendering flow must populate the workflow mode card");
@@ -273,3 +353,140 @@ assert.equal(docxBox.children[0].href, w6Payload.docx.download_url);
 assert.match(docxBox.children[0].textContent, /Word/);
 
 console.log("web-workbench frontend DOM contract: PASS");
+
+class EventTargetStub {
+  constructor() {
+    this.listeners = new Map();
+    this.value = "";
+    this.checked = true;
+    this.selectionStart = 0;
+    this.selectionEnd = 0;
+  }
+
+  addEventListener(type, listener) {
+    const listeners = this.listeners.get(type) || [];
+    listeners.push(listener);
+    this.listeners.set(type, listeners);
+  }
+
+  removeEventListener(type, listener) {
+    this.listeners.set(type, (this.listeners.get(type) || []).filter((item) => item !== listener));
+  }
+
+  dispatch(type, extra = {}) {
+    const event = {
+      type,
+      target: this,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      ...extra,
+    };
+    (this.listeners.get(type) || []).forEach((listener) => listener(event));
+    return event;
+  }
+
+  setSelectionRange(start, end) {
+    this.selectionStart = start;
+    this.selectionEnd = end;
+  }
+
+  focus() {}
+}
+
+const completionPath = path.resolve(scriptDir, "../web-workbench/completion.js");
+const completionSource = fs.readFileSync(completionPath, "utf8");
+const completionContext = vm.createContext({
+  console,
+  Promise,
+  AbortController,
+  setTimeout,
+  clearTimeout,
+  window: {},
+});
+vm.runInContext(completionSource, completionContext, { filename: completionPath });
+const createContinuationController = completionContext.window.WorkbenchCompletion?.createContinuationController;
+assert.equal(typeof createContinuationController, "function", "continuation module must expose a controller factory");
+
+const completionInput = new EventTargetStub();
+const completionGhost = new EventTargetStub();
+const completionStatus = new EventTargetStub();
+let requestCount = 0;
+const continuation = createContinuationController({
+  input: completionInput,
+  ghost: completionGhost,
+  status: completionStatus,
+  delay: 0,
+  request: async () => {
+    requestCount += 1;
+    return { text: "候选" };
+  },
+});
+assert.equal(completionInput.checked, true, "continuation is enabled by default");
+completionInput.value = "材料";
+completionInput.dispatch("input");
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(requestCount, 1, "continuation waits for a pause before requesting");
+assert.equal(completionGhost.textContent, "候选", "resolved continuation is rendered as ghost text");
+
+continuation.clear();
+requestCount = 0;
+completionInput.dispatch("compositionstart");
+completionInput.value = "中文组合";
+completionInput.dispatch("input");
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(requestCount, 0, "composition input must not request continuation");
+completionInput.dispatch("compositionend");
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(requestCount, 1, "compositionend resumes the pause timer");
+
+let resolveFirst;
+let resolveSecond;
+const staleInput = new EventTargetStub();
+const staleGhost = new EventTargetStub();
+const staleStatus = new EventTargetStub();
+const stale = createContinuationController({
+  input: staleInput,
+  ghost: staleGhost,
+  status: staleStatus,
+  delay: 0,
+  request: (value) => new Promise((resolve) => {
+    if (value === "first") resolveFirst = resolve;
+    else resolveSecond = resolve;
+  }),
+});
+staleInput.value = "first";
+staleInput.dispatch("input");
+await new Promise((resolve) => setTimeout(resolve, 0));
+staleInput.value = "second";
+staleInput.dispatch("input");
+await new Promise((resolve) => setTimeout(resolve, 0));
+resolveSecond({ text: "new" });
+await new Promise((resolve) => setTimeout(resolve, 0));
+resolveFirst({ text: "old" });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(staleGhost.textContent, "new", "stale continuation responses must be discarded");
+
+const acceptInput = new EventTargetStub();
+const acceptGhost = new EventTargetStub();
+const acceptStatus = new EventTargetStub();
+const accept = createContinuationController({
+  input: acceptInput,
+  ghost: acceptGhost,
+  status: acceptStatus,
+  delay: 0,
+  request: async () => "续写",
+});
+acceptInput.value = "已有";
+acceptInput.selectionStart = 2;
+acceptInput.selectionEnd = 2;
+acceptInput.dispatch("input");
+await new Promise((resolve) => setTimeout(resolve, 0));
+const tabEvent = acceptInput.dispatch("keydown", { key: "Tab" });
+assert.equal(tabEvent.defaultPrevented, true, "Tab accepts a visible continuation candidate");
+assert.equal(acceptInput.value, "已有续写", "Tab inserts the candidate at the caret");
+acceptInput.dispatch("keydown", { key: "Escape" });
+assert.equal(acceptGhost.textContent, "", "Escape dismisses a continuation candidate");
+assert.equal(accept.undo(), true, "the accepted candidate can be undone once");
+assert.equal(acceptInput.value, "已有", "undo restores the pre-accept input exactly");
+console.log("continuation interaction contract: PASS");
