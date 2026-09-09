@@ -304,10 +304,15 @@ def render_body(data):
 
 def build_document_xml(data):
     body = "".join(render_body(data))
+    section_properties = (
+        '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>'
+        '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>'
+        "</w:sectPr>"
+    )
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         f'<w:document xmlns:w="{WORD_NS}">'
-        f"<w:body>{body}<w:sectPr/></w:body>"
+        f"<w:body>{body}{section_properties}</w:body>"
         "</w:document>"
     )
 
@@ -364,13 +369,16 @@ def build_document_model_xml(document):
     return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         f'<w:document xmlns:w="{WORD_NS}">'
-        f"<w:body>{''.join(parts)}<w:sectPr/></w:body>"
+        f"<w:body>{''.join(parts)}"
+        '<w:sectPr><w:pgSz w:w="12240" w:h="15840"/>'
+        '<w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/>'
+        "</w:sectPr></w:body>"
         "</w:document>"
     )
 
 
 def render_document_model(document, output_path, template_path=None):
-    """Render the current block model; template_path is validated provenance only."""
+    """Render the current block model, optionally reusing a template package envelope."""
 
     if template_path is not None:
         template = Path(template_path)
@@ -379,7 +387,18 @@ def render_document_model(document, output_path, template_path=None):
         with zipfile.ZipFile(template, "r") as package:
             if "word/document.xml" not in package.namelist():
                 raise ValueError("DOCX template is missing word/document.xml.")
-    write_docx_package(output_path, build_document_model_xml(document))
+            output = Path(output_path)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as destination:
+                for item in package.infolist():
+                    payload = (
+                        build_document_model_xml(document).encode("utf-8")
+                        if item.filename == "word/document.xml"
+                        else package.read(item.filename)
+                    )
+                    destination.writestr(item, payload)
+    else:
+        write_docx_package(output_path, build_document_model_xml(document))
     return docx_success(output_path)
 
 
@@ -410,6 +429,8 @@ def styles_xml():
 <w:styles xmlns:w="{WORD_NS}">
   <w:style w:type="paragraph" w:styleId="Heading1"><w:name w:val="heading 1"/></w:style>
   <w:style w:type="paragraph" w:styleId="Heading2"><w:name w:val="heading 2"/></w:style>
+  <w:style w:type="paragraph" w:styleId="Heading3"><w:name w:val="heading 3"/></w:style>
+  <w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/></w:style>
 </w:styles>"""
 
 

@@ -101,6 +101,9 @@ class WorkbenchDocumentsTest(unittest.TestCase):
 
             with zipfile.ZipFile(output) as package:
                 xml = package.read("word/document.xml").decode("utf-8")
+                rendered_styles = package.read("word/styles.xml")
+            with zipfile.ZipFile(template) as package:
+                template_styles = package.read("word/styles.xml")
 
         self.assertEqual(result["status"], "PASS")
         self.assertIn("咨询记录", xml)
@@ -108,6 +111,8 @@ class WorkbenchDocumentsTest(unittest.TestCase):
         self.assertIn("字段", xml)
         self.assertIn("<w:b/>", xml)
         self.assertIn("<w:i/>", xml)
+        self.assertIn('w:pgSz w:w="12240" w:h="15840"', xml)
+        self.assertEqual(rendered_styles, template_styles)
 
     def test_render_failure_keeps_current_text_and_previous_word(self):
         with tempfile.TemporaryDirectory() as tmp:
