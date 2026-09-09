@@ -312,6 +312,77 @@ def build_document_xml(data):
     )
 
 
+def _model_run_xml(run):
+    text = escape(str(run.get("text", "")))
+    marks = set(run.get("marks", []))
+    properties = []
+    if "bold" in marks:
+        properties.append("<w:b/>")
+    if "italic" in marks:
+        properties.append("<w:i/>")
+    run_properties = f"<w:rPr>{''.join(properties)}</w:rPr>" if properties else ""
+    return f'<w:r>{run_properties}<w:t xml:space="preserve">{text}</w:t></w:r>'
+
+
+def _model_paragraph_xml(runs, style=None, prefix=""):
+    style_xml = f'<w:pPr><w:pStyle w:val="{escape(style)}"/></w:pPr>' if style else ""
+    prefix_xml = _model_run_xml({"text": prefix, "marks": []}) if prefix else ""
+    runs_xml = "".join(_model_run_xml(run) for run in runs)
+    return f"<w:p>{style_xml}{prefix_xml}{runs_xml}</w:p>"
+
+
+def _model_table_xml(rows):
+    row_xml = []
+    for row in rows:
+        cells = []
+        for cell in row:
+            cells.append(f"<w:tc>{_model_paragraph_xml(cell)}</w:tc>")
+        row_xml.append("<w:tr>" + "".join(cells) + "</w:tr>")
+    return "<w:tbl>" + "".join(row_xml) + "</w:tbl>"
+
+
+def build_document_model_xml(document):
+    """Build a minimal, deterministic OOXML document from canonical blocks."""
+
+    if not isinstance(document, dict) or not isinstance(document.get("blocks"), list):
+        raise ValueError("Document model must contain a blocks list.")
+    parts = []
+    for block in document["blocks"]:
+        block_type = block.get("type")
+        if block_type == "paragraph":
+            parts.append(_model_paragraph_xml(block.get("runs", [])))
+        elif block_type == "heading":
+            parts.append(_model_paragraph_xml(block.get("runs", []), f"Heading{block.get('level', 1)}"))
+        elif block_type == "list":
+            for index, item in enumerate(block.get("items", []), start=1):
+                prefix = f"{index}. " if block.get("ordered") else "• "
+                parts.append(_model_paragraph_xml(item, "ListParagraph", prefix=prefix))
+        elif block_type == "table":
+            parts.append(_model_table_xml(block.get("rows", [])))
+        else:
+            raise ValueError(f"Unsupported document block type: {block_type!r}.")
+    return (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        f'<w:document xmlns:w="{WORD_NS}">'
+        f"<w:body>{''.join(parts)}<w:sectPr/></w:body>"
+        "</w:document>"
+    )
+
+
+def render_document_model(document, output_path, template_path=None):
+    """Render the current block model; template_path is validated provenance only."""
+
+    if template_path is not None:
+        template = Path(template_path)
+        if not template.exists():
+            raise FileNotFoundError(f"DOCX template not found: {template}")
+        with zipfile.ZipFile(template, "r") as package:
+            if "word/document.xml" not in package.namelist():
+                raise ValueError("DOCX template is missing word/document.xml.")
+    write_docx_package(output_path, build_document_model_xml(document))
+    return docx_success(output_path)
+
+
 def content_types_xml():
     return """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
