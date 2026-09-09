@@ -142,43 +142,61 @@ C 负责 HTTP、会话和所有权；B 负责 `workbench_documents.py` 的当前
 
 `GET /api/documents?run_id=<opaque-run-id>`
 
-成功响应（B 模块返回的 `content` 是当前唯一可编辑文本，格式字段由 B 合同固定）：
+成功响应中的 `document` 是 B 模块的 canonical JSON；`blocks` 是当前唯一可编辑状态，不另存“AI 原稿”：
 
 ```json
 {
   "status":"success",
   "document": {
+    "schema":"web-workbench-document/v1",
+    "document_id":"2026-09-09-110000-W3",
+    "revision":4,
+    "updated_at":"2026-09-09T11:20:00+00:00",
+    "template_ref":null,
+    "blocks":[
+      {"type":"heading","level":1,"runs":[{"text":"本次咨询记录","marks":["bold"]}]},
+      {"type":"paragraph","runs":[{"text":"当前文本","marks":[]}]}
+    ],
     "run_id":"run-opaque-12",
     "case_id":12,
-    "format":"markdown",
-    "content":"# 本次咨询记录\n……",
-    "revision":4,
     "docx_available":true,
-    "updated_at":"2026-09-09T11:20:00+08:00"
+    "download_url":"/api/documents/download?run_id=run-opaque-12"
   }
 }
 ```
 
-无 Word/文档状态返回 `404 document_not_found`，跨账号或已删个案同样返回 `404`。
+没有 `current_document.json` 返回 `404`、`code:"document_not_found"`；跨账号、已删个案和未注册 run 同样返回 `404`，不得泄露路径。
 
 ### 5.2 保存、重新生成和下载
 
 `POST /api/documents` 请求：
 
 ```json
-{"action":"save", "run_id":"run-opaque-12", "content":"# 修改后的当前文档", "revision":4}
+{
+  "action":"save",
+  "run_id":"run-opaque-12",
+  "revision":4,
+  "document":{
+    "schema":"web-workbench-document/v1",
+    "document_id":"run-opaque-12",
+    "revision":4,
+    "updated_at":"2026-09-09T11:20:00+00:00",
+    "template_ref":null,
+    "blocks":[{"type":"paragraph","runs":[{"text":"修改后的当前文档","marks":[]}]}]
+  }
+}
 ```
 
-成功返回新的 `revision` 和当前状态。`revision` 只用于并发冲突控制，不代表另一个“原始版”。revision 过期返回 `409`：
+成功返回新的 `revision` 和完整当前状态。`revision` 只用于并发冲突控制，不代表另一个“原始版”。schema/block 校验失败返回 `400 document_invalid`；revision 过期返回 `409`：
 
 ```json
-{"status":"error", "code":"document_revision_conflict", "message":"Document changed; reload before saving.", "document":{"revision":5,"content":"…"}}
+{"status":"error", "code":"document_revision_conflict", "message":"Document changed; reload before saving.", "document":{"revision":5,"blocks":[...]}}
 ```
 
 重新生成：
 
 ```json
-{"action":"regenerate", "run_id":"run-opaque-12", "revision":5, "confirm_overwrite":true}
+{"action":"regenerate", "run_id":"run-opaque-12", "revision":5, "confirm_overwrite":true, "document":{ "schema":"web-workbench-document/v1", "document_id":"run-opaque-12", "revision":5, "updated_at":"2026-09-09T11:20:00+00:00", "template_ref":null, "blocks":[...] }}
 ```
 
 没有 `confirm_overwrite=true` 时返回 `409 document_overwrite_confirmation_required`；服务端在覆盖前必须确认，失败时保留现有当前内容。B 模块负责重生成/渲染失败时保留文本，C 只转译安全错误。

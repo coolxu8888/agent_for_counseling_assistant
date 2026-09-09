@@ -1266,6 +1266,118 @@ def _metadata_rag_chunks(chunks):
     ]
 
 
+def _non_negative_int(value):
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def normalize_usage(usage):
+    """Normalize provider usage without turning unavailable values into zero."""
+    if not isinstance(usage, dict):
+        return {
+            "input_tokens": None,
+            "output_tokens": None,
+            "total_tokens": None,
+            "status": "unavailable",
+            "total_source": None,
+        }
+
+    def first_valid(*keys):
+        for key in keys:
+            if key in usage:
+                value = _non_negative_int(usage.get(key))
+                if value is not None:
+                    return value
+        return None
+
+    input_tokens = first_valid("input_tokens", "prompt_tokens")
+    output_tokens = first_valid("output_tokens", "completion_tokens")
+    has_provider_total = "total_tokens" in usage
+    provider_total = _non_negative_int(usage.get("total_tokens")) if has_provider_total else None
+    if provider_total is not None:
+        total_tokens = provider_total
+        total_source = "provider"
+    elif not has_provider_total and input_tokens is not None and output_tokens is not None:
+        total_tokens = input_tokens + output_tokens
+        total_source = "derived"
+    else:
+        total_tokens = None
+        total_source = None
+
+    status = "available" if input_tokens is not None and output_tokens is not None and total_tokens is not None else "unavailable"
+    return {
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+        "status": status,
+        "total_source": total_source,
+    }
+
+
+def sanitize_usage(usage):
+    """Keep provider usage metadata bounded to scalar, non-secret values."""
+    if not isinstance(usage, dict):
+        return None
+    allowed_keys = {
+        "prompt_tokens",
+        "completion_tokens",
+        "total_tokens",
+        "input_tokens",
+        "output_tokens",
+        "prompt_cache_hit_tokens",
+        "prompt_cache_miss_tokens",
+        "cached_tokens",
+        "reasoning_tokens",
+    }
+    sanitized = {}
+    for key, value in usage.items():
+        if not isinstance(key, str) or len(key) > 80 or key not in allowed_keys:
+            continue
+        if isinstance(value, bool) or isinstance(value, (int, float)):
+            sanitized[key] = value
+        elif value is None:
+            sanitized[key] = None
+        elif isinstance(value, str):
+            sanitized[key] = _safe_error_message(value)
+    return sanitized
+
+
+def run_continuation(prefix, context="", config=None, http_post_json=None):
+    """Request a short inline completion with the same DeepSeek client as agent runs."""
+    prefix = str(prefix or "").strip()
+    context = str(context or "").strip()
+    if not prefix and not context:
+        raise AgentInputError("Continuation input is required.")
+    api_config = config or load_deepseek_config()
+    http_post_json = http_post_json or post_json
+    prompt_parts = [
+        "你是咨询师助理，只为咨询师正在编辑的去识别材料提供一句简短的续写候选。",
+        "不要诊断、风险定级、编造事实或替代咨询师判断。只返回候选文本，不要解释。",
+    ]
+    if context:
+        prompt_parts.append(f"已有上下文：\n{context}")
+    prompt_parts.append(f"当前输入：\n{prefix}")
+    payload = build_chat_payload(api_config.model, "\n\n".join(prompt_parts))
+    payload["max_tokens"] = 512
+    url = deepseek_chat_completions_url(api_config.base_url)
+    headers = {"Authorization": f"Bearer {api_config.api_key}"}
+    started = time.monotonic()
+    response_json = http_post_json(url, headers, payload, api_config.timeout_seconds)
+    completion = extract_answer_text(response_json).strip()
+    if not completion:
+        raise ValueError("Malformed DeepSeek response: empty continuation")
+    raw_usage = response_json.get("usage") if isinstance(response_json, dict) else None
+    return {
+        "completion": completion,
+        "provider": "deepseek",
+        "model": api_config.model,
+        "latency_seconds": time.monotonic() - started,
+        "usage": sanitize_usage(raw_usage),
+        "usage_normalized": normalize_usage(raw_usage),
+    }
+
+
 def strip_agent_marker(text, workflow):
     lines = []
     for line in text.splitlines():
@@ -1872,7 +1984,30 @@ def run_agent_once(
         )
         return AgentRunResult(workflow.workflow_id, "error", output_dir)
 
+    raw_usage = response_json.get("usage") if isinstance(response_json, dict) else None
+    metadata = {
+        "status": "success",
+        "workflow": workflow.workflow_id,
+        "workflow_name": workflow.name,
+        "provider": "deepseek",
+        "model": api_config.model,
+        "selected_rag_chunks": chunk_ids,
+        "rag_chunks": _metadata_rag_chunks(chunks),
+        "structured": structured,
+        "w1_mode": w1_mode,
+        "created_at": _isoformat(created_at),
+        "latency_seconds": time.monotonic() - started,
+        "usage_normalized": normalize_usage(raw_usage),
+    }
+    if isinstance(response_json, dict) and "usage" in response_json:
+        metadata["usage"] = sanitize_usage(raw_usage)
+
+    # Persist model output and usage before any validation or DOCX work. A
+    # later validation/rendering failure must never discard generated text or
+    # the provider usage that already incurred cost.
     (output_dir / "raw_output.txt").write_text(answer.rstrip("\n") + "\n", encoding="utf-8")
+    write_json(output_dir / "metadata.json", metadata)
+
     clean_answer = strip_agent_marker(answer, workflow)
     safety_check = None
     if not no_clean:
@@ -1893,26 +2028,14 @@ def run_agent_once(
         write_json(output_dir / "structured_check.json", structured_check)
         if docx:
             if structured_data is not None and structured_check["status"] == "PASS":
-                docx_check = render_docx(structured_data, output_dir / "output.docx")
+                try:
+                    docx_check = render_docx(structured_data, output_dir / "output.docx")
+                except Exception:
+                    docx_check = docx_failure("DOCX rendering failed.")
             else:
                 docx_check = docx_failure("DOCX rendering skipped because structured output did not pass validation.")
             write_json(output_dir / "docx_check.json", docx_check)
 
-    metadata = {
-        "status": "success",
-        "workflow": workflow.workflow_id,
-        "workflow_name": workflow.name,
-        "provider": "deepseek",
-        "model": api_config.model,
-        "selected_rag_chunks": chunk_ids,
-        "rag_chunks": _metadata_rag_chunks(chunks),
-        "structured": structured,
-        "w1_mode": w1_mode,
-        "created_at": _isoformat(created_at),
-        "latency_seconds": time.monotonic() - started,
-    }
-    if "usage" in response_json:
-        metadata["usage"] = response_json["usage"]
     if safety_check is not None:
         metadata["safety_status"] = safety_check["status"]
         metadata["rubric_status"] = safety_check["rubric_status"]

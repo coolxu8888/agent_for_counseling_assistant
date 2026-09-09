@@ -1,5 +1,7 @@
 import argparse
 import base64
+import csv
+import io
 import json
 import mimetypes
 import os
@@ -7,19 +9,29 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
+import time
 import zipfile
 from datetime import datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from run_agent import AgentInputError, AgentRunResult, create_run_dir, detect_w1_mode, run_agent_once
+from run_agent import (
+    AgentInputError,
+    AgentRunResult,
+    create_run_dir,
+    detect_w1_mode,
+    normalize_usage,
+    run_agent_once,
+    run_continuation,
+)
 from fill_docx_template import (
     extract_template_slots,
     fill_docx_template,
@@ -44,7 +56,11 @@ SESSION_COOKIE = "workbench_session"
 MOBILE_API_VERSION = "v1"
 MOBILE_API_PREFIX = f"/api/mobile/{MOBILE_API_VERSION}"
 STORE = WorkbenchStore(DB_PATH, UPLOAD_ROOT)
+_DOCUMENT_MODULE = None
+_CONTINUATION_LAST_REQUEST = {}
+_CONTINUATION_LOCK = threading.Lock()
 WORKSPACE_BACKUP_VERSION = 1
+CURRENT_DOCUMENT_FILENAME = "current_document.json"
 RUN_ARTIFACT_FILE_NAMES = {
     "input": "input.json",
     "prompt_package": "prompt_package.txt",
@@ -60,6 +76,19 @@ RUN_ARTIFACT_FILE_NAMES = {
     "template_draft": "template_draft.json",
     "template_report": "template_fill_report.json",
 }
+
+
+def get_document_module():
+    """Load B's canonical document service lazily so C remains independently testable."""
+    global _DOCUMENT_MODULE
+    if _DOCUMENT_MODULE is not None:
+        return _DOCUMENT_MODULE
+    try:
+        import workbench_documents
+    except ImportError:
+        return None
+    _DOCUMENT_MODULE = workbench_documents
+    return _DOCUMENT_MODULE
 
 DEMO_SCENARIOS = [
     {
@@ -1159,6 +1188,13 @@ def error_response(status, message, issues=None):
     return json_response(payload, status=status)
 
 
+def contract_error_response(status, code, message, **extra):
+    """Return a coded error for new HTTP contracts without changing legacy shapes."""
+    payload = {"status": "error", "code": code, "message": message}
+    payload.update(extra)
+    return json_response(payload, status=status)
+
+
 def request_is_https(handler):
     if handler is None:
         return False
@@ -1622,11 +1658,39 @@ def load_saved_run_payload(run_record):
     return payload
 
 
+def product_run_payload(payload):
+    """Remove backend diagnostics before a regular Web response is serialized."""
+    result = dict(payload or {})
+    metadata = result.get("metadata")
+    if isinstance(metadata, dict):
+        allowed = {
+            "status",
+            "workflow",
+            "workflow_name",
+            "structured",
+            "w1_mode",
+            "safety_status",
+            "rubric_status",
+            "structured_status",
+            "docx_status",
+        }
+        result["metadata"] = {key: metadata[key] for key in allowed if key in metadata}
+    return result
+
+
 def handle_api_run(payload):
     requested_workflow = str(payload.get("workflow") or "AUTO")
     user_input = payload.get("input", "")
     if not str(user_input).strip():
         return error_response(400, "Input is required.")
+    resolved_case_id = None
+    if payload.get("case_id") not in (None, ""):
+        try:
+            resolved_case_id = int(payload.get("case_id"))
+        except (TypeError, ValueError):
+            return error_response(400, "case_id must be an integer.")
+        if payload.get("user_id") and not STORE.get_case(int(payload["user_id"]), resolved_case_id):
+            return error_response(404, "Case not found.")
     route_details = detect_workflow_details(user_input) if requested_workflow == "AUTO" else {
         "workflow": requested_workflow,
         "score": None,
@@ -1657,10 +1721,8 @@ def handle_api_run(payload):
             structured=structured or render_docx,
             docx=render_docx,
         )
-        case_id = payload.get("case_id")
         if payload.get("user_id"):
             user_id = int(payload["user_id"])
-            resolved_case_id = int(case_id) if case_id else None
             STORE.register_run_artifact(
                 user_id,
                 path_for_ui(result.run_dir),
@@ -1718,7 +1780,7 @@ def handle_api_run(payload):
         w3_record_brief = describe_w3_record_brief(response_payload)
         if w3_record_brief:
             response_payload.update(w3_record_brief)
-        return json_response(response_payload)
+        return json_response(product_run_payload(response_payload))
     except AgentInputError as exc:
         return error_response(400, str(exc))
     except Exception as exc:
@@ -1846,6 +1908,14 @@ def handle_draft_template(payload):
         raw_input = str(payload.get("raw_input") or "").strip()
         if not raw_input:
             return error_response(400, "Raw input is required.")
+        resolved_case_id = None
+        if payload.get("case_id") not in (None, ""):
+            try:
+                resolved_case_id = int(payload.get("case_id"))
+            except (TypeError, ValueError):
+                return error_response(400, "case_id must be an integer.")
+            if user_id and not STORE.get_case(user_id, resolved_case_id):
+                return error_response(404, "Case not found.")
         template_path = resolve_template_path(
             payload.get("template_path"),
             user_id=user_id,
@@ -1866,9 +1936,7 @@ def handle_draft_template(payload):
             custom_style=str(payload.get("custom_style") or ""),
             existing_content_policy=str(payload.get("existing_content_policy") or "merge"),
         )
-        case_id = payload.get("case_id")
         if user_id:
-            resolved_case_id = int(case_id) if case_id else None
             STORE.register_run_artifact(
                 user_id,
                 path_for_ui(run_dir),
@@ -2209,24 +2277,592 @@ def mobile_run_route(path):
     return None
 
 
+def is_admin_user(user):
+    return bool(user and str(user.get("role") or "").lower() == "admin")
+
+
+def _admin_target_user(payload):
+    target_id = payload.get("user_id")
+    if target_id not in (None, ""):
+        try:
+            target = STORE.get_user(int(target_id))
+        except (TypeError, ValueError):
+            target = None
+    else:
+        target = STORE.get_user_by_username(str(payload.get("username") or "").strip())
+    if not target:
+        raise ValueError("User not found.")
+    return target
+
+
+def _record_admin_action(actor, action, target_id=None, status="success"):
+    details = {"status": status}
+    if target_id is not None:
+        details["target_user_id"] = int(target_id)
+    STORE.audit(actor["id"], None, action, details)
+    append_run_log(action, user_id=actor["id"], details=details)
+
+
+def handle_admin_users(user, payload=None):
+    if not is_admin_user(user):
+        return error_response(403, "Administrator access is required.")
+    payload = payload or {}
+    action = str(payload.get("action") or "list").strip().lower()
+    try:
+        if action == "list":
+            return json_response({"status": "success", "users": STORE.list_users()})
+        if action == "create":
+            created = STORE.create_user(
+                str(payload.get("username") or ""),
+                str(payload.get("password") or ""),
+                role=str(payload.get("role") or "counselor"),
+            )
+            _record_admin_action(user, "admin.user.create", created["id"])
+            return json_response({"status": "success", "user": created}, status=201)
+        if action == "invite":
+            invitation = STORE.create_invitation(
+                user["id"],
+                str(payload.get("username") or ""),
+                role=str(payload.get("role") or "counselor"),
+                expires_in_hours=payload.get("expires_in_hours", 72),
+            )
+            _record_admin_action(user, "admin.invite.create")
+            return json_response({"status": "success", "invite": invitation}, status=201)
+        if action == "issue_recovery":
+            target = _admin_target_user(payload)
+            recovery = STORE.issue_recovery_token(
+                user["id"],
+                target["id"],
+                expires_in_hours=payload.get("expires_in_hours", 24),
+            )
+            _record_admin_action(user, "admin.recovery.issue", target["id"])
+            return json_response({"status": "success", "recovery": recovery}, status=201)
+        if action == "reset_password":
+            target = _admin_target_user(payload)
+            updated = STORE.reset_user_password(
+                user["id"], target["id"], str(payload.get("new_password") or "")
+            )
+            _record_admin_action(user, "admin.password.reset", target["id"])
+            return json_response({"status": "success", "user": updated})
+        return error_response(400, "Unsupported admin user action.")
+    except PermissionError:
+        return error_response(403, "Administrator access is required.")
+    except ValueError as exc:
+        return error_response(400, str(exc))
+
+
+def handle_recover(payload, handler=None):
+    token = str(payload.get("recovery_token") or "").strip()
+    new_password = str(payload.get("new_password") or "")
+    password_confirm = str(payload.get("new_password_confirm") or "")
+    if not token:
+        return error_response(400, "recovery_token is required.")
+    if new_password != password_confirm:
+        return error_response(400, "New password confirmation does not match.")
+    try:
+        target = STORE.consume_recovery_token(token)
+        if not target:
+            return error_response(403, "Recovery token is invalid or expired.")
+        STORE.set_user_password(target["user_id"], new_password)
+    except ValueError as exc:
+        return error_response(400, str(exc))
+    auth = STORE.authenticate(target["username"], new_password)
+    if not auth:
+        return error_response(500, "Password updated, but sign-in failed.")
+    _record_admin_action(
+        {"id": target["user_id"]},
+        "auth.recovery.complete",
+        target["user_id"],
+    )
+    return json_response_with_headers(
+        {
+            "status": "success",
+            "user": auth["user"],
+            "expires_at": auth["expires_at"],
+            "auth_config": auth_config(),
+            "workspace_policy": workspace_policy(),
+        },
+        {"Set-Cookie": cookie_header(auth["token"], secure=request_is_https(handler))},
+    )
+
+
+def continuation_rate_limit_seconds():
+    return env_int("WORKBENCH_CONTINUATION_MIN_INTERVAL_MS", default=1000, minimum=0) / 1000.0
+
+
+def continuation_max_chars():
+    return env_int("WORKBENCH_CONTINUATION_MAX_CHARS", default=4000, minimum=1)
+
+
+def handle_continuation(user, payload=None):
+    payload = payload or {}
+    request_id = str(payload.get("request_id") or "").strip()
+    if not request_id or len(request_id) > 128:
+        return error_response(400, "request_id is required.")
+    if payload.get("enabled") is False:
+        return error_response(400, "Continuation is disabled.")
+    prefix = str(payload.get("prefix") or "")
+    context = str(payload.get("context") or "")
+    if not prefix.strip() and not context.strip():
+        return error_response(400, "Continuation input is required.")
+    if len(prefix) + len(context) > continuation_max_chars():
+        return error_response(400, "Continuation input is too long.")
+
+    case_id = payload.get("case_id")
+    resolved_case_id = None
+    if case_id not in (None, ""):
+        try:
+            resolved_case_id = int(case_id)
+        except (TypeError, ValueError):
+            return error_response(400, "case_id must be an integer.")
+        if not STORE.get_case(user["id"], resolved_case_id):
+            return error_response(404, "Case not found.")
+
+    now = time.monotonic()
+    interval = continuation_rate_limit_seconds()
+    with _CONTINUATION_LOCK:
+        previous = _CONTINUATION_LAST_REQUEST.get(user["id"])
+        if previous is not None and interval and now - previous < interval:
+            retry_after = max(1, int(interval - (now - previous) + 0.999))
+            status, headers, body = error_response(429, "Continuation is temporarily rate limited.")
+            headers["Retry-After"] = str(retry_after)
+            return status, headers, body
+        _CONTINUATION_LAST_REQUEST[user["id"]] = now
+
+    try:
+        result = run_continuation(prefix, context=context)
+    except AgentInputError:
+        return error_response(400, "Continuation input is invalid.")
+    except Exception as exc:
+        message = str(exc).lower()
+        if "timeout" in message or "timed out" in message:
+            return error_response(504, "Continuation timed out; try again.")
+        if "deepseek_api_key" in message or "missing deepseek" in message:
+            return error_response(503, "Continuation service unavailable.")
+        return error_response(502, "Continuation failed; try again.")
+
+    completion = str((result or {}).get("completion") or "").strip()
+    if not completion:
+        return error_response(502, "Continuation failed; try again.")
+    return json_response({"status": "success", "request_id": request_id, "completion": completion})
+
+
+def _document_run_id(value):
+    run_id = str(value or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id):
+        return ""
+    return run_id
+
+
+def _authorized_document_run(user, run_id):
+    run_id = _document_run_id(run_id)
+    if not run_id:
+        return None, None
+    for record in STORE.list_run_artifacts(user["id"], limit=1000):
+        run_dir = Path(str(record.get("run_dir") or "")).resolve()
+        if run_dir.name != run_id or not is_relative_to(run_dir, RUN_ROOT):
+            continue
+        if not run_dir.is_dir():
+            return None, None
+        return record, run_dir
+    return None, None
+
+
+def _document_view(document, run_id, record, run_dir):
+    view = dict(document)
+    view["run_id"] = run_id
+    if record.get("case_id") is not None:
+        view["case_id"] = record["case_id"]
+    docx_available = (Path(run_dir) / RUN_ARTIFACT_FILE_NAMES["docx"]).is_file()
+    view["docx_available"] = docx_available
+    view["download_url"] = (
+        f"/api/documents/download?run_id={quote(run_id, safe='')}" if docx_available else None
+    )
+    return view
+
+
+def _document_revision_response(module, exc, run_id, record, run_dir):
+    current = getattr(exc, "current", None)
+    document = (
+        _document_view(current, run_id, record, run_dir)
+        if isinstance(current, dict)
+        else None
+    )
+    return contract_error_response(
+        409,
+        "document_revision_conflict",
+        "Document changed; reload before saving.",
+        document=document,
+    )
+
+
+def _is_document_revision_conflict(module, exc):
+    conflict_type = getattr(module, "DocumentRevisionConflict", None)
+    return bool(conflict_type and isinstance(exc, conflict_type))
+
+
+def _document_expected_revision(payload):
+    raw_revision = payload.get("revision", payload.get("expected_revision"))
+    if raw_revision in (None, ""):
+        return None, None
+    if isinstance(raw_revision, bool):
+        return None, contract_error_response(400, "document_revision_invalid", "revision must be a non-negative integer.")
+    try:
+        revision = int(raw_revision)
+    except (TypeError, ValueError):
+        return None, contract_error_response(400, "document_revision_invalid", "revision must be a non-negative integer.")
+    if revision < 0:
+        return None, contract_error_response(400, "document_revision_invalid", "revision must be a non-negative integer.")
+    return revision, None
+
+
+def _document_candidate(payload, run_id):
+    candidate = payload.get("document")
+    if not isinstance(candidate, dict):
+        return None, contract_error_response(400, "document_invalid", "document must be a canonical document object.")
+    if candidate.get("document_id") != run_id:
+        return None, contract_error_response(400, "document_invalid", "document_id must match run_id.")
+    return dict(candidate), None
+
+
+def _document_render_payload(result, run_dir, revision):
+    status = str((result or {}).get("status") or "FAIL").upper()
+    try:
+        rendered_revision = int((result or {}).get("revision", revision))
+    except (TypeError, ValueError):
+        rendered_revision = revision
+    if status == "PASS":
+        return {
+            "status": "PASS",
+            "revision": rendered_revision,
+            "docx_available": (Path(run_dir) / RUN_ARTIFACT_FILE_NAMES["docx"]).is_file(),
+        }
+    return {
+        "status": "FAIL",
+        "revision": rendered_revision,
+        "message": "Document rendering failed; current text was kept.",
+    }
+
+
+def handle_document_get(user, run_id):
+    normalized_run_id = _document_run_id(run_id)
+    if not normalized_run_id:
+        return contract_error_response(400, "document_run_required", "run_id is required.")
+    module = get_document_module()
+    if module is None:
+        return contract_error_response(503, "document_service_unavailable", "Document service unavailable.")
+    record, run_dir = _authorized_document_run(user, normalized_run_id)
+    if not record:
+        return contract_error_response(404, "document_not_found", "Document not found.")
+    try:
+        document = module.load_current_document(run_dir)
+    except (FileNotFoundError, ValueError, TypeError, json.JSONDecodeError):
+        return contract_error_response(404, "document_not_found", "Document not found.")
+    if not isinstance(document, dict):
+        return contract_error_response(404, "document_not_found", "Document not found.")
+    return json_response(
+        {
+            "status": "success",
+            "document": _document_view(document, normalized_run_id, record, run_dir),
+        }
+    )
+
+
+def handle_documents(user, payload=None):
+    payload = payload or {}
+    run_id = _document_run_id(payload.get("run_id"))
+    if not run_id:
+        return contract_error_response(400, "document_run_required", "run_id is required.")
+    action = str(payload.get("action") or "").strip().lower()
+    if action not in {"save", "regenerate"}:
+        return contract_error_response(400, "document_action_invalid", "Unsupported document action.")
+    module = get_document_module()
+    if module is None:
+        return contract_error_response(503, "document_service_unavailable", "Document service unavailable.")
+    record, run_dir = _authorized_document_run(user, run_id)
+    if not record:
+        return contract_error_response(404, "document_not_found", "Document not found.")
+    expected_revision, revision_error = _document_expected_revision(payload)
+    if revision_error:
+        return revision_error
+
+    if action == "save":
+        candidate, candidate_error = _document_candidate(payload, run_id)
+        if candidate_error:
+            return candidate_error
+        try:
+            saved = module.save_current_document(
+                run_dir,
+                candidate,
+                expected_revision=expected_revision,
+            )
+        except Exception as exc:
+            if _is_document_revision_conflict(module, exc):
+                return _document_revision_response(module, exc, run_id, record, run_dir)
+            if isinstance(exc, (ValueError, TypeError, KeyError, json.JSONDecodeError)):
+                return contract_error_response(400, "document_invalid", "Document payload is invalid.")
+            return contract_error_response(502, "document_save_failed", "Document could not be saved.")
+        if not isinstance(saved, dict):
+            return contract_error_response(502, "document_save_failed", "Document could not be saved.")
+        return json_response(
+            {
+                "status": "success",
+                "document": _document_view(saved, run_id, record, run_dir),
+            }
+        )
+
+    if action == "regenerate":
+        if payload.get("confirm_overwrite") is not True:
+            return contract_error_response(
+                409,
+                "document_overwrite_confirmation_required",
+                "Confirm overwrite before regenerating the Word document.",
+            )
+        try:
+            current = module.load_current_document(run_dir)
+        except (FileNotFoundError, ValueError, TypeError, json.JSONDecodeError):
+            current = None
+        if not isinstance(current, dict):
+            return contract_error_response(404, "document_not_found", "Document not found.")
+        if expected_revision is not None and expected_revision != current.get("revision"):
+            class _CurrentRevisionConflict:
+                pass
+
+            conflict = _CurrentRevisionConflict()
+            conflict.current = current
+            return _document_revision_response(module, conflict, run_id, record, run_dir)
+
+        candidate = payload.get("document")
+        if candidate is not None:
+            candidate, candidate_error = _document_candidate(payload, run_id)
+            if candidate_error:
+                return candidate_error
+            try:
+                current = module.save_current_document(
+                    run_dir,
+                    candidate,
+                    expected_revision=expected_revision,
+                )
+            except Exception as exc:
+                if _is_document_revision_conflict(module, exc):
+                    return _document_revision_response(module, exc, run_id, record, run_dir)
+                if isinstance(exc, (ValueError, TypeError, KeyError, json.JSONDecodeError)):
+                    return contract_error_response(400, "document_invalid", "Document payload is invalid.")
+                return contract_error_response(502, "document_save_failed", "Document could not be saved.")
+        revision = current.get("revision", 0)
+        template_path = None
+        template_ref = current.get("template_ref") if isinstance(current, dict) else None
+        if template_ref:
+            try:
+                template_path = resolve_template_path(
+                    user_id=user["id"], template_ref=template_ref
+                )
+            except (FileNotFoundError, PermissionError, ValueError):
+                return json_response(
+                    {
+                        "status": "success",
+                        "document": _document_view(current, run_id, record, run_dir),
+                        "render": {
+                            "status": "FAIL",
+                            "revision": revision,
+                            "message": "Document rendering failed; current text was kept.",
+                        },
+                    }
+                )
+        try:
+            rendered = module.render_current_document(
+                run_dir,
+                template_path=template_path,
+            )
+        except Exception:
+            rendered = {"status": "FAIL", "revision": revision}
+        return json_response(
+            {
+                "status": "success",
+                "document": _document_view(current, run_id, record, run_dir),
+                "render": _document_render_payload(rendered, run_dir, revision),
+            }
+        )
+
+    return contract_error_response(400, "document_action_invalid", "Unsupported document action.")
+
+
+def handle_document_download(user, run_id):
+    normalized_run_id = _document_run_id(run_id)
+    if not normalized_run_id:
+        return contract_error_response(400, "document_run_required", "run_id is required.")
+    module = get_document_module()
+    if module is None:
+        return contract_error_response(503, "document_service_unavailable", "Document service unavailable.")
+    record, run_dir = _authorized_document_run(user, normalized_run_id)
+    if not record:
+        return contract_error_response(404, "document_not_found", "Document not found.")
+    try:
+        document = module.load_current_document(run_dir)
+    except (FileNotFoundError, ValueError, TypeError, json.JSONDecodeError):
+        return contract_error_response(404, "document_not_found", "Document not found.")
+    if not isinstance(document, dict):
+        return contract_error_response(404, "document_not_found", "Document not found.")
+    target = (run_dir / RUN_ARTIFACT_FILE_NAMES["docx"]).resolve()
+    if not target.is_file() or not is_relative_to(target, RUN_ROOT):
+        return contract_error_response(404, "document_not_found", "Document not found.")
+    return (
+        200,
+        {
+            "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "Content-Disposition": safe_content_disposition(f"{normalized_run_id}-document.docx"),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+        target.read_bytes(),
+    )
+
+
+USAGE_EXPORT_FIELDS = [
+    "run_id",
+    "timestamp",
+    "provider",
+    "model",
+    "workflow",
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "usage_status",
+    "status",
+    "latency_seconds",
+]
+
+
+def _read_metadata(path):
+    try:
+        value = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (FileNotFoundError, OSError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _usage_export_record(record):
+    run_dir = Path(str(record.get("run_dir") or "")).resolve()
+    metadata = _read_metadata(run_dir / "metadata.json")
+    normalized = metadata.get("usage_normalized")
+    if not isinstance(normalized, dict):
+        normalized = normalize_usage(metadata.get("usage"))
+
+    def safe_int(value):
+        return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+    input_tokens = safe_int(normalized.get("input_tokens"))
+    output_tokens = safe_int(normalized.get("output_tokens"))
+    total_tokens = safe_int(normalized.get("total_tokens"))
+    usage_status = "available" if input_tokens is not None and output_tokens is not None and total_tokens is not None else "unavailable"
+    latency = metadata.get("latency_seconds")
+    if not isinstance(latency, (int, float)) or isinstance(latency, bool) or latency < 0:
+        latency = None
+    return {
+        "run_id": run_dir.name,
+        "timestamp": record.get("created_at") or metadata.get("created_at"),
+        "provider": str(metadata.get("provider") or ""),
+        "model": str(metadata.get("model") or ""),
+        "workflow": str(record.get("workflow") or metadata.get("workflow") or ""),
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+        "usage_status": usage_status,
+        "status": str(metadata.get("status") or "unknown"),
+        "latency_seconds": latency,
+    }
+
+
+def build_case_usage_payload(user, case_id):
+    if not is_admin_user(user):
+        return None, error_response(403, "Administrator access is required.")
+    try:
+        resolved_case_id = int(case_id)
+    except (TypeError, ValueError):
+        return None, error_response(400, "case_id must be an integer.")
+    case_record = STORE.get_case_by_id(resolved_case_id)
+    if not case_record:
+        return None, error_response(404, "Case not found.")
+    records = []
+    for record in STORE.list_run_artifacts_for_case(resolved_case_id, limit=500):
+        run_dir = Path(str(record.get("run_dir") or "")).resolve()
+        if not run_dir.is_dir() or not is_relative_to(run_dir, RUN_ROOT):
+            continue
+        records.append(_usage_export_record(record))
+    totals = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "run_count": len(records), "usage_run_count": 0}
+    for record in records:
+        if record["usage_status"] != "available":
+            continue
+        totals["usage_run_count"] += 1
+        totals["input_tokens"] += record["input_tokens"]
+        totals["output_tokens"] += record["output_tokens"]
+        totals["total_tokens"] += record["total_tokens"]
+    return {
+        "status": "success",
+        "scope": "single_case",
+        "case_id": resolved_case_id,
+        "records": records,
+        "totals": totals,
+    }, None
+
+
+def handle_case_usage(user, case_id):
+    payload, error = build_case_usage_payload(user, case_id)
+    return error or json_response(payload)
+
+
+def handle_case_usage_export(user, case_id, export_format):
+    export_format = str(export_format or "").strip().lower()
+    if export_format not in {"json", "csv"}:
+        return error_response(400, "format must be json or csv.")
+    payload, error = build_case_usage_payload(user, case_id)
+    if error:
+        return error
+    if export_format == "json":
+        return json_response({**payload, "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+
+    stream = io.StringIO(newline="")
+    writer = csv.DictWriter(stream, fieldnames=USAGE_EXPORT_FIELDS, extrasaction="ignore")
+    writer.writeheader()
+    writer.writerows(payload["records"])
+    case_number = payload["case_id"]
+    return (
+        200,
+        {
+            "Content-Type": "text/csv; charset=utf-8",
+            "Content-Disposition": safe_content_disposition(f"case-{case_number}-usage.csv"),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+        stream.getvalue().encode("utf-8"),
+    )
+
+
 def handle_signup(payload, handler=None):
     config = auth_config()
-    if not config["signup_enabled"]:
-        return error_response(403, "Account creation is disabled for this deployment.")
-
-    invite_code = str(os.environ.get("WORKBENCH_SIGNUP_INVITE_CODE", "")).strip()
-    provided_invite = str(payload.get("invite_code") or "").strip()
-    if invite_code and provided_invite != invite_code:
-        return error_response(403, "Invite code is invalid.")
-
     username = str(payload.get("username") or "").strip()
     password = str(payload.get("password") or "")
     password_confirm = str(payload.get("password_confirm") or "")
     if password != password_confirm:
         return error_response(400, "Password confirmation does not match.")
+    if username and STORE.get_user_by_username(username):
+        return error_response(400, "Username already exists.")
+
+    invite_code = str(os.environ.get("WORKBENCH_SIGNUP_INVITE_CODE", "")).strip()
+    provided_invite = str(payload.get("invite_code") or "").strip()
+    invite_token = str(payload.get("invite_token") or "").strip()
+    invitation = None
+    if invite_token:
+        invitation = STORE.consume_invitation(invite_token, str(payload.get("username") or "").strip())
+        if not invitation:
+            return error_response(403, "Invite is invalid or expired.")
+    elif not config["signup_enabled"]:
+        return error_response(403, "Account creation is disabled for this deployment.")
+    elif invite_code and provided_invite != invite_code:
+        return error_response(403, "Invite code is invalid.")
 
     try:
-        created_user = STORE.create_user(username, password)
+        created_user = STORE.create_user(username, password, role=(invitation or {}).get("role", "counselor"))
     except ValueError as exc:
         return error_response(400, str(exc))
 
@@ -2395,6 +3031,7 @@ def build_case_export_bundle(user, case_record):
             "safety_check.json",
             "output.docx",
             "docx_check.json",
+            CURRENT_DOCUMENT_FILENAME,
             "filled_template.docx",
             "template_draft.json",
             "template_fill_report.json",
@@ -2480,6 +3117,7 @@ def build_workspace_backup_bundle(user):
             "safety_check.json",
             "output.docx",
             "docx_check.json",
+            CURRENT_DOCUMENT_FILENAME,
             "filled_template.docx",
             "template_draft.json",
             "template_fill_report.json",
@@ -2593,6 +3231,47 @@ def validate_workspace_backup_archive(archive, manifest, workspace):
     missing_names = sorted(name for name in expected_names if name not in archive_names)
     if missing_names:
         raise ValueError(f"Workspace backup is missing archive entries: {', '.join(missing_names)}")
+
+
+def rewrite_restored_document(raw_bytes, run_id, upload_id_map=None):
+    try:
+        document = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError("Workspace backup current document is invalid JSON.") from exc
+    if not isinstance(document, dict):
+        raise ValueError("Workspace backup current document must be an object.")
+    module = get_document_module()
+    if module is not None:
+        try:
+            document = module.normalize_document(document)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ValueError("Workspace backup current document is invalid.") from exc
+    else:
+        if document.get("schema") != "web-workbench-document/v1":
+            raise ValueError("Workspace backup current document is invalid.")
+        if not isinstance(document.get("revision"), int) or isinstance(document.get("revision"), bool) or document["revision"] < 0:
+            raise ValueError("Workspace backup current document is invalid.")
+        if not isinstance(document.get("blocks"), list):
+            raise ValueError("Workspace backup current document is invalid.")
+    document["document_id"] = run_id
+    template_ref = document.get("template_ref")
+    if isinstance(template_ref, str) and template_ref.startswith("upload:"):
+        old_upload_id = template_ref.split(":", 1)[1]
+        mapped_upload_id = (upload_id_map or {}).get(old_upload_id)
+        if mapped_upload_id is None:
+            try:
+                mapped_upload_id = (upload_id_map or {}).get(int(old_upload_id))
+            except (TypeError, ValueError):
+                mapped_upload_id = None
+        document["template_ref"] = f"upload:{mapped_upload_id}" if mapped_upload_id is not None else None
+    elif isinstance(template_ref, str) and (template_ref.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", template_ref)):
+        document["template_ref"] = None
+    if module is not None:
+        try:
+            document = module.normalize_document(document)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise ValueError("Workspace backup current document is invalid.") from exc
+    return (json.dumps(document, ensure_ascii=False, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
 
 def rewrite_run_log_for_user(user_id, replacement_entries=None):
@@ -2785,6 +3464,7 @@ def restore_workspace_backup_bundle(user, backup_path):
 
         case_id_map = {}
         path_map = {}
+        upload_id_map = {}
         for case_record in workspace.get("cases", []):
             imported = STORE.import_case(
                 user["id"],
@@ -2817,6 +3497,8 @@ def restore_workspace_backup_bundle(user, backup_path):
                 created_at=upload.get("created_at"),
             )
             path_map[upload.get("stored_path")] = imported_upload["stored_path"]
+            upload_id_map[upload.get("id")] = imported_upload["id"]
+            upload_id_map[str(upload.get("id"))] = imported_upload["id"]
 
         for artifact in workspace.get("run_artifacts", []):
             run_name = validated_backup_file_name(artifact.get("run_name"), "run")
@@ -2826,7 +3508,14 @@ def restore_workspace_backup_bundle(user, backup_path):
                 source_name = f"runs/{run_name}/{safe_filename}"
                 target_path = run_dir / safe_filename
                 target_path.parent.mkdir(parents=True, exist_ok=True)
-                target_path.write_bytes(archive.read(source_name))
+                artifact_bytes = archive.read(source_name)
+                if safe_filename == CURRENT_DOCUMENT_FILENAME:
+                    artifact_bytes = rewrite_restored_document(
+                        artifact_bytes,
+                        run_dir.name,
+                        upload_id_map=upload_id_map,
+                    )
+                target_path.write_bytes(artifact_bytes)
             STORE.register_run_artifact(
                 user["id"],
                 str(run_dir),
@@ -2925,7 +3614,7 @@ def handle_runs(user, payload=None):
             return error_response(404, "Run not found.")
         try:
             require_run_dir_access(user["id"], Path(run_record["run_dir"]))
-            return json_response({"status": "success", **load_saved_run_payload(run_record)})
+            return json_response({"status": "success", **product_run_payload(load_saved_run_payload(run_record))})
         except (FileNotFoundError, PermissionError, ValueError) as exc:
             return error_response(400, str(exc))
     case_id = payload.get("case_id")
@@ -2936,6 +3625,21 @@ def handle_runs(user, payload=None):
             "runs": [summarize_run_artifact(record) for record in run_artifacts],
         }
     )
+
+
+def delete_current_documents_for_runs(run_records):
+    module = get_document_module()
+    if module is None:
+        return
+    for record in run_records or []:
+        run_dir = Path(str(record.get("run_dir") or "")).resolve()
+        if not run_dir.is_dir() or not is_relative_to(run_dir, RUN_ROOT):
+            continue
+        try:
+            module.delete_current_document(run_dir)
+        except (FileNotFoundError, OSError, ValueError, TypeError):
+            # Case/workspace deletion still removes the enclosing authorized run directory.
+            continue
 
 
 def handle_cases(user, payload=None):
@@ -2999,6 +3703,11 @@ def handle_cases(user, payload=None):
         return json_response({"status": "success", **export_payload})
     if payload.get("action") == "delete":
         case_id = int(payload.get("case_id") or 0)
+        if not STORE.get_case(user["id"], case_id):
+            return error_response(404, "Case not found.")
+        delete_current_documents_for_runs(
+            STORE.list_run_artifacts(user["id"], case_id=case_id, limit=1000)
+        )
         deleted = STORE.delete_case(user["id"], case_id)
         if not deleted:
             return error_response(404, "Case not found.")
@@ -3051,17 +3760,28 @@ def handle_upload(user, payload):
     if upload_bytes > max_upload_bytes:
         return error_response(400, f"Upload exceeds the deployment limit of {max_upload_bytes} bytes.")
     case_id = payload.get("case_id")
-    upload = STORE.store_upload(
-        user["id"],
-        filename,
-        content_b64,
-        content_type=str(payload.get("content_type") or ""),
-        case_id=int(case_id) if case_id else None,
-    )
+    resolved_case_id = None
+    if case_id not in (None, ""):
+        try:
+            resolved_case_id = int(case_id)
+        except (TypeError, ValueError):
+            return error_response(400, "case_id must be an integer.")
+        if not STORE.get_case(user["id"], resolved_case_id):
+            return error_response(404, "Case not found.")
+    try:
+        upload = STORE.store_upload(
+            user["id"],
+            filename,
+            content_b64,
+            content_type=str(payload.get("content_type") or ""),
+            case_id=resolved_case_id,
+        )
+    except ValueError as exc:
+        return error_response(400, str(exc))
     append_run_log(
         "file.upload",
         user_id=user["id"],
-        case_id=int(case_id) if case_id else None,
+        case_id=resolved_case_id,
         details={
             "original_name": upload["original_name"],
             "stored_path": upload["stored_path"],
@@ -3164,12 +3884,43 @@ def send_response_tuple(handler, response):
 
 class WorkbenchHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        path = urlparse(self.path).path
+        parsed_path = urlparse(self.path)
+        path = parsed_path.path
+        query = parse_qs(parsed_path.query)
         if path == "/health":
             send_response_tuple(self, json_response({"status": "ok"}))
             return
         if path == "/api/session":
             send_response_tuple(self, handle_session(self))
+            return
+        if path == "/api/admin/users":
+            user, error = require_user(self)
+            send_response_tuple(self, error or handle_admin_users(user, {"action": "list"}))
+            return
+        usage_match = re.fullmatch(r"/api/admin/cases/(\d+)/usage", path)
+        if usage_match:
+            user, error = require_user(self)
+            send_response_tuple(self, error or handle_case_usage(user, int(usage_match.group(1))))
+            return
+        usage_export_match = re.fullmatch(r"/api/admin/cases/(\d+)/usage/export", path)
+        if usage_export_match:
+            user, error = require_user(self)
+            export_format = query.get("format", [""])[0]
+            send_response_tuple(
+                self,
+                error
+                or handle_case_usage_export(user, int(usage_export_match.group(1)), export_format),
+            )
+            return
+        if path == "/api/documents":
+            user, error = require_user(self)
+            run_id = query.get("run_id", [""])[0]
+            send_response_tuple(self, error or handle_document_get(user, run_id))
+            return
+        if path == "/api/documents/download":
+            user, error = require_user(self)
+            run_id = query.get("run_id", [""])[0]
+            send_response_tuple(self, error or handle_document_download(user, run_id))
             return
         if path == f"{MOBILE_API_PREFIX}/session":
             send_response_tuple(self, handle_mobile_session(self))
@@ -3262,6 +4013,10 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             response = handle_signup(payload, handler=self)
             send_response_tuple(self, response)
             return
+        if path == "/api/recover":
+            response = handle_recover(payload, handler=self)
+            send_response_tuple(self, response)
+            return
         if path == "/api/logout":
             response = handle_logout(self)
             send_response_tuple(self, response)
@@ -3277,6 +4032,12 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
         if path == "/api/run":
             response = handle_api_run(payload)
+        elif path == "/api/documents":
+            response = handle_documents(user, payload)
+        elif path == "/api/continue":
+            response = handle_continuation(user, payload)
+        elif path == "/api/admin/users":
+            response = handle_admin_users(user, payload)
         elif path == "/api/render-docx":
             response = handle_render_docx(payload)
         elif path == "/api/fill-template":

@@ -13,6 +13,8 @@ from pathlib import Path
 SESSION_DAYS = 7
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,31}$")
 MIN_PASSWORD_LENGTH = 8
+ALLOWED_ROLES = {"admin", "counselor"}
+TOKEN_BYTES = 32
 
 
 class ClosingConnection(sqlite3.Connection):
@@ -157,6 +159,30 @@ class WorkbenchStore:
                     FOREIGN KEY(user_id) REFERENCES users(id),
                     FOREIGN KEY(case_id) REFERENCES cases(id)
                 );
+
+                CREATE TABLE IF NOT EXISTS invitations (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    username TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'counselor',
+                    created_by INTEGER NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    consumed_at TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(created_by) REFERENCES users(id)
+                );
+
+                CREATE TABLE IF NOT EXISTS recovery_tokens (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    user_id INTEGER NOT NULL,
+                    issued_by INTEGER NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    consumed_at TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY(user_id) REFERENCES users(id),
+                    FOREIGN KEY(issued_by) REFERENCES users(id)
+                );
                 """
             )
         self.ensure_default_user()
@@ -164,9 +190,12 @@ class WorkbenchStore:
     def ensure_default_user(self):
         username = os.environ.get("WORKBENCH_USER", "demo")
         password = os.environ.get("WORKBENCH_PASSWORD", "demo123")
+        configured_admin = normalize_username(os.environ.get("WORKBENCH_ADMIN_USER", ""))
         with self.connect() as conn:
             exists = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
             if exists:
+                if configured_admin and exists["id"] and username.lower() == configured_admin.lower():
+                    conn.execute("UPDATE users SET role = 'admin' WHERE id = ?", (exists["id"],))
                 return
             hashed = hash_password(password)
             conn.execute(
@@ -180,7 +209,7 @@ class WorkbenchStore:
                     hashed["salt"],
                     hashed["hash"],
                     hashed["iterations"],
-                    "counselor",
+                    "admin" if configured_admin and username.lower() == configured_admin.lower() else "counselor",
                     utc_iso(),
                 ),
             )
@@ -209,6 +238,9 @@ class WorkbenchStore:
     def create_user(self, username, password, role="counselor"):
         normalized_username = validate_username(username)
         validated_password = validate_password(password)
+        role = str(role or "counselor").strip().lower()
+        if role not in ALLOWED_ROLES:
+            raise ValueError("Unsupported user role.")
         with self.connect() as conn:
             existing = conn.execute(
                 "SELECT id FROM users WHERE lower(username) = lower(?)",
@@ -234,6 +266,177 @@ class WorkbenchStore:
             )
             user_id = cursor.lastrowid
         return {"id": user_id, "username": normalized_username, "role": role}
+
+    @staticmethod
+    def _token_hash(token):
+        return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+    def get_user(self, user_id):
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE id = ?", (int(user_id),)).fetchone()
+            return row_to_dict(row)
+
+    def get_user_by_username(self, username):
+        normalized_username = normalize_username(username)
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE lower(username) = lower(?)",
+                (normalized_username,),
+            ).fetchone()
+            return row_to_dict(row)
+
+    def list_users(self):
+        with self.connect() as conn:
+            rows = conn.execute(
+                "SELECT id, username, role, created_at FROM users ORDER BY id ASC"
+            ).fetchall()
+        return [row_to_dict(row) for row in rows]
+
+    def _require_admin(self, actor_id):
+        actor = self.get_user(actor_id)
+        if not actor or actor.get("role") != "admin":
+            raise PermissionError("Administrator access is required.")
+        return actor
+
+    @staticmethod
+    def _expiry(expires_in_hours, default_hours, max_hours=24 * 30):
+        try:
+            hours = int(default_hours if expires_in_hours is None else expires_in_hours)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Token expiry must be an integer number of hours.") from exc
+        if hours < 1 or hours > max_hours:
+            raise ValueError(f"Token expiry must be between 1 and {max_hours} hours.")
+        return utc_now() + timedelta(hours=hours)
+
+    def create_invitation(self, actor_id, username, role="counselor", expires_in_hours=72):
+        self._require_admin(actor_id)
+        normalized_username = validate_username(username)
+        role = str(role or "counselor").strip().lower()
+        if role != "counselor":
+            raise ValueError("Invitations may only create counselor accounts.")
+        if self.get_user_by_username(normalized_username):
+            raise ValueError("Username is already in use.")
+        expires_at = self._expiry(expires_in_hours, 72)
+        token = secrets.token_urlsafe(TOKEN_BYTES)
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO invitations (
+                    token_hash, username, role, created_by, expires_at, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (self._token_hash(token), normalized_username, role, int(actor_id), expires_at.isoformat(timespec="seconds"), utc_iso()),
+            )
+        return {
+            "username": normalized_username,
+            "role": role,
+            "invite_token": token,
+            "expires_at": expires_at.isoformat(timespec="seconds"),
+        }
+
+    def consume_invitation(self, token, username):
+        token_hash = self._token_hash(token)
+        normalized_username = normalize_username(username)
+        now = utc_iso()
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT id, username, role
+                FROM invitations
+                WHERE token_hash = ?
+                  AND consumed_at IS NULL
+                  AND expires_at > ?
+                  AND lower(username) = lower(?)
+                """,
+                (token_hash, now, normalized_username),
+            ).fetchone()
+            if not row:
+                return None
+            updated = conn.execute(
+                "UPDATE invitations SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL",
+                (now, row["id"]),
+            )
+            if updated.rowcount != 1:
+                return None
+            return {"username": row["username"], "role": row["role"]}
+
+    def issue_recovery_token(self, actor_id, user_id, expires_in_hours=24):
+        self._require_admin(actor_id)
+        target = self.get_user(user_id)
+        if not target:
+            raise ValueError("User not found.")
+        if target.get("role") != "counselor":
+            raise ValueError("Recovery tokens may only target counselor accounts.")
+        expires_at = self._expiry(expires_in_hours, 24)
+        token = secrets.token_urlsafe(TOKEN_BYTES)
+        with self.connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO recovery_tokens (
+                    token_hash, user_id, issued_by, expires_at, created_at
+                ) VALUES (?, ?, ?, ?, ?)
+                """,
+                (self._token_hash(token), int(user_id), int(actor_id), expires_at.isoformat(timespec="seconds"), utc_iso()),
+            )
+        return {
+            "username": target["username"],
+            "recovery_token": token,
+            "expires_at": expires_at.isoformat(timespec="seconds"),
+        }
+
+    def consume_recovery_token(self, token):
+        token_hash = self._token_hash(token)
+        now = utc_iso()
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT recovery_tokens.id, recovery_tokens.user_id, users.username
+                FROM recovery_tokens
+                JOIN users ON users.id = recovery_tokens.user_id
+                WHERE recovery_tokens.token_hash = ?
+                  AND recovery_tokens.consumed_at IS NULL
+                  AND recovery_tokens.expires_at > ?
+                """,
+                (token_hash, now),
+            ).fetchone()
+            if not row:
+                return None
+            updated = conn.execute(
+                "UPDATE recovery_tokens SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL",
+                (now, row["id"]),
+            )
+            if updated.rowcount != 1:
+                return None
+            return {"user_id": row["user_id"], "username": row["username"]}
+
+    def reset_user_password(self, actor_id, user_id, new_password):
+        self._require_admin(actor_id)
+        target = self.get_user(user_id)
+        if not target:
+            raise ValueError("User not found.")
+        if target.get("role") != "counselor":
+            raise ValueError("Only counselor passwords may be reset by this operation.")
+        self.set_user_password(user_id, new_password)
+        return {"id": target["id"], "username": target["username"], "role": target["role"]}
+
+    def set_user_password(self, user_id, new_password):
+        """Set a password after an already-authorized admin/recovery exchange."""
+        validated_password = validate_password(new_password)
+        target = self.get_user(user_id)
+        if not target:
+            raise ValueError("User not found.")
+        hashed = hash_password(validated_password)
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE users
+                SET password_salt = ?, password_hash = ?, password_iterations = ?
+                WHERE id = ?
+                """,
+                (hashed["salt"], hashed["hash"], hashed["iterations"], int(user_id)),
+            )
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
+        return self.public_user(target)
 
     def update_user_password(self, user_id, current_password, new_password):
         validated_password = validate_password(new_password)
@@ -321,6 +524,18 @@ class WorkbenchStore:
             ).fetchone()
             return row_to_dict(row)
 
+    def get_case_by_id(self, case_id):
+        with self.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT id, user_id, title, client_code, notes, created_at, updated_at
+                FROM cases
+                WHERE id = ?
+                """,
+                (int(case_id),),
+            ).fetchone()
+            return row_to_dict(row)
+
     def update_case(self, user_id, case_id, title=None, client_code=None, notes=None):
         current = self.get_case(user_id, case_id)
         if not current:
@@ -375,6 +590,8 @@ class WorkbenchStore:
         }
 
     def store_upload(self, user_id, original_name, content_b64, content_type="", case_id=None):
+        if case_id is not None and not self.get_case(user_id, int(case_id)):
+            raise ValueError("Case does not belong to this account.")
         binary = base64.b64decode(content_b64)
         safe_name = "".join(ch if ch.isalnum() or ch in ".-_ " else "_" for ch in original_name).strip()
         safe_name = safe_name or "upload.bin"
@@ -486,6 +703,8 @@ class WorkbenchStore:
             return [row_to_dict(row) for row in rows]
 
     def register_run_artifact(self, user_id, run_dir, workflow="", case_id=None, source_action="", created_at=None):
+        if case_id is not None and not self.get_case(user_id, int(case_id)):
+            raise ValueError("Case does not belong to this account.")
         resolved_run_dir = str(Path(run_dir).resolve())
         created_at = created_at or utc_iso()
         with self.connect() as conn:
@@ -658,6 +877,20 @@ class WorkbenchStore:
                     """,
                     (user_id, limit),
                 ).fetchall()
+            return [row_to_dict(row) for row in rows]
+
+    def list_run_artifacts_for_case(self, case_id, limit=100):
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT run_dir, user_id, case_id, workflow, source_action, created_at
+                FROM run_artifacts
+                WHERE case_id = ?
+                ORDER BY created_at DESC, run_dir DESC
+                LIMIT ?
+                """,
+                (int(case_id), limit),
+            ).fetchall()
             return [row_to_dict(row) for row in rows]
 
 

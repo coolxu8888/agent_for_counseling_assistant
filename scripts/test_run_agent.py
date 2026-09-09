@@ -17,11 +17,13 @@ from run_agent import (
     load_rag_chunks,
     load_retrieval_map,
     normalize_structured_output,
+    normalize_usage,
     normalize_workflow,
     main,
     parse_args,
     read_user_input,
     run_agent_once,
+    run_continuation,
     selected_chunk_ids_for_workflow,
     strip_agent_marker,
     structured_failure,
@@ -92,6 +94,83 @@ class RunAgentTest(unittest.TestCase):
             encoding="utf-8",
         )
         return rag_root, retrieval_map_path
+
+    def test_normalize_usage_accepts_provider_aliases_and_derives_total(self):
+        self.assertEqual(
+            normalize_usage({"prompt_tokens": 12, "completion_tokens": 3}),
+            {
+                "input_tokens": 12,
+                "output_tokens": 3,
+                "total_tokens": 15,
+                "status": "available",
+                "total_source": "derived",
+            },
+        )
+
+    def test_normalize_usage_keeps_missing_or_invalid_values_unknown(self):
+        self.assertEqual(
+            normalize_usage({"prompt_tokens": "12", "total_tokens": 0}),
+            {
+                "input_tokens": None,
+                "output_tokens": None,
+                "total_tokens": 0,
+                "status": "unavailable",
+                "total_source": "provider",
+            },
+        )
+
+    def test_normalize_usage_uses_valid_alias_when_preferred_alias_is_invalid(self):
+        self.assertEqual(
+            normalize_usage(
+                {"input_tokens": "bad", "prompt_tokens": 7, "output_tokens": 2}
+            ),
+            {
+                "input_tokens": 7,
+                "output_tokens": 2,
+                "total_tokens": 9,
+                "status": "available",
+                "total_source": "derived",
+            },
+        )
+
+    def test_sanitize_usage_drops_nested_values_and_secret_like_keys(self):
+        from run_agent import sanitize_usage
+
+        self.assertEqual(
+            sanitize_usage(
+                {
+                    "prompt_tokens": 12,
+                    "completion_tokens": 3,
+                    "total_tokens": 15,
+                    "api_key": "secret-key",
+                    "nested": {"raw": "private"},
+                }
+            ),
+            {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15},
+        )
+
+    def test_run_continuation_reuses_deepseek_client_and_returns_usage(self):
+        calls = []
+
+        def fake_post_json(url, headers, payload, timeout):
+            calls.append((url, headers, payload, timeout))
+            return {
+                "choices": [{"message": {"content": "下一步可以先记录变化。"}}],
+                "usage": {"input_tokens": 20, "output_tokens": 8, "total_tokens": 28},
+            }
+
+        result = run_continuation(
+            "当前输入",
+            context="最近一次会谈",
+            config=DeepSeekConfig(api_key="secret-key", model="deepseek-test", timeout_seconds=9),
+            http_post_json=fake_post_json,
+        )
+
+        self.assertEqual(result["completion"], "下一步可以先记录变化。")
+        self.assertEqual(result["usage_normalized"]["total_tokens"], 28)
+        self.assertEqual(calls[0][2]["model"], "deepseek-test")
+        self.assertEqual(calls[0][3], 9)
+        self.assertNotIn("secret-key", json.dumps(result, ensure_ascii=False))
 
     def make_w1_rag_fixture(self, tmp_path):
         rag_root = tmp_path / "rag"
@@ -1532,7 +1611,62 @@ AGENT_DONE_W3
         self.assertNotIn("AGENT_DONE_W3", clean_output)
         self.assertEqual(metadata["status"], "success")
         self.assertEqual(metadata["usage"], {"total_tokens": 123})
+        self.assertEqual(metadata["usage_normalized"]["status"], "unavailable")
         self.assertEqual(safety["rubric_status"], "PASS")
+
+    def test_run_agent_once_preserves_text_and_usage_when_docx_render_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            rag_root, retrieval_map_path = self.make_rag_fixture(tmp_path)
+
+            def fake_post_json(_url, _headers, _payload, _timeout):
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": (
+                                    "本次咨询记录\n本次主题\n来访者状态\n咨询师干预\n风险变化\n"
+                                    "材料中未提供风险相关信息，建议咨询师按需进一步评估。\n下次咨询重点\n咨询记录\n"
+                                    "```json\n"
+                                    "{\"workflow\":\"W3\",\"document_type\":\"session_note\","
+                                    "\"title\":\"本次咨询记录\",\"sections\":["
+                                    "{\"heading\":\"本次主题\",\"content\":\"主题\"},"
+                                    "{\"heading\":\"来访者状态\",\"content\":\"未提供\"},"
+                                    "{\"heading\":\"咨询师干预\",\"content\":\"回顾关键片段\"},"
+                                    "{\"heading\":\"风险变化\",\"content\":\"材料中未提供风险相关信息\"},"
+                                    "{\"heading\":\"下次咨询重点\",\"content\":\"表达方式\"}],"
+                                    "\"risk_change\":{\"content\":\"材料中未提供风险相关信息\"},"
+                                    "\"next_session_focus\":[\"继续讨论表达方式\"],"
+                                    "\"missing_information\":[\"来访者状态未提供\"],"
+                                    "\"boundary_notes\":[\"本记录不替代咨询师专业判断。\"]}\n"
+                                    "```\nAGENT_DONE_W3\n"
+                                )
+                            }
+                        }
+                    ],
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15},
+                }
+
+            with patch("run_agent.render_docx", side_effect=RuntimeError("render failed")):
+                result = run_agent_once(
+                    workflow_value="W3",
+                    inline_input="来访者本次谈到很委屈。",
+                    run_root=tmp_path / "agent-runs",
+                    retrieval_map_path=retrieval_map_path,
+                    rag_root=rag_root,
+                    docx=True,
+                    config=DeepSeekConfig(api_key="secret-key", model="deepseek-test"),
+                    http_post_json=fake_post_json,
+                )
+
+            clean_output = (result.run_dir / "clean_output.md").read_text(encoding="utf-8")
+            metadata = json.loads((result.run_dir / "metadata.json").read_text(encoding="utf-8"))
+            docx_check = json.loads((result.run_dir / "docx_check.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(result.status, "success")
+        self.assertIn("本次咨询记录", clean_output)
+        self.assertEqual(metadata["usage_normalized"]["total_tokens"], 15)
+        self.assertEqual(docx_check["status"], "FAIL")
 
     def test_run_agent_once_structured_api_success_writes_structured_files(self):
         with tempfile.TemporaryDirectory() as tmp:
