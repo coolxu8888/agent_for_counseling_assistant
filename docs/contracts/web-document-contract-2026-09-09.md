@@ -68,6 +68,8 @@ def delete_current_document(run_dir: str | Path) -> None: ...
 
 1. `new_document` 返回 revision 为 0 的规范文档；`save_current_document` 成功后将 revision 加 1，并原子替换 `current_document.json`。第一次保存因此得到 revision 1。
 2. `expected_revision` 不为 `None` 时必须等于磁盘当前 revision；不相等抛出 `DocumentRevisionConflict`，异常携带最新 `current`，原文件不变。冲突不是自动合并，也不产生第二份版本。
+   - 同一个 `current_document.json` 的“读取 → 比较 → revision 递增 → 原子替换”在单个 Python 解释器内由同一路径互斥锁完整包围，适用于当前 `ThreadingHTTPServer` 的并发线程。
+   - 该锁不跨 Python worker、进程、主机或不共享内存的部署实例。若 C 改为多进程/多实例部署，必须在路由外层提供跨进程锁或把 CAS 迁移到支持条件更新的事务存储；在此之前不得让多个进程并发写同一 `run_dir`。
 3. `load_current_document` 只读当前文件；文件不存在返回 `None`。C 可在旧 run 没有当前文件时从已授权的结构化输出构造一次初始当前文档，再调用 `save_current_document`，但不得保留“原稿”副本。
 4. `render_current_document` 读取磁盘当前内容，把 canonical block 内容写入 Word。成功时返回 `{"status": "PASS", "revision": n, "output_file": "..."}`；失败时返回 `{"status": "FAIL", "revision": n, "issues": [...]}`，保留 `current_document.json` 和原有可下载文本，不覆盖成功的旧 `output.docx`。
 5. `template_path` 只表示可选的既有模板夹具/来源。当前实现只对契约声明的段落、标题、列表、粗体/斜体和简单表格提供可验证保真；复杂页眉页脚、批注、域、浮动对象、任意 Word 样式和未声明 OOXML 不保证无损往返。模板填充若无法安全映射，应返回警告或失败并保留当前文本。
@@ -104,6 +106,9 @@ editor.destroy();
 - 挂载时只在传入 document 时创建编辑区；工具栏提供粗体、斜体、标题、无序/有序列表、查找、撤销、重做、保存、重新生成和下载。
 - 采用 `contenteditable` 的可访问语义并把 DOM 转换为上述 JSON，不把 `innerHTML` 直接当作持久化内容。`setDocument` 替换当前内容并重置浏览器撤销栈。
 - 用户输入触发自动保存计时器；手动保存立即调用 `onSave`。回调返回的新 revision 才成为当前 revision。保存失败保留编辑器文本并通过 `onError` 报告。
+- 每个编辑器实例同一时间最多有一个 `onSave` 请求。请求期间出现的新输入合并为下一次保存；手动保存会消费尚未触发的自动保存，不能重复提交同一变更。
+- 保存响应只同步服务端 revision，不用返回内容重画编辑面，也不能覆盖请求发出后的输入。中文输入法 composition 结束前不触发自动保存。
+- 撤销/重做只恢复内容，保留当前最新 revision，并把恢复后的内容作为新编辑触发保存。`setDocument` 重置本地历史；`setDocument` 或 `destroy` 之后到达的旧保存响应不得改变当前状态或触发错误/冲突 UI。
 - 重新生成前调用 `confirm`；取消时不调用 `onRegenerate`。覆盖使用编辑器当前内容和 revision，不能从助手消息或旧原稿取内容。
 - `onSave`、`onRegenerate`、`onDownload` 都是宿主负责鉴权、持久化、渲染和下载的回调；组件不发 HTTP、不读文件、不显示 token/路由/诊断。
 - `destroy()` 清除定时器、事件监听和 DOM 引用；在销毁后不再回调宿主。
@@ -112,7 +117,7 @@ editor.destroy();
 ## 回调载荷
 
 - `onSave({document, expectedRevision})`：保存当前 JSON；返回完整保存后的文档。
-- `onRegenerate({document, expectedRevision, confirm})`：`confirm` 已为 `true`；服务端应先按 revision 保存/渲染，再返回 Word 状态。渲染失败仍返回文本保留状态。
+- `onRegenerate({document, expectedRevision, confirm})`：`confirm` 已为 `true`；服务端应先按 revision 保存/渲染，再返回带整数 `revision` 的 Word 状态，或返回含完整已保存 `document` 的结果。编辑器同步该 revision，但不以响应内容覆盖请求后继续发生的本地编辑。渲染失败仍返回文本保留状态。
 - `onDownload({document, revision})`：宿主返回下载 URL 或浏览器可用的结果；组件不推断文件路径。
 - `onConflict({current, attempted})`：`current` 是服务端最新当前状态，`attempted` 是未写入的编辑内容。
 - `onError(error)`：用于保存、渲染、下载或校验失败的轻量提示；不得把 traceback、密钥、路径或咨询诊断展示给普通用户。
