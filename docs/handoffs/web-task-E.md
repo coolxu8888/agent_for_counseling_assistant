@@ -40,3 +40,10 @@
 ## 已知风险
 
 当前已有基线的跨账号绑定缺口是发布阻断项。Render 单服务配置、工作区本地 SQLite/文件和现有 hosted smoke 不证明中国大陆生产持久性或恢复能力。报告明确区分“文件/SQLite 存储位置”和“服务调用 DeepSeek 的模型处理数据流”，没有新增法律或条款结论。
+
+## 2026-09-10 验收准备补充
+
+- 新增 `--mode integration`：未来在协调任务的 A/B/C 集成 worktree 运行，只纳入 `baseline + new`，不因尚未选择大陆目标环境而混淆本地集成结果。
+- `AcceptanceResult.evidence_type` 区分 `behavior`、`static-readiness` 和 `target-evidence`；静态准备度被代码禁止产生 `PASS`。
+- 报告已列出 A 真实浏览器、B 文档编辑/保存/下载/历史、C HTTP/账号/隔离/usage/续写/备份恢复必须增加或替换的行为探针。现有 Node `vm`/DOM stub 和源码字符串只保留为快速回归，不能作为浏览器完成证据。
+- 本补充只运行 E 的 4 个纯工具单元测试和语法/差异检查；没有重复 517 项全量基线、没有运行尚不存在的集成版本、没有真实模型调用或部署。

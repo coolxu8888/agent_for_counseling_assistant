@@ -33,7 +33,61 @@ $env:DEEPSEEK_API_KEY = ''
   scripts/test_web_release_acceptance.py --mode release --json
 ```
 
-状态语义：`PASS` 是已在本地合成环境验证；`FAIL` 是已有路径实际违反验收要求；`MISSING` 是接口/模块尚未集成；`UNVERIFIED` 是已有线索但尚未完成规定的端到端或目标环境验证；`ERROR` 是验收工具本身未能完成。基线模式只对本地 `FAIL/ERROR` 返回 `1`，完整模式对所有必需的非 `PASS` 返回 `2`。
+状态语义：`PASS` 是已在本地合成环境验证；`FAIL` 是已有路径实际违反验收要求；`MISSING` 是接口/模块尚未集成；`UNVERIFIED` 是已有线索但尚未完成规定的端到端或目标环境验证；`ERROR` 是验收工具本身未能完成。基线模式只对本地 `FAIL/ERROR` 返回 `1`，集成和完整模式对所有必需的非 `PASS` 返回 `2`。
+
+## 2026-09-10 集成验收准备补充
+
+### 在未来集成 worktree 中运行
+
+必须从协调任务形成的 A/B/C 集成 worktree 执行，不能从本 E worktree 或主检出目录推断集成结果。脚本始终读取它所在 worktree 的 `scripts/web_workbench.py` 和 `web-workbench/`；每项动态服务检查会创建新的系统临时目录，并将 `DATA_ROOT`、SQLite、上传、运行和运行日志重定向到该目录。退出上下文后临时目录自动删除。
+
+```powershell
+$integrationRoot = (git rev-parse --show-toplevel).Trim()
+Set-Location -LiteralPath $integrationRoot
+$env:PYTHONPATH = (Resolve-Path 'scripts').Path
+$env:NO_PROXY = '127.0.0.1,localhost,::1'
+$env:DEEPSEEK_API_KEY = ''
+$pythonRuntime = 'C:/Users/win/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'
+
+# 本地集成门禁：包含 baseline + A/B/C，不要求大陆目标环境
+& $pythonRuntime scripts/test_web_release_acceptance.py --mode integration --json
+$integrationExit = $LASTEXITCODE
+Write-Output "integration_exit=$integrationExit"
+
+# 目标资源落实并获准验证后才运行完整发布门禁
+& $pythonRuntime scripts/test_web_release_acceptance.py --mode release --json
+$releaseExit = $LASTEXITCODE
+Write-Output "release_exit=$releaseExit"
+```
+
+退出码约定：`baseline=0` 表示本地行为项没有 `FAIL/ERROR`，`baseline=1` 表示实际失败或工具错误；`integration/release=0` 只在各自范围内所有必需项均为真实行为证据 `PASS` 时出现，任何 `FAIL/ERROR/MISSING/UNVERIFIED` 均为 `2`。参数解析错误也由 Python argparse 返回 `2`；未捕获的脚本异常返回 `1`。当前没有集成版本，本补充没有执行 `integration` 或 `release` 场景，也没有重复全量基线测试。
+
+### 静态准备度不能成为通过证据
+
+当前 `check_document_editor_integration`、`check_smart_continuation_integration`、`check_chat_ui_boundary`、`check_controlled_account_flow` 和 `check_usage_and_operator_export` 只检查模块/合同/源码标记，证据类型统一为 `static-readiness`。它们只能输出 `MISSING` 或 `UNVERIFIED`；`AcceptanceResult` 会拒绝把 `static-readiness` 构造成 `PASS`。这类检查的用途只是告诉协调任务“可以开始接真实探针”，不能证明浏览器或 API 行为完成。
+
+现有 `scripts/test_web_workbench_frontend.mjs` 会在 Node `vm` 与 `ElementStub` 中运行部分函数，也包含 HTML 源码断言；它是快速组件/DOM 合同回归，不是完整浏览器验收。A/B/C 集成后必须新增或替换以下探针，静态检查才可移除：
+
+1. **A：真实浏览器主流程**
+   - 启动连接临时 SQLite/上传/运行根目录的本地服务，用真实浏览器引擎填写登录表单、创建/选择合成个案、提交中文材料，确认用户消息和助手结果按对话显示。
+   - 让合成 transport 分别返回成功、超时、校验失败和 Word 失败；从页面可见状态验证输入保留、轻量生成中提示、重试只重放当前消息，页面不显示 traceback、路由、Token、原始 JSON 或绝对路径。
+   - 用可见性/无障碍树断言诊断控件不可见且不可聚焦，不能用源码中是否出现字符串代替。
+   - 真实派发 `compositionstart`/`input`/`compositionend`、Tab、Esc 和撤销键；记录网络请求，验证组合期间零请求、结束后只请求一次、Tab 一次接受且一次撤销、Esc/关闭不改正文、新输入会取消或淘汰旧响应、失败不阻断主发送。
+
+2. **B：当前 Word 文档行为**
+   - 无 DOCX 时断言抽屉不存在/不展开；有 DOCX 时首次自动展开一次，用户关闭后刷新同一运行不强开，窄屏为覆盖式面板。
+   - 在真实编辑器中改中文标题、段落、列表和表格；等待自动保存并重新打开历史，确认只恢复同一当前状态。验证工具栏和 `Ctrl+Z`、`Ctrl+Y`/`Ctrl+Shift+Z`，接受续写可一步撤销。
+   - 制造 revision 冲突和渲染失败，验证冲突提示、文本不丢失；重新生成必须确认。下载保存后的 DOCX，再用文档解析/渲染检查内容来自当前状态，而非旧 AI 初稿。
+
+3. **C：真实 HTTP、所有权和运营接口**
+   - 按最终服务合同用两个 cookie 会话逐项请求个案、运行、上传、文档读取/保存/渲染、下载、case export 和 usage export；外账号必须得到合同定义的 `403/404`，响应不得泄露路径或资源存在性。
+   - 验证默认关闭 signup、管理员创建/邀请、无效/过期/重复邀请和账号恢复的实际状态变化；不能只查环境变量或函数名。
+   - 用完整供应商响应夹具验证 prompt/input、completion/output、total 标准化；缺失/异常 usage 为不可用而非零，模型成功后校验或 DOCX 失败仍保留 usage。
+   - 对单一个案 JSON/CSV 导出校验字段白名单与账号范围，明确排除材料、模型正文、密钥、Authorization 和路径；普通产品响应不带运营诊断。
+   - 续写 HTTP 探针覆盖鉴权、限流、超时、取消/过期请求和脱敏错误，并确认不改变 AUTO 一次只选一个 W1–W6 工作流。
+   - 将当前文档状态纳入备份、恢复和个案删除，再恢复到另一个空临时根目录，复验历史、下载和跨账号拒绝。
+
+真实浏览器探针应产出可复现命令、浏览器版本、页面截图或 trace、请求/响应摘要和退出码；所有证据只含合成材料。接口名称、错误码和 revision 格式以 B/C 最终合同为准，E 不在合同发布前发明第二套接口。
 
 ## 权威验收场景矩阵
 

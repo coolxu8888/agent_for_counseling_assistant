@@ -1,9 +1,11 @@
 """Local release-acceptance gate for the Web workbench.
 
 The executable gate is intentionally separate from the existing unit-test
-suite: ``--mode baseline`` proves the currently available local slice, while
-the default ``--mode release`` reports every unintegrated or unverified gate
-explicitly and exits non-zero until those gates are actually exercised.
+suite: ``--mode baseline`` proves the currently available local slice,
+``--mode integration`` covers local A/B/C integration without target-host
+requirements, and the default ``--mode release`` also includes target evidence.
+Every unintegrated or unverified gate remains explicit and exits non-zero until
+it is exercised by a behavioral probe.
 """
 
 import argparse
@@ -35,6 +37,11 @@ ERROR = "ERROR"
 MISSING = "MISSING"
 UNVERIFIED = "UNVERIFIED"
 BLOCKING_STATUSES = {FAIL, ERROR, MISSING, UNVERIFIED}
+SCOPES_BY_MODE = {
+    "baseline": ("baseline",),
+    "integration": ("baseline", "new"),
+    "release": ("baseline", "new", "target"),
+}
 
 
 @dataclass(frozen=True)
@@ -45,6 +52,11 @@ class AcceptanceResult:
     evidence: str
     scope: str = "local"
     required: bool = True
+    evidence_type: str = "behavior"
+
+    def __post_init__(self):
+        if self.status == PASS and self.evidence_type == "static-readiness":
+            raise ValueError("static readiness evidence cannot produce PASS")
 
     def as_dict(self):
         return asdict(self)
@@ -68,7 +80,9 @@ class AcceptanceReport:
     def render_text(self):
         lines = ["Web release acceptance", "======================="]
         for item in self.results:
-            lines.append(f"[{item.status:<10}] {item.id}: {item.title} — {item.evidence}")
+            lines.append(
+                f"[{item.status:<10}] ({item.evidence_type}) {item.id}: {item.title} — {item.evidence}"
+            )
         counts = self.summary()
         lines.append("")
         lines.append("Summary: " + ", ".join(f"{key}={value}" for key, value in counts.items()))
@@ -216,6 +230,13 @@ def _fake_agent_factory(module, include_docx=True, metadata=None):
 
 def _new_user(module, username, password):
     return module.STORE.create_user(username, password)
+
+
+def scopes_for_mode(mode):
+    try:
+        return SCOPES_BY_MODE[mode]
+    except KeyError as exc:
+        raise ValueError(f"Unknown acceptance mode: {mode}") from exc
 
 
 def check_local_main_flow():
@@ -552,6 +573,7 @@ def check_document_editor_integration():
             MISSING,
             "Not integrated at baseline; missing " + ", ".join(missing) + ".",
             scope="new",
+            evidence_type="static-readiness",
         )
     return AcceptanceResult(
         "new-document-editor",
@@ -559,6 +581,7 @@ def check_document_editor_integration():
         UNVERIFIED,
         "Modules and contract exist, but E2E editor save/reopen/overwrite confirmation has not run in this worktree.",
         scope="new",
+        evidence_type="static-readiness",
     )
 
 
@@ -573,6 +596,7 @@ def check_smart_continuation_integration():
             MISSING,
             "Not integrated at baseline; source markers absent: " + ", ".join(missing) + ".",
             scope="new",
+            evidence_type="static-readiness",
         )
     return AcceptanceResult(
         "new-smart-continuation",
@@ -580,6 +604,7 @@ def check_smart_continuation_integration():
         UNVERIFIED,
         "Source markers exist, but IME composition, cancellation, expiry, and failure-isolation E2E has not run.",
         scope="new",
+        evidence_type="static-readiness",
     )
 
 
@@ -594,6 +619,7 @@ def check_chat_ui_boundary():
             MISSING,
             "Current UI still exposes engineering surfaces: " + ", ".join(present) + ".",
             scope="new",
+            evidence_type="static-readiness",
         )
     return AcceptanceResult(
         "new-chat-ui-boundary",
@@ -601,6 +627,7 @@ def check_chat_ui_boundary():
         UNVERIFIED,
         "Static surface is clean; browser rendering and failure/retry interaction have not run.",
         scope="new",
+        evidence_type="static-readiness",
     )
 
 
@@ -617,6 +644,7 @@ def check_controlled_account_flow():
             UNVERIFIED,
             "Invite guard is present, but the administrator-controlled account lifecycle has not been exercised end to end.",
             scope="new",
+            evidence_type="static-readiness",
         )
     return AcceptanceResult(
         "new-controlled-accounts",
@@ -624,6 +652,7 @@ def check_controlled_account_flow():
         MISSING,
         "Baseline only disables public signup or validates an invite code; no administrator account-management flow is integrated.",
         scope="new",
+        evidence_type="static-readiness",
     )
 
 
@@ -641,6 +670,7 @@ def check_usage_and_operator_export():
             UNVERIFIED,
             "Usage/export code markers exist, but single-case authorization and redacted JSON/CSV output have not run.",
             scope="new",
+            evidence_type="static-readiness",
         )
     return AcceptanceResult(
         "new-usage-operator-export",
@@ -648,6 +678,7 @@ def check_usage_and_operator_export():
         MISSING,
         "Raw provider usage is retained, but standardized fields and a redacted single-case operator export are not integrated.",
         scope="new",
+        evidence_type="static-readiness",
     )
 
 
@@ -658,6 +689,7 @@ def check_target_environment():
         UNVERIFIED,
         "No target cloud resource, domain, certificate, or monitoring endpoint was selected or deployed; Render is reference only.",
         scope="target",
+        evidence_type="target-evidence",
     )
 
 
@@ -668,17 +700,19 @@ def check_target_durable_storage():
         UNVERIFIED,
         "Local logical backup/restore passed, but production SQLite plus run/upload snapshot and independent restore are unverified.",
         scope="target",
+        evidence_type="target-evidence",
     )
 
 
 def run_acceptance(mode="release"):
+    scopes = scopes_for_mode(mode)
     results = [
         check_local_main_flow(),
         check_local_isolation(),
         check_local_failure_modes(),
         check_local_backup_restore(),
     ]
-    if mode == "release":
+    if "new" in scopes:
         results.extend(
             [
                 check_document_editor_integration(),
@@ -686,10 +720,10 @@ def run_acceptance(mode="release"):
                 check_chat_ui_boundary(),
                 check_controlled_account_flow(),
                 check_usage_and_operator_export(),
-                check_target_environment(),
-                check_target_durable_storage(),
             ]
         )
+    if "target" in scopes:
+        results.extend([check_target_environment(), check_target_durable_storage()])
     return AcceptanceReport(results)
 
 
@@ -697,9 +731,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Run the synthetic local Web release-acceptance gate.")
     parser.add_argument(
         "--mode",
-        choices=("baseline", "release"),
+        choices=tuple(SCOPES_BY_MODE),
         default="release",
-        help="baseline checks only, or the full release gate (default: release)",
+        help="baseline, local A/B/C integration, or the full release gate (default: release)",
     )
     parser.add_argument("--json", action="store_true", dest="as_json", help="emit machine-readable JSON")
     args = parser.parse_args(argv)
@@ -709,6 +743,19 @@ def main(argv=None):
 
 
 class ReleaseAcceptanceUtilityTest(unittest.TestCase):
+    def test_static_readiness_result_cannot_claim_pass(self):
+        with self.assertRaisesRegex(ValueError, "static readiness"):
+            AcceptanceResult(
+                "frontend",
+                "Frontend readiness",
+                PASS,
+                "markers found",
+                evidence_type="static-readiness",
+            )
+
+    def test_integration_mode_excludes_target_environment(self):
+        self.assertEqual(scopes_for_mode("integration"), ("baseline", "new"))
+
     def test_release_gate_blocks_missing_and_unverified_results(self):
         report = AcceptanceReport(
             [
