@@ -399,6 +399,24 @@ assert.equal(docxBox.children.length, 1, "W6 successful Word output must render 
 assert.equal(docxBox.children[0].href, w6Payload.docx.download_url);
 assert.match(docxBox.children[0].textContent, /Word/);
 
+const opaqueRunPayload = {
+  status: "success",
+  workflow: "W3",
+  detected_workflow: "W3",
+  run_id: "run-product-safe",
+  clean_output: "只包含产品字段的历史结果。",
+  structured_output: { workflow: "W3" },
+  docx: {
+    status: "PASS",
+    filename: "output.docx",
+    download_url: "/api/runs/run-product-safe/artifacts/docx",
+  },
+};
+context.__payload = opaqueRunPayload;
+vm.runInContext("updateRunResult(__payload);", context);
+assert.equal(vm.runInContext("state.runDir", context), "run-product-safe");
+assert.equal(docxBox.children[0].href, opaqueRunPayload.docx.download_url);
+
 const savedRunRequests = [];
 let resolveFirstSavedRun;
 let resolveSecondSavedRun;

@@ -2176,8 +2176,8 @@ function primeLoginForm() {
 }
 
 async function logout() {
-  await postJson("/api/logout", {});
   invalidateSavedRunLoad();
+  await postJson("/api/logout", {});
   state.user = null;
   state.caseId = "";
   state.lastRunData = null;
