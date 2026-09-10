@@ -21,7 +21,16 @@ const state = {
   lastRequest: null,
   documentArtifactKey: "",
   documentPanelClosed: false,
+  documentEditor: null,
+  documentRunId: "",
+  documentCaseId: "",
+  documentLoadSequence: 0,
+  documentLoadController: null,
+  documentLoading: false,
+  documentConflict: null,
+  documentDownloadUrl: "",
   continuationController: null,
+  continuationRequestSerial: 0,
 };
 
 const FALLBACK_DEMO_CATALOG = {
@@ -418,7 +427,7 @@ function applyLocale(locale = DEFAULT_LOCALE) {
   renderWorkspaceGovernance(null);
   renderDeploymentReadiness(state.deploymentReadiness);
   renderWorkflowModeSummary(state.lastRunData);
-  renderWordDownloadAction(state.lastRunData);
+  renderWordDownloadAction(state.pendingRun ? null : state.lastRunData);
   renderIntentSummary(state.lastRunData);
   if (state.demoCatalog) {
     renderDemoCatalog(state.demoCatalog);
@@ -614,11 +623,12 @@ function setPane(tabName) {
   $(paneId).classList.add("active");
 }
 
-async function postJson(url, payload) {
+async function postJson(url, payload, options = {}) {
   const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal: options.signal,
   });
 
   let data = null;
@@ -632,21 +642,78 @@ async function postJson(url, payload) {
     if (response.status === 401) {
       showLogin();
     }
-    throw new Error(data.message || "Request failed.");
+    throw createHttpError(response, data);
   }
   return data;
 }
 
-async function getJson(url) {
-  const response = await fetch(url);
-  const data = await response.json();
+function createHttpError(response, data = {}) {
+  const error = new Error(data.message || "Request failed.");
+  error.status = response.status;
+  error.code = data.code || "";
+  error.data = data;
+  if (data.document) {
+    error.current = data.document;
+  }
+  return error;
+}
+
+async function getJson(url, options = {}) {
+  const response = await fetch(url, { signal: options.signal });
+  let data = null;
+  try {
+    data = await response.json();
+  } catch (_error) {
+    data = { message: "Response was not valid JSON." };
+  }
   if (!response.ok) {
     if (response.status === 401) {
       showLogin();
     }
-    throw new Error(data.message || "Request failed.");
+    throw createHttpError(response, data);
   }
   return data;
+}
+
+function continuationRequestId(localRequestId) {
+  state.continuationRequestSerial += 1;
+  return `wb-${Date.now().toString(36)}-${state.continuationRequestSerial}-${String(localRequestId || 0)}`;
+}
+
+async function requestContinuation(value, { signal, requestId } = {}) {
+  const prefix = String(value || "").slice(-4000);
+  const apiRequestId = continuationRequestId(requestId);
+  const payload = {
+    request_id: apiRequestId,
+    prefix,
+    context: "",
+    enabled: true,
+  };
+  const caseId = Number(selectedCaseId());
+  if (Number.isInteger(caseId) && caseId > 0) {
+    payload.case_id = caseId;
+  }
+  const response = await fetch("/api/continue", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  let data = null;
+  try {
+    data = await response.json();
+  } catch (_error) {
+    data = { message: "Continuation failed." };
+  }
+  if (!response.ok) {
+    throw createHttpError(response, data);
+  }
+  if (data.request_id !== apiRequestId) {
+    const stale = new Error("Stale continuation response.");
+    stale.name = "AbortError";
+    throw stale;
+  }
+  return { text: typeof data.completion === "string" ? data.completion : "" };
 }
 
 function applyAuthConfig(config = {}) {
@@ -1211,29 +1278,283 @@ function setDocumentPanelVisibility(visible) {
   }
 }
 
-function renderDocumentModule(artifact, data) {
+function setDocumentPanelStatus(message = "", kind = "idle") {
+  const status = $("documentPanelStatus");
+  if (!status) {
+    return;
+  }
+  status.textContent = message;
+  if (status.dataset) {
+    status.dataset.state = kind;
+  }
+}
+
+function setDocumentPanelControls(enabled) {
+  const saveButton = $("documentSaveButton");
+  const regenerateButton = $("documentRegenerateButton");
+  if (saveButton) saveButton.disabled = !enabled;
+  if (regenerateButton) regenerateButton.disabled = !enabled;
+}
+
+function invalidateDocumentLoad() {
+  state.documentLoadSequence += 1;
+  state.documentLoading = false;
+  if (state.documentLoadController && typeof state.documentLoadController.abort === "function") {
+    state.documentLoadController.abort();
+  }
+  state.documentLoadController = null;
+}
+
+function destroyDocumentEditor() {
+  if (state.documentEditor && typeof state.documentEditor.destroy === "function") {
+    state.documentEditor.destroy();
+  }
+  state.documentEditor = null;
+  state.documentConflict = null;
+  const reloadButton = $("documentReloadButton");
+  if (reloadButton) reloadButton.hidden = true;
+  setDocumentPanelControls(false);
+}
+
+function showDocumentMessage(message) {
   const content = $("documentPanelContent");
   if (!content) {
     return;
   }
-  const editor = typeof window !== "undefined" ? window.WorkbenchDocumentEditor : null;
-  if (editor && typeof editor.mount === "function") {
-    editor.mount(content, {
-      artifact,
-      run: data,
-      onDirty: () => {},
-    });
-    const saveButton = $("documentSaveButton");
-    const regenerateButton = $("documentRegenerateButton");
-    if (saveButton) saveButton.disabled = false;
-    if (regenerateButton) regenerateButton.disabled = false;
-    return;
-  }
-  content.innerHTML = "";
+  clearNode(content);
   const note = document.createElement("p");
   note.className = "document-pending";
-  note.textContent = "Word 文件已经生成。文档编辑模块尚未接入，先使用下方下载链接取得文件。";
+  note.textContent = message;
   content.appendChild(note);
+}
+
+function resetDocumentPanel() {
+  invalidateDocumentLoad();
+  destroyDocumentEditor();
+  state.documentRunId = "";
+  state.documentCaseId = "";
+  state.documentArtifactKey = "";
+  state.documentPanelClosed = false;
+  state.documentDownloadUrl = "";
+  const box = $("docxDownloadAction");
+  if (box) {
+    clearNode(box);
+    box.hidden = true;
+  }
+  const openButton = $("documentOpenButton");
+  if (openButton) openButton.hidden = true;
+  showDocumentMessage("生成 Word 后，可在这里复核并编辑当前文档。");
+  setDocumentPanelStatus();
+  setDocumentPanelVisibility(false);
+}
+
+function normalizeDocumentRunId(value) {
+  const candidate = String(value || "").trim();
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(candidate) ? candidate : "";
+}
+
+function documentRunIdFromData(data) {
+  const direct = normalizeDocumentRunId(data && (data.run_id || (data.docx && data.docx.run_id)));
+  if (direct) {
+    return direct;
+  }
+  const legacyRunDir = String(data && data.run_dir || "").replaceAll("\\", "/").replace(/\/+$/, "");
+  return normalizeDocumentRunId(legacyRunDir.split("/").pop());
+}
+
+function renderDocumentDownloadLink(url, filename = "") {
+  const box = $("docxDownloadAction");
+  if (!box || !url) {
+    return;
+  }
+  clearNode(box);
+  const link = document.createElement("a");
+  link.className = "download-link";
+  link.href = url;
+  link.download = "";
+  link.textContent = filename
+    ? `${t("artifact.downloadWord")} (${filename})`
+    : t("artifact.downloadWord");
+  box.appendChild(link);
+  box.hidden = false;
+  state.documentDownloadUrl = url;
+}
+
+function triggerDocumentDownload(runId) {
+  const url = state.documentDownloadUrl || `/api/documents/download?run_id=${encodeURIComponent(runId)}`;
+  if (!document.body || typeof document.body.appendChild !== "function") {
+    return { url };
+  }
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "";
+  link.hidden = true;
+  document.body.appendChild(link);
+  link.click();
+  if (typeof link.remove === "function") {
+    link.remove();
+  } else if (link.parentNode) {
+    link.parentNode.removeChild(link);
+  }
+  return { url };
+}
+
+function isCurrentDocumentRequest(sequence, runId) {
+  return sequence === state.documentLoadSequence && runId === state.documentRunId;
+}
+
+function documentConflictNotice({ current, attempted }) {
+  state.documentConflict = { current, attempted };
+  const reloadButton = $("documentReloadButton");
+  if (reloadButton) reloadButton.hidden = false;
+  setDocumentPanelStatus("文档已在别处更新。你的当前编辑仍保留；加载最新内容后再继续。", "error");
+}
+
+function mountDocumentModule(documentState, runId, data, sequence) {
+  const content = $("documentPanelContent");
+  const module = typeof window !== "undefined" ? window.WorkbenchDocumentEditor : null;
+  if (!content || !module || typeof module.mountDocumentEditor !== "function") {
+    showDocumentMessage("Word 文件已经生成。当前环境尚未加载文档编辑模块，可先下载文件。");
+    setDocumentPanelStatus("文档编辑模块尚未接通", "error");
+    return;
+  }
+  destroyDocumentEditor();
+  clearNode(content);
+  const onSave = async ({ document: nextDocument, expectedRevision }) => {
+    setDocumentPanelStatus("正在保存当前内容…", "running");
+    const payload = await postJson("/api/documents", {
+      action: "save",
+      run_id: runId,
+      revision: expectedRevision,
+      document: nextDocument,
+    });
+    if (!isCurrentDocumentRequest(sequence, runId)) {
+      const stale = new Error("Stale document save.");
+      stale.name = "AbortError";
+      throw stale;
+    }
+    if (payload.document && payload.document.download_url) {
+      renderDocumentDownloadLink(payload.document.download_url, data.docx && data.docx.filename);
+    }
+    setDocumentPanelStatus("已保存", "success");
+    return payload.document;
+  };
+  const onRegenerate = async ({ document: nextDocument, expectedRevision }) => {
+    setDocumentPanelStatus("正在用当前内容重新生成 Word…", "running");
+    const payload = await postJson("/api/documents", {
+      action: "regenerate",
+      run_id: runId,
+      revision: expectedRevision,
+      expected_revision: expectedRevision,
+      confirm_overwrite: true,
+      document: nextDocument,
+    });
+    if (!isCurrentDocumentRequest(sequence, runId)) {
+      const stale = new Error("Stale document regeneration.");
+      stale.name = "AbortError";
+      throw stale;
+    }
+    if (payload.document) {
+      state.documentEditor.setDocument(payload.document);
+      if (payload.document.download_url) {
+        renderDocumentDownloadLink(payload.document.download_url, data.docx && data.docx.filename);
+      }
+    }
+    const rendered = payload.render && payload.render.status === "PASS";
+    setDocumentPanelStatus(
+      rendered ? "Word 已按当前内容重新生成" : "当前文本已保留，但 Word 暂未重新生成。",
+      rendered ? "success" : "error",
+    );
+    return payload;
+  };
+  state.documentEditor = module.mountDocumentEditor(content, {
+    document: documentState,
+    autoSaveMs: 800,
+    onSave,
+    onRegenerate,
+    onDownload: () => Promise.resolve(triggerDocumentDownload(runId)),
+    onConflict: documentConflictNotice,
+    onError: (error) => {
+      if (error && error.name === "AbortError") {
+        return;
+      }
+      setDocumentPanelStatus("文档操作没有完成，请稍后重试。", "error");
+    },
+    confirm: () => window.confirm("重新生成会覆盖当前可下载的 Word 文件，是否继续？"),
+  });
+  setDocumentPanelControls(true);
+  setDocumentPanelStatus("当前文档已加载", "success");
+}
+
+async function loadDocumentModule(runId, data, artifactKey) {
+  const module = typeof window !== "undefined" ? window.WorkbenchDocumentEditor : null;
+  if (!module || typeof module.mountDocumentEditor !== "function") {
+    state.documentRunId = runId;
+    showDocumentMessage("Word 文件已经生成。当前环境尚未加载文档编辑模块，可先下载文件。");
+    setDocumentPanelStatus("文档编辑模块尚未接通", "error");
+    return;
+  }
+  invalidateDocumentLoad();
+  const sequence = state.documentLoadSequence;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.documentLoadController = controller;
+  state.documentRunId = runId;
+  state.documentLoading = true;
+  showDocumentMessage("正在加载可编辑文档…");
+  setDocumentPanelStatus("正在加载", "running");
+  try {
+    const payload = await getJson(`/api/documents?run_id=${encodeURIComponent(runId)}`, {
+      signal: controller && controller.signal,
+    });
+    if (!isCurrentDocumentRequest(sequence, runId) || artifactKey !== state.documentArtifactKey) {
+      return;
+    }
+    if (payload.document && payload.document.download_url) {
+      renderDocumentDownloadLink(payload.document.download_url, data.docx && data.docx.filename);
+    }
+    mountDocumentModule(payload.document, runId, data, sequence);
+  } catch (error) {
+    if (!isCurrentDocumentRequest(sequence, runId) || error && error.name === "AbortError") {
+      return;
+    }
+    const unavailable = error && error.status === 404
+      ? "Word 可以下载，但当前可编辑文档状态尚未建立。"
+      : "文档暂时无法加载，可先下载 Word 后重试。";
+    showDocumentMessage(unavailable);
+    setDocumentPanelStatus(unavailable, "error");
+    const reloadButton = $("documentReloadButton");
+    if (reloadButton) reloadButton.hidden = false;
+  } finally {
+    if (isCurrentDocumentRequest(sequence, runId)) {
+      state.documentLoading = false;
+      state.documentLoadController = null;
+    }
+  }
+}
+
+function reloadCurrentDocument() {
+  if (state.documentConflict && state.documentEditor) {
+    if (!window.confirm("加载最新内容会替换当前未保存的编辑，是否继续？")) {
+      return;
+    }
+    state.documentEditor.setDocument(state.documentConflict.current);
+    if (state.documentConflict.current.download_url) {
+      renderDocumentDownloadLink(
+        state.documentConflict.current.download_url,
+        state.lastRunData && state.lastRunData.docx && state.lastRunData.docx.filename,
+      );
+    }
+    state.documentConflict = null;
+    const reloadButton = $("documentReloadButton");
+    if (reloadButton) reloadButton.hidden = true;
+    setDocumentPanelStatus("已加载最新内容", "success");
+    return;
+  }
+  if (state.documentRunId && state.lastRunData && state.documentArtifactKey) {
+    const reloadButton = $("documentReloadButton");
+    if (reloadButton) reloadButton.hidden = true;
+    loadDocumentModule(state.documentRunId, state.lastRunData, state.documentArtifactKey);
+  }
 }
 
 function renderWordDownloadAction(data) {
@@ -1241,30 +1562,31 @@ function renderWordDownloadAction(data) {
   if (!box) {
     return;
   }
-  clearNode(box);
   const artifact = data && data.docx;
-  if (!artifact || !artifact.path || !artifact.download_url) {
-    box.hidden = true;
-    setDocumentPanelVisibility(false);
-    state.documentArtifactKey = "";
-    state.documentPanelClosed = false;
+  if (!artifact || !artifact.download_url) {
+    resetDocumentPanel();
     return;
   }
-  const artifactKey = `${artifact.path}|${artifact.download_url}`;
-  if (artifactKey !== state.documentArtifactKey) {
+  const openButton = $("documentOpenButton");
+  if (openButton) openButton.hidden = false;
+  const runId = documentRunIdFromData(data);
+  const artifactKey = `${runId}|${artifact.path || ""}|${artifact.download_url}`;
+  const isNewArtifact = artifactKey !== state.documentArtifactKey;
+  renderDocumentDownloadLink(artifact.download_url, artifact.filename);
+  if (isNewArtifact) {
+    invalidateDocumentLoad();
+    destroyDocumentEditor();
     state.documentArtifactKey = artifactKey;
+    state.documentRunId = runId;
+    state.documentCaseId = selectedCaseId();
     state.documentPanelClosed = false;
+    if (runId) {
+      loadDocumentModule(runId, data, artifactKey);
+    } else {
+      showDocumentMessage("Word 文件已经生成，但这次运行缺少可编辑文档标识，可先下载文件。");
+      setDocumentPanelStatus("缺少文档标识", "error");
+    }
   }
-  const link = document.createElement("a");
-  link.className = "download-link";
-  link.href = artifact.download_url;
-  link.download = "";
-  link.textContent = artifact.filename
-    ? `${t("artifact.downloadWord")} (${artifact.filename})`
-    : t("artifact.downloadWord");
-  box.appendChild(link);
-  box.hidden = false;
-  renderDocumentModule(artifact, data);
   setDocumentPanelVisibility(!state.documentPanelClosed);
 }
 
@@ -1603,6 +1925,7 @@ async function runAgent(requestOverride = null) {
   const request = requestOverride || currentRunRequest(input);
   state.lastRequest = request;
   state.pendingRun = true;
+  resetDocumentPanel();
   setElementHidden("runErrorNotice", true);
   setRetryVisibility(false);
   appendConversationMessage("user", input);
@@ -1756,6 +2079,7 @@ async function openSavedRun(runDir) {
   if (!runDir) {
     return;
   }
+  resetDocumentPanel();
   setStatus("Loading saved run", "running");
   try {
     const data = await postJson("/api/runs", {
@@ -1815,8 +2139,6 @@ async function logout() {
   state.lastRunData = null;
   state.conversation = [];
   state.lastRequest = null;
-  state.documentArtifactKey = "";
-  state.documentPanelClosed = false;
   state.workspaceGovernance = null;
   state.deploymentReadiness = null;
   $("caseSelect").innerHTML = '<option value="">未选择个案</option>';
@@ -1825,7 +2147,7 @@ async function logout() {
   renderAccountSummary(null);
   renderWorkspaceGovernance(null);
   renderDeploymentReadiness(null);
-  setDocumentPanelVisibility(false);
+  resetDocumentPanel();
   renderConversation();
   showLogin(t("auth.signedOut"));
 }
@@ -2241,7 +2563,7 @@ function initializeContinuationUi() {
     : null;
   const request = typeof window !== "undefined" && typeof window.WorkbenchContinuationRequest === "function"
     ? window.WorkbenchContinuationRequest
-    : null;
+    : requestContinuation;
   if (!input || !factory) {
     if (status) status.textContent = "续写服务尚未接通";
     return;
@@ -2300,9 +2622,24 @@ document.addEventListener("pointermove", (event) => {
 
 $("runButton").addEventListener("click", () => runAgent());
 $("retryRunButton").addEventListener("click", retryRun);
+$("documentOpenButton").addEventListener("click", () => {
+  state.documentPanelClosed = false;
+  setDocumentPanelVisibility(Boolean(state.documentArtifactKey));
+});
 $("documentPanelCloseButton").addEventListener("click", () => {
   state.documentPanelClosed = true;
   setDocumentPanelVisibility(false);
+});
+$("documentReloadButton").addEventListener("click", reloadCurrentDocument);
+$("documentSaveButton").addEventListener("click", () => {
+  if (state.documentEditor) {
+    state.documentEditor.save();
+  }
+});
+$("documentRegenerateButton").addEventListener("click", () => {
+  if (state.documentEditor) {
+    state.documentEditor.regenerate();
+  }
 });
 $("sideCollapseButton").addEventListener("click", () => setSideCollapsed(true));
 $("sideExpandButton").addEventListener("click", () => setSideCollapsed(false));
@@ -2330,6 +2667,7 @@ $("pruneWorkspaceButton").addEventListener("click", pruneWorkspaceRetention);
 $("resetWorkspaceButton").addEventListener("click", resetWorkspace);
 $("changePasswordButton").addEventListener("click", changeWorkspacePassword);
 $("caseSelect").addEventListener("change", () => {
+  resetDocumentPanel();
   state.caseId = selectedCaseId();
   updateCaseActions();
   loadCaseDetail(state.caseId);

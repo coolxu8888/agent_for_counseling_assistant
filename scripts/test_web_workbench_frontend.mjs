@@ -139,15 +139,40 @@ assert.match(indexSource, /id="messageList"/, "the workbench must render a conve
 assert.match(indexSource, /id="completionEnabled"/, "the composer must expose the continuation toggle");
 assert.match(indexSource, /id="retryRunButton"/, "failed runs must expose an explicit retry action");
 assert.match(indexSource, /id="documentPanel"/, "the workbench must include a hidden document drawer");
+assert.match(indexSource, /href="\/document-editor\.css"/, "the document editor stylesheet must load in the product shell");
+assert.match(indexSource, /src="\/document-editor\.js"/, "the document editor module must load before the app bootstrap");
 assert.doesNotMatch(indexSource, /class="result-tabs"/, "engineering result tabs must not be visible in the product shell");
 assert.doesNotMatch(indexSource, /data-tab="json"/, "raw JSON must not be exposed as a product tab");
 assert.match(source, /\$\("runButton"\)\.addEventListener\("click", \(\) => runAgent\(\)\)/, "the run click handler must not pass the click event as a request override");
+assert.match(source, /fetch\("\/api\/continue"/, "continuation must use the authenticated Web service endpoint");
+assert.match(source, /\/api\/documents\?run_id=/, "the Word drawer must load canonical current-document state");
 const visibleActionIndex = indexSource.indexOf('id="docxDownloadAction"');
 assert.ok(visibleActionIndex >= 0, "application markup must include the visible Word action container");
 assert.ok(
   visibleActionIndex < indexSource.indexOf('id="legacyUiState"'),
   "visible Word action container must be in the application UI, not hidden compatibility state",
 );
+
+let continuationCall = null;
+context.fetch = async (url, options) => {
+  const request = JSON.parse(options.body);
+  continuationCall = { url, options, request };
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({ status: "success", request_id: request.request_id, completion: "继续核实风险变化" }),
+  };
+};
+getElement("caseSelect").value = "12";
+const serviceContinuation = await vm.runInContext('requestContinuation("已输入材料", { requestId: 7 })', context);
+assert.equal(serviceContinuation.text, "继续核实风险变化");
+assert.equal(continuationCall.url, "/api/continue");
+assert.equal(continuationCall.request.prefix, "已输入材料");
+assert.equal(continuationCall.request.context, "");
+assert.equal(continuationCall.request.enabled, true);
+assert.equal(continuationCall.request.case_id, 12);
+assert.match(continuationCall.request.request_id, /^wb-/);
+getElement("caseSelect").value = "";
 
 const payload = {
   status: "success",
@@ -351,6 +376,53 @@ assert.equal(docxBox.hidden, false, "W6 Word output must render in the visible a
 assert.equal(docxBox.children.length, 1, "W6 successful Word output must render one visible download anchor");
 assert.equal(docxBox.children[0].href, w6Payload.docx.download_url);
 assert.match(docxBox.children[0].textContent, /Word/);
+
+const mountedDocuments = [];
+let resolveFirstDocument;
+let resolveSecondDocument;
+context.window.WorkbenchDocumentEditor = {
+  mountDocumentEditor(_container, options) {
+    mountedDocuments.push(options.document.document_id);
+    return { destroy() {}, save() {}, regenerate() {}, setDocument() {} };
+  },
+};
+context.fetch = (url) => new Promise((resolve) => {
+  if (String(url).includes("run-one")) resolveFirstDocument = resolve;
+  else resolveSecondDocument = resolve;
+});
+context.__firstDocumentRun = {
+  run_id: "run-one",
+  run_dir: "agent-runs/run-one",
+  docx: { path: "agent-runs/run-one/output.docx", filename: "one.docx", download_url: "/files/one.docx" },
+};
+context.__secondDocumentRun = {
+  run_id: "run-two",
+  run_dir: "agent-runs/run-two",
+  docx: { path: "agent-runs/run-two/output.docx", filename: "two.docx", download_url: "/files/two.docx" },
+};
+vm.runInContext("renderWordDownloadAction(__firstDocumentRun); renderWordDownloadAction(__secondDocumentRun);", context);
+const documentFixture = (documentId) => ({
+  schema: "web-workbench-document/v1",
+  document_id: documentId,
+  revision: 1,
+  updated_at: "2026-09-09T00:00:00+00:00",
+  template_ref: null,
+  blocks: [{ type: "paragraph", runs: [{ text: documentId, marks: [] }] }],
+  download_url: `/api/documents/download?run_id=${documentId}`,
+});
+resolveSecondDocument({
+  ok: true,
+  status: 200,
+  json: async () => ({ status: "success", document: documentFixture("run-two") }),
+});
+await new Promise((resolve) => setTimeout(resolve, 0));
+resolveFirstDocument({
+  ok: true,
+  status: 200,
+  json: async () => ({ status: "success", document: documentFixture("run-one") }),
+});
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.deepEqual(mountedDocuments, ["run-two"], "a stale document response must not replace the newer run drawer");
 
 console.log("web-workbench frontend DOM contract: PASS");
 

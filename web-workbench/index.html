@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Counselor Assistant</title>
     <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/document-editor.css" />
   </head>
   <body>
     <div id="rippleField" class="ripple-field" aria-hidden="true"></div>
@@ -47,7 +48,7 @@
     <main class="liquid-shell">
       <header class="topbar">
         <div class="brand"><img src="/agent-icon.png" alt="" /><div><h1 data-i18n="topbar.brand">Counselor Assistant</h1><p id="ambientCaption" data-i18n="topbar.caption">把去标识化材料整理成可复核的咨询工作。</p></div></div>
-        <div class="top-actions"><span id="caseContext" class="case-context">未选择个案</span><span id="runStatus" class="status idle" data-i18n="status.waiting">等待输入</span><button id="logoutButton" class="ghost-button" type="button" data-i18n="topbar.logout">退出登录</button></div>
+        <div class="top-actions"><span id="caseContext" class="case-context">未选择个案</span><button id="documentOpenButton" class="ghost-button" type="button" hidden>打开 Word</button><span id="runStatus" class="status idle" data-i18n="status.waiting">等待输入</span><button id="logoutButton" class="ghost-button" type="button" data-i18n="topbar.logout">退出登录</button></div>
       </header>
 
       <section class="workspace" aria-label="咨询师工作台">
@@ -83,11 +84,11 @@
           <div class="composer" aria-label="输入区"><div class="composer-input-shell"><textarea id="inputText" placeholder="粘贴去标识化的咨询材料，或描述你想完成的任务。" rows="5"></textarea><div id="completionGhost" class="completion-ghost" aria-hidden="true" hidden></div></div><div id="completionStatus" class="completion-status" aria-live="polite"></div><div class="composer-footer"><div class="composer-options"><label class="toggle-line"><input id="completionEnabled" type="checkbox" checked /> <span>智能续写</span></label><button id="undoContinuationButton" class="ghost-button mini-button" type="button" hidden>撤销续写</button><label class="select-line"><span>风格</span><select id="outputStyleSelect" aria-label="输出风格"><option value="default">默认</option><option value="professional_concise">专业简洁</option><option value="warm_clinical">温和临床</option><option value="institutional_record">机构记录</option><option value="supervision_summary">督导摘要</option><option value="custom">自定义</option></select></label><input id="outputCustomStyle" class="subtle-input" type="text" placeholder="可选写作要求" /><label class="toggle-line"><input id="docxToggle" type="checkbox" /> <span>生成 Word</span></label><input id="structuredToggle" type="checkbox" checked hidden /><input id="dryRunToggle" type="checkbox" hidden /></div><div class="composer-actions"><button id="retryRunButton" class="ghost-button" type="button" hidden>重试</button><button id="runButton" class="send-button" type="button">生成结果</button></div></div><p class="composer-hint">Enter 不会自动发送；按 Tab 接受浅灰续写，Esc 忽略候选。</p></div>
         </section>
 
-        <aside id="documentPanel" class="glass-panel document-panel" aria-label="当前 Word 文档" hidden><div class="document-panel-header"><div><span class="eyebrow">当前文档</span><h2>Word 结果</h2></div><button id="documentPanelCloseButton" class="icon-button" type="button" aria-label="关闭文档面板">×</button></div><div id="documentPanelContent" class="document-panel-content"><p class="document-pending">Word 文件已经生成。文档编辑模块接入后，这里会提供浏览器内编辑和保存。</p></div><div id="docxDownloadAction" class="document-download" hidden></div><div class="document-actions"><button id="documentSaveButton" class="ghost-button" type="button" disabled>保存当前内容</button><button id="documentRegenerateButton" class="ghost-button" type="button" disabled>重新生成</button></div></aside>
+        <aside id="documentPanel" class="glass-panel document-panel" aria-label="当前 Word 文档" hidden><div class="document-panel-header"><div><span class="eyebrow">当前文档</span><h2>Word 结果</h2></div><button id="documentPanelCloseButton" class="icon-button" type="button" aria-label="关闭文档面板">×</button></div><div id="documentPanelStatus" class="document-panel-status" role="status" aria-live="polite"></div><div id="documentPanelContent" class="document-panel-content"><p class="document-pending">生成 Word 后，可在这里复核并编辑当前文档。</p></div><div id="docxDownloadAction" class="document-download" hidden></div><div class="document-actions"><button id="documentReloadButton" class="ghost-button" type="button" hidden>加载最新内容</button><button id="documentSaveButton" class="ghost-button" type="button" disabled>保存当前内容</button><button id="documentRegenerateButton" class="ghost-button" type="button" disabled>重新生成 Word</button></div></aside>
       </section>
     </main>
 
     <div id="legacyUiState" hidden aria-hidden="true"><button hidden aria-hidden="true">&lt;&lt;</button><span hidden>Deployment readiness</span><pre id="markdownPane" class="pane active"></pre><pre id="jsonPane" class="pane"></pre><pre id="checksPane" class="pane"></pre><pre id="templatePane" class="pane"></pre><div id="templateSummary" class="summary-box"></div><div id="intentSummary" class="summary-box"></div><div id="workflowModeSummary" class="summary-box"></div><div id="w1SummaryBrief" class="summary-box"></div><div id="w3RecordBrief" class="summary-box"></div><span id="auditStatus"></span><span id="intentDisplay"></span><span id="runDir"></span><span id="docxPath" hidden></span><span id="uploadedTemplatePath"></span><span id="filledTemplatePath"></span><span id="templateDraftPath"></span><span id="templateMappingPath"></span><span id="templateReportPath"></span><div id="caseExportSummary" class="summary-box"></div></div>
-    <script src="/completion.js"></script><script src="/app.js"></script>
+    <script src="/document-editor.js"></script><script src="/completion.js"></script><script src="/app.js"></script>
   </body>
 </html>

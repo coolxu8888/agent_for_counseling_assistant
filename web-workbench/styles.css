@@ -1331,7 +1331,7 @@ button:disabled {
 
 .document-panel {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto auto;
   gap: 14px;
   overflow: hidden;
   padding: 18px;
@@ -1346,6 +1346,25 @@ button:disabled {
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+}
+
+.document-panel-status {
+  min-height: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.document-panel-status[data-state="success"] {
+  color: var(--ok);
+}
+
+.document-panel-status[data-state="error"] {
+  color: #9b5c60;
+}
+
+.document-panel-status[data-state="running"] {
+  color: #477f9f;
 }
 
 .icon-button {
@@ -1369,6 +1388,10 @@ button:disabled {
   border-radius: 18px;
   background: rgba(255,255,255,0.58);
   padding: 16px;
+}
+
+.document-panel-content .document-editor {
+  min-height: 100%;
 }
 
 .document-pending {
