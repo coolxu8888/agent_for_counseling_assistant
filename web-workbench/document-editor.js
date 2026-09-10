@@ -194,6 +194,13 @@
     let future = [];
     let saveTimer = null;
     let destroyed = false;
+    let composing = false;
+    let compositionChanged = false;
+    let lifecycleEpoch = 0;
+    let changeVersion = 0;
+    let saveRequested = false;
+    let saveLoopPromise = null;
+    let inFlightSave = null;
     const listeners = [];
 
     const root = ownerDocument.createElement("section");
@@ -230,9 +237,16 @@
       if (typeof options.onError === "function" && !destroyed) options.onError(error);
     }
 
+    function cancelAutoSave() {
+      if (saveTimer !== null) {
+        clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+    }
+
     function scheduleAutoSave() {
-      if (destroyed || typeof options.onSave !== "function") return;
-      if (saveTimer !== null) clearTimeout(saveTimer);
+      if (destroyed || composing || typeof options.onSave !== "function") return;
+      cancelAutoSave();
       const delay = Number.isFinite(options.autoSaveMs) ? Math.max(0, options.autoSaveMs) : 800;
       saveTimer = setTimeout(() => {
         saveTimer = null;
@@ -240,43 +254,123 @@
       }, delay);
     }
 
+    function contentSnapshot(document) {
+      return {
+        schema: document.schema,
+        document_id: document.document_id,
+        template_ref: document.template_ref,
+        blocks: clone(document.blocks),
+      };
+    }
+
+    function restoreContent(snapshot) {
+      return normalizeDocument({
+        ...snapshot,
+        revision: current.revision,
+        updated_at: nowIso(),
+      });
+    }
+
     function commit(next, { record = true, renderSurface = true, autosave = true } = {}) {
       const normalized = normalizeDocument({ ...next, updated_at: nowIso() });
       if (record) {
-        history.push(clone(current));
+        history.push(contentSnapshot(current));
         if (history.length > 100) history.shift();
         future = [];
       }
       current = normalized;
+      changeVersion += 1;
       if (renderSurface) render();
       if (autosave) scheduleAutoSave();
       return clone(current);
     }
 
-    async function save() {
-      if (destroyed || typeof options.onSave !== "function") return null;
-      const attempted = clone(current);
-      try {
-        const saved = await options.onSave({ document: attempted, expectedRevision: attempted.revision });
-        if (saved) {
-          current = normalizeDocument(saved);
-          render();
+    async function drainSaveRequests() {
+      let lastSaved = null;
+      while (!destroyed && saveRequested) {
+        saveRequested = false;
+        const attemptEpoch = lifecycleEpoch;
+        const attemptVersion = changeVersion;
+        const attempted = clone(current);
+        inFlightSave = { epoch: attemptEpoch, version: attemptVersion };
+        try {
+          const saved = await options.onSave({ document: attempted, expectedRevision: attempted.revision });
+          if (destroyed) break;
+          if (attemptEpoch !== lifecycleEpoch) continue;
+          if (!saved) throw new Error("onSave must return the saved document.");
+          const normalizedSaved = normalizeDocument(saved);
+          if (normalizedSaved.document_id !== current.document_id) {
+            throw new Error("Saved document_id does not match the active document.");
+          }
+          current = normalizeDocument({ ...current, revision: normalizedSaved.revision });
+          lastSaved = saved;
+          if (changeVersion > attemptVersion) {
+            cancelAutoSave();
+            saveRequested = true;
+          }
+        } catch (error) {
+          if (destroyed) break;
+          if (attemptEpoch !== lifecycleEpoch) continue;
+          saveRequested = false;
+          if (error && error.current && typeof options.onConflict === "function") {
+            options.onConflict({ current: clone(error.current), attempted });
+          } else {
+            reportError(error);
+          }
+          break;
+        } finally {
+          inFlightSave = null;
         }
+      }
+      return lastSaved;
+    }
+
+    function ensureSaveLoop() {
+      if (saveLoopPromise) return saveLoopPromise;
+      const running = drainSaveRequests();
+      saveLoopPromise = running.finally(() => {
+        saveLoopPromise = null;
+        if (!destroyed && saveRequested) ensureSaveLoop();
+      });
+      return saveLoopPromise;
+    }
+
+    function save() {
+      if (destroyed || typeof options.onSave !== "function") return Promise.resolve(null);
+      cancelAutoSave();
+      if (!saveLoopPromise
+        || !inFlightSave
+        || inFlightSave.epoch !== lifecycleEpoch
+        || changeVersion > inFlightSave.version) {
+        saveRequested = true;
+      }
+      if (!saveLoopPromise) return ensureSaveLoop();
+      return saveLoopPromise.then((saved) => {
+        if (!destroyed && saveRequested) return ensureSaveLoop();
         return saved;
-      } catch (error) {
-        if (error && error.current && typeof options.onConflict === "function") {
-          options.onConflict({ current: clone(error.current), attempted });
-        } else {
-          reportError(error);
+      });
+    }
+
+    function synchronizeResultRevision(result, attemptEpoch) {
+      if (destroyed || attemptEpoch !== lifecycleEpoch || !result || typeof result !== "object") return;
+      let revision = result.revision;
+      if (result.document && typeof result.document === "object") {
+        const savedDocument = normalizeDocument(result.document);
+        if (savedDocument.document_id !== current.document_id) {
+          throw new Error("Regenerated document_id does not match the active document.");
         }
-        return null;
+        revision = savedDocument.revision;
+      }
+      if (Number.isInteger(revision) && revision >= 0) {
+        current = normalizeDocument({ ...current, revision });
       }
     }
 
     function inputHandler() {
       if (destroyed) return;
       try {
-        commit(documentFromHtml(surface, current), { renderSurface: false });
+        commit(documentFromHtml(surface, current), { renderSurface: false, autosave: !composing });
+        if (composing) compositionChanged = true;
       } catch (error) {
         reportError(error);
       }
@@ -284,17 +378,21 @@
 
     function undo() {
       if (destroyed || !history.length) return clone(current);
-      future.push(clone(current));
-      current = history.pop();
+      future.push(contentSnapshot(current));
+      current = restoreContent(history.pop());
+      changeVersion += 1;
       render();
+      scheduleAutoSave();
       return clone(current);
     }
 
     function redo() {
       if (destroyed || !future.length) return clone(current);
-      history.push(clone(current));
-      current = future.pop();
+      history.push(contentSnapshot(current));
+      current = restoreContent(future.pop());
+      changeVersion += 1;
       render();
+      scheduleAutoSave();
       return clone(current);
     }
 
@@ -356,9 +454,15 @@
       },
       setDocument(nextDocument) {
         if (destroyed) return;
+        cancelAutoSave();
+        lifecycleEpoch += 1;
+        saveRequested = false;
         current = normalizeDocument(nextDocument);
         history = [];
         future = [];
+        changeVersion = 0;
+        composing = false;
+        compositionChanged = false;
         render();
       },
       save,
@@ -367,15 +471,22 @@
       find,
       async regenerate() {
         if (destroyed) return null;
+        const requestEpoch = lifecycleEpoch;
         const confirm = typeof options.confirm === "function"
           ? options.confirm(clone(current))
           : (typeof window !== "undefined" && typeof window.confirm === "function" ? window.confirm("覆盖当前 Word 内容？") : true);
         if (!confirm) return { cancelled: true };
         if (typeof options.onRegenerate !== "function") return null;
+        cancelAutoSave();
+        if (saveLoopPromise) await saveLoopPromise;
+        if (destroyed || requestEpoch !== lifecycleEpoch) return null;
+        const attempted = clone(current);
         try {
-          return await options.onRegenerate({ document: clone(current), expectedRevision: current.revision, confirm: true });
+          const result = await options.onRegenerate({ document: attempted, expectedRevision: attempted.revision, confirm: true });
+          synchronizeResultRevision(result, requestEpoch);
+          return result;
         } catch (error) {
-          reportError(error);
+          if (!destroyed && requestEpoch === lifecycleEpoch) reportError(error);
           return null;
         }
       },
@@ -386,13 +497,25 @@
       destroy() {
         if (destroyed) return;
         destroyed = true;
-        if (saveTimer !== null) clearTimeout(saveTimer);
+        lifecycleEpoch += 1;
+        saveRequested = false;
+        cancelAutoSave();
         listeners.splice(0).forEach((remove) => remove());
         if (root.parentNode && typeof root.parentNode.removeChild === "function") root.parentNode.removeChild(root);
       },
     };
 
     addListener(surface, "input", inputHandler);
+    addListener(surface, "compositionstart", () => {
+      composing = true;
+      compositionChanged = false;
+      cancelAutoSave();
+    });
+    addListener(surface, "compositionend", () => {
+      composing = false;
+      if (compositionChanged) scheduleAutoSave();
+      compositionChanged = false;
+    });
     addListener(surface, "keydown", (event) => {
       if (!(event.ctrlKey || event.metaKey)) return;
       if (event.key.toLowerCase() === "z" && !event.shiftKey) {
