@@ -1,6 +1,7 @@
 ﻿import json
 import sys
 import tempfile
+import threading
 import unittest
 import zipfile
 import base64
@@ -3181,6 +3182,285 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertEqual(restored_document["revision"], 7)
         self.assertEqual(restored_document["document_id"], Path(runs[0]["run_dir"]).name)
         self.assertEqual(restored_document["template_ref"], f"upload:{restored_uploads[0]['id']}")
+
+    def test_document_get_initializes_legacy_word_run_once_from_clean_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_dir = run_root / "legacy-word-run"
+            run_dir.mkdir(parents=True)
+            (run_dir / "clean_output.md").write_text(
+                "# 本次咨询记录\n\n当前文本。\n\n- 变化一\n- 变化二\n",
+                encoding="utf-8",
+            )
+            (run_dir / "output.docx").write_bytes(b"legacy-docx")
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            other = store.create_user("other.user", "safe-pass-123")
+            store.register_run_artifact(user["id"], str(run_dir), workflow="W3")
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "_DOCUMENT_MODULE", None):
+                        first_status, _headers, first_body = web_workbench.handle_document_get(user, run_dir.name)
+                        second_status, _headers, second_body = web_workbench.handle_document_get(user, run_dir.name)
+                        foreign_status, _headers, foreign_body = web_workbench.handle_document_get(other, run_dir.name)
+
+            first = json.loads(first_body.decode("utf-8"))
+            second = json.loads(second_body.decode("utf-8"))
+
+        self.assertEqual(first_status, 200)
+        self.assertEqual(second_status, 200)
+        self.assertEqual(first["document"]["schema"], "web-workbench-document/v1")
+        self.assertEqual(first["document"]["revision"], 1)
+        self.assertEqual(second["document"]["revision"], 1)
+        self.assertEqual(first["document"]["blocks"][0]["type"], "heading")
+        self.assertEqual(first["document"]["blocks"][2]["type"], "list")
+        self.assertTrue(first["document"]["docx_available"])
+        self.assertEqual(foreign_status, 404)
+        self.assertEqual(json.loads(foreign_body.decode("utf-8"))["code"], "document_not_found")
+
+    def test_web_run_and_history_expose_run_id_and_initialize_current_document(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_dir = run_root / "run-web-current"
+            run_dir.mkdir(parents=True)
+            (run_dir / "clean_output.md").write_text("# 咨询记录\n\n正文", encoding="utf-8")
+            (run_dir / "output.docx").write_bytes(b"docx")
+            (run_dir / "metadata.json").write_text(
+                json.dumps({"status": "success", "workflow": "W3"}), encoding="utf-8"
+            )
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            case_record = store.create_case(user["id"], "Current document")
+            fake_result = web_workbench.AgentRunResult("W3", "success", run_dir)
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", root / "run-log.jsonl"):
+                        with patch.object(web_workbench, "_DOCUMENT_MODULE", None):
+                            with patch.object(web_workbench, "run_agent_once", return_value=fake_result):
+                                run_status, _headers, run_body = web_workbench.handle_api_run(
+                                    {
+                                        "user_id": user["id"],
+                                        "case_id": case_record["id"],
+                                        "workflow": "W3",
+                                        "input": "生成咨询记录",
+                                    }
+                                )
+                            list_status, _headers, list_body = web_workbench.handle_runs(user)
+                            detail_status, _headers, detail_body = web_workbench.handle_runs(
+                                user, {"action": "detail", "run_dir": str(run_dir)}
+                            )
+
+            run_payload = json.loads(run_body.decode("utf-8"))
+            list_payload = json.loads(list_body.decode("utf-8"))
+            detail_payload = json.loads(detail_body.decode("utf-8"))
+            current_document = json.loads(
+                (run_dir / "current_document.json").read_text(encoding="utf-8")
+            )
+
+        self.assertEqual(run_status, 200)
+        self.assertEqual(list_status, 200)
+        self.assertEqual(detail_status, 200)
+        self.assertEqual(run_payload["run_id"], run_dir.name)
+        self.assertEqual(list_payload["runs"][0]["run_id"], run_dir.name)
+        self.assertEqual(detail_payload["run_id"], run_dir.name)
+        self.assertEqual(current_document["document_id"], run_dir.name)
+        self.assertEqual(current_document["revision"], 1)
+
+    def test_case_delete_waits_for_inflight_document_save(self):
+        save_started = threading.Event()
+        allow_save = threading.Event()
+        delete_started = threading.Event()
+
+        class BlockingDocumentModule(FakeDocumentModule):
+            @classmethod
+            def save_current_document(cls, run_dir, document, *, expected_revision=None):
+                save_started.set()
+                allow_save.wait(timeout=5)
+                return super().save_current_document(
+                    run_dir, document, expected_revision=expected_revision
+                )
+
+            @classmethod
+            def delete_current_document(cls, run_dir):
+                delete_started.set()
+                return super().delete_current_document(run_dir)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_dir = run_root / "run-delete-race"
+            run_dir.mkdir(parents=True)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            case_record = store.create_case(user["id"], "Delete race")
+            store.register_run_artifact(user["id"], str(run_dir), workflow="W3", case_id=case_record["id"])
+            document = {
+                "schema": "web-workbench-document/v1",
+                "document_id": run_dir.name,
+                "revision": 0,
+                "updated_at": "2026-09-09T00:00:00+00:00",
+                "template_ref": None,
+                "blocks": [{"type": "paragraph", "runs": [{"text": "保存中", "marks": []}]}],
+            }
+            responses = {}
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", root / "run-log.jsonl"):
+                        with patch.object(web_workbench, "_DOCUMENT_MODULE", BlockingDocumentModule):
+                            save_thread = threading.Thread(
+                                target=lambda: responses.setdefault(
+                                    "save",
+                                    web_workbench.handle_documents(
+                                        user,
+                                        {
+                                            "action": "save",
+                                            "run_id": run_dir.name,
+                                            "revision": 0,
+                                            "document": document,
+                                        },
+                                    ),
+                                )
+                            )
+                            delete_thread = threading.Thread(
+                                target=lambda: responses.setdefault(
+                                    "delete",
+                                    web_workbench.handle_cases(
+                                        user,
+                                        {"action": "delete", "case_id": case_record["id"]},
+                                    ),
+                                )
+                            )
+                            save_thread.start()
+                            self.assertTrue(save_started.wait(timeout=2))
+                            delete_thread.start()
+                            delete_entered_while_save_blocked = delete_started.wait(timeout=0.2)
+                            allow_save.set()
+                            save_thread.join(timeout=5)
+                            delete_thread.join(timeout=5)
+
+            save_status = responses["save"][0]
+            delete_status = responses["delete"][0]
+            run_exists_after_delete = run_dir.exists()
+
+        self.assertFalse(delete_entered_while_save_blocked)
+        self.assertEqual(save_status, 200)
+        self.assertEqual(delete_status, 200)
+        self.assertFalse(run_exists_after_delete)
+
+    def test_document_http_serializes_concurrent_expected_revision_saves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_dir = run_root / "run-cas-http"
+            run_dir.mkdir(parents=True)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            store.register_run_artifact(user["id"], str(run_dir), workflow="W3")
+            base_document = {
+                "schema": "web-workbench-document/v1",
+                "document_id": run_dir.name,
+                "revision": 0,
+                "updated_at": "2026-09-09T00:00:00+00:00",
+                "template_ref": None,
+                "blocks": [{"type": "paragraph", "runs": [{"text": "初始", "marks": []}]}],
+            }
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "_DOCUMENT_MODULE", None):
+                        initial = web_workbench.handle_documents(
+                            user,
+                            {
+                                "action": "save",
+                                "run_id": run_dir.name,
+                                "expected_revision": 0,
+                                "document": base_document,
+                            },
+                        )
+                        barrier = threading.Barrier(3)
+                        responses = []
+
+                        def save_text(text):
+                            candidate = json.loads(json.dumps(base_document, ensure_ascii=False))
+                            candidate["revision"] = 1
+                            candidate["blocks"][0]["runs"][0]["text"] = text
+                            barrier.wait(timeout=3)
+                            responses.append(
+                                web_workbench.handle_documents(
+                                    user,
+                                    {
+                                        "action": "save",
+                                        "run_id": run_dir.name,
+                                        "expected_revision": 1,
+                                        "document": candidate,
+                                    },
+                                )
+                            )
+
+                        threads = [
+                            threading.Thread(target=save_text, args=("并发一",)),
+                            threading.Thread(target=save_text, args=("并发二",)),
+                        ]
+                        for thread in threads:
+                            thread.start()
+                        barrier.wait(timeout=3)
+                        for thread in threads:
+                            thread.join(timeout=5)
+                        current_status, _headers, current_body = web_workbench.handle_document_get(
+                            user, run_dir.name
+                        )
+
+        statuses = sorted(response[0] for response in responses)
+        current = json.loads(current_body.decode("utf-8"))["document"]
+        self.assertEqual(initial[0], 200)
+        self.assertEqual(statuses, [200, 409])
+        self.assertEqual(current_status, 200)
+        self.assertEqual(current["revision"], 2)
+        self.assertIn(current["blocks"][0]["runs"][0]["text"], {"并发一", "并发二"})
+
+    def test_document_routes_distinguish_invalid_schema_from_missing_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_dir = run_root / "run-invalid-document"
+            run_dir.mkdir(parents=True)
+            (run_dir / "current_document.json").write_text(
+                json.dumps(
+                    {
+                        "schema": "wrong-schema",
+                        "document_id": run_dir.name,
+                        "revision": 1,
+                        "updated_at": "2026-09-09T00:00:00+00:00",
+                        "template_ref": None,
+                        "blocks": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            store.register_run_artifact(user["id"], str(run_dir), workflow="W3")
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "_DOCUMENT_MODULE", None):
+                        get_response = web_workbench.handle_document_get(user, run_dir.name)
+                        download_response = web_workbench.handle_document_download(user, run_dir.name)
+                        regenerate_response = web_workbench.handle_documents(
+                            user,
+                            {
+                                "action": "regenerate",
+                                "run_id": run_dir.name,
+                                "revision": 1,
+                                "confirm_overwrite": True,
+                            },
+                        )
+
+        for response in (get_response, download_response, regenerate_response):
+            self.assertEqual(response[0], 400)
+            self.assertEqual(
+                json.loads(response[2].decode("utf-8"))["code"], "document_invalid"
+            )
 
 
 if __name__ == "__main__":

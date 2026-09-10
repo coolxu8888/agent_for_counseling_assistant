@@ -26,8 +26,8 @@
 | `POST /api/cases` | 会话 | 现有 `list/create/update/detail/export/delete` action | 个案和个案导出只属于当前账号；删除必须同时清理上传、运行目录、当前文档状态及关联索引。 |
 | `POST /api/uploads` | 会话 | `{ "case_id"? }` | 返回当前账号可见上传列表。给出其他账号 `case_id` 返回 `404`。 |
 | `POST /api/upload` | 会话 | `{ "filename", "content_base64", "content_type"?, "case_id"? }` | 上传记录和模板引用绑定当前账号；其他账号个案不得写入。 |
-| `POST /api/runs` | 会话 | `list` 或 `{ "action":"detail", "run_dir": "legacy path" }` | 旧客户端继续可用；C 先由注册的 `run_artifacts` 所有权确认，再读取历史。新客户端使用不透明 `run_id`。 |
-| `POST /api/run` | 会话 | `{ "input", "workflow":"AUTO"?, "case_id"?, "structured"?, "render_docx"?, "dry_run"?, "output_style"? }` | 返回现有产品结果；`case_id` 必须属于当前账号。普通响应不应显示诊断字段；旧页面兼容期间保留既有字段。 |
+| `POST /api/runs` | 会话 | `list` 或 `{ "action":"detail", "run_dir": "legacy path" }` | list 每项和 detail 顶层都返回不透明 `run_id`；旧 `run_dir`/`run_name` 字段暂保留兼容。C 先由注册记录确认所有权再读取。 |
+| `POST /api/run` | 会话 | `{ "input", "workflow":"AUTO"?, "case_id"?, "structured"?, "render_docx"?, "dry_run"?, "output_style"? }` | 返回现有产品结果和顶层 `run_id`；`case_id` 必须属于当前账号。成功且有可信 `clean_output.md` 时，服务端同时创建唯一当前文档。普通响应不显示供应商/usage 诊断。 |
 | `POST /api/render-docx`、`/api/fill-template`、`/api/inspect-template`、`/api/draft-template` | 会话 | 现有 `run_dir`/`template_ref` 字段 | 所有运行、上传模板和输出均做服务端所有权检查；拒绝跨账号或越界路径。 |
 | `GET /files/<encoded path>` | 会话 | 仅使用服务端生成的下载链接 | 只下载已注册且属于当前账号的文件；不返回未授权路径。 |
 | `POST /api/audit`、`POST /api/demo-catalog`、`POST /api/workspace` | 会话 | 现有 action | 审计、演练目录和工作区状态/备份/恢复/清理保留现有形状；备份必须含当前文档状态，不得只含旧 DOCX。 |
@@ -165,7 +165,7 @@ C 负责 HTTP、会话和所有权；B 负责 `workbench_documents.py` 的当前
 }
 ```
 
-没有 `current_document.json` 返回 `404`、`code:"document_not_found"`；跨账号、已删个案和未注册 run 同样返回 `404`，不得泄露路径。
+成功运行若有可信 `clean_output.md`，C 会把 Markdown 标题、段落和列表映射为 canonical blocks，并通过 B 首次保存为 revision 1；A 不负责做首次格式转换。历史 run 第一次 GET 也执行同一幂等初始化。只有旧 `output.docx`、没有可信文本源时不得反解析或猜测 Word 内容，返回 `404 document_not_found`。跨账号、已删个案和未注册 run 同样返回 `404`，不得泄露路径。
 
 ### 5.2 保存、重新生成和下载
 
@@ -187,7 +187,7 @@ C 负责 HTTP、会话和所有权；B 负责 `workbench_documents.py` 的当前
 }
 ```
 
-成功返回新的 `revision` 和完整当前状态。`revision` 只用于并发冲突控制，不代表另一个“原始版”。schema/block 校验失败返回 `400 document_invalid`；revision 过期返回 `409`：
+请求可用 `expected_revision` 代替顶层 `revision`；若两者同时存在，以 `revision` 为准。它们都映射为 B 的 `expected_revision` CAS 参数，`document.revision` 本身不替代该前置条件。成功返回新的 `revision` 和完整当前状态。`revision` 只用于并发冲突控制，不代表另一个“原始版”。schema/block 校验失败返回 `400 document_invalid`；revision 过期返回 `409`：
 
 ```json
 {"status":"error", "code":"document_revision_conflict", "message":"Document changed; reload before saving.", "document":{"revision":5,"blocks":[...]}}
@@ -210,7 +210,8 @@ C 负责 HTTP、会话和所有权；B 负责 `workbench_documents.py` 的当前
 - 删除个案：删除该个案的 uploads、run_artifacts、当前文档状态、生成目录和个案审计；不能留下可读的文档状态。
 - 工作区清空/过期清理：清理当前文档状态以及对应文件，并保留其他账号数据。
 - 个案导出和工作区备份：在清单中包含当前文档状态及 revision；恢复时重建为目标账号的新 ID/新路径，不接受备份内原始绝对路径作为授权依据。
-- 旧数据兼容：没有 `current_document` 表或字段的运行按“无当前文档状态”读取，不把旧 `output.docx` 伪装成已编辑状态；后续保存创建唯一当前状态。
+- 旧数据兼容：没有 `current_document.json` 时，只能从同一已授权 run 的 `clean_output.md` 做一次 canonical 初始化；不能把旧 `output.docx` 二进制伪装成已编辑状态。
+- 生命周期互斥：同一 run 的读取、保存、重生成、下载、删除和备份使用同一 C 层互斥键；删除/工作区清理取得锁后再次确认授权和记录。B 模块仍负责文件级 CAS，C 层锁不替代 B 对并发 `expected_revision` 的校验。
 
 ## 7. Usage 标准化与单个案运营导出
 

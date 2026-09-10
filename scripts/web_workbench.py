@@ -12,6 +12,7 @@ import tempfile
 import threading
 import time
 import zipfile
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -57,6 +58,8 @@ MOBILE_API_VERSION = "v1"
 MOBILE_API_PREFIX = f"/api/mobile/{MOBILE_API_VERSION}"
 STORE = WorkbenchStore(DB_PATH, UPLOAD_ROOT)
 _DOCUMENT_MODULE = None
+_DOCUMENT_RUN_LOCKS = {}
+_DOCUMENT_RUN_LOCKS_GUARD = threading.Lock()
 _CONTINUATION_LAST_REQUEST = {}
 _CONTINUATION_LOCK = threading.Lock()
 WORKSPACE_BACKUP_VERSION = 1
@@ -89,6 +92,30 @@ def get_document_module():
         return None
     _DOCUMENT_MODULE = workbench_documents
     return _DOCUMENT_MODULE
+
+
+@contextmanager
+def locked_document_run(run_dir):
+    key = str(Path(run_dir).resolve())
+    with _DOCUMENT_RUN_LOCKS_GUARD:
+        lock = _DOCUMENT_RUN_LOCKS.setdefault(key, threading.RLock())
+    with lock:
+        yield
+
+
+@contextmanager
+def locked_document_runs(run_records):
+    run_dirs = sorted(
+        {
+            str(Path(str(record.get("run_dir") or "")).resolve())
+            for record in (run_records or [])
+            if record.get("run_dir")
+        }
+    )
+    with ExitStack() as stack:
+        for run_dir in run_dirs:
+            stack.enter_context(locked_document_run(run_dir))
+        yield
 
 DEMO_SCENARIOS = [
     {
@@ -1640,6 +1667,7 @@ def summarize_run_artifact(record):
     run_dir = Path(record["run_dir"]).resolve()
     summary = dict(record)
     summary["run_name"] = run_dir.name
+    summary["run_id"] = run_dir.name
     summary["available_files"] = sorted(path.name for path in run_dir.iterdir() if path.is_file()) if run_dir.is_dir() else []
     summary["download_files"] = available_run_files(run_dir) if run_dir.is_dir() else {}
     return summary
@@ -1655,6 +1683,7 @@ def load_saved_run_payload(run_record):
     payload["source_action"] = run_record.get("source_action") or ""
     payload["created_at"] = run_record.get("created_at")
     payload["run_name"] = run_dir.name
+    payload["run_id"] = run_dir.name
     return payload
 
 
@@ -1758,7 +1787,17 @@ def handle_api_run(payload):
                     "dry_run": dry_run,
                 },
             )
+            if result.status == "success":
+                try:
+                    initialize_current_document_for_registered_run(
+                        user_id, result.run_dir
+                    )
+                except (FileNotFoundError, OSError, ValueError, TypeError):
+                    # The workflow result remains usable; GET /api/documents can retry
+                    # initialization from the retained clean text.
+                    pass
         response_payload = load_run_payload(result)
+        response_payload["run_id"] = Path(result.run_dir).resolve().name
         response_payload["detected_workflow"] = workflow
         response_payload["requested_workflow"] = requested_workflow
         response_payload["routing_reasons"] = route_details.get("reasons", [])
@@ -2544,6 +2583,116 @@ def _document_render_payload(result, run_dir, revision):
     }
 
 
+def legacy_text_to_document_blocks(text):
+    """Convert trusted legacy clean text into B's small canonical block vocabulary."""
+    blocks = []
+    paragraph_lines = []
+    list_items = []
+    list_ordered = False
+
+    def flush_paragraph():
+        if paragraph_lines:
+            blocks.append(
+                {
+                    "type": "paragraph",
+                    "runs": [{"text": "\n".join(paragraph_lines), "marks": []}],
+                }
+            )
+            paragraph_lines.clear()
+
+    def flush_list():
+        if list_items:
+            blocks.append(
+                {
+                    "type": "list",
+                    "ordered": list_ordered,
+                    "items": [[{"text": item, "marks": []}] for item in list_items],
+                }
+            )
+            list_items.clear()
+
+    for raw_line in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        line = raw_line.rstrip()
+        if not line.strip():
+            flush_paragraph()
+            flush_list()
+            continue
+        heading = re.match(r"^(#{1,3})\s+(.+)$", line)
+        if heading:
+            flush_paragraph()
+            flush_list()
+            blocks.append(
+                {
+                    "type": "heading",
+                    "level": len(heading.group(1)),
+                    "runs": [{"text": heading.group(2).strip(), "marks": []}],
+                }
+            )
+            continue
+        unordered = re.match(r"^\s*[-*+]\s+(.+)$", line)
+        ordered = re.match(r"^\s*\d+[.)]\s+(.+)$", line)
+        if unordered or ordered:
+            flush_paragraph()
+            next_ordered = bool(ordered)
+            if list_items and list_ordered != next_ordered:
+                flush_list()
+            list_ordered = next_ordered
+            list_items.append((ordered or unordered).group(1).strip())
+            continue
+        flush_list()
+        paragraph_lines.append(line)
+    flush_paragraph()
+    flush_list()
+    return blocks
+
+
+def load_or_initialize_current_document(module, run_dir, run_id):
+    current = module.load_current_document(run_dir)
+    if isinstance(current, dict):
+        return current
+    source_path = Path(run_dir) / "clean_output.md"
+    if not source_path.is_file():
+        return None
+    source_text = source_path.read_text(encoding="utf-8")
+    if not source_text.strip():
+        return None
+    candidate = module.new_document(
+        run_id,
+        legacy_text_to_document_blocks(source_text),
+    )
+    try:
+        return module.save_current_document(
+            run_dir,
+            candidate,
+            expected_revision=0,
+        )
+    except Exception as exc:
+        if _is_document_revision_conflict(module, exc):
+            return module.load_current_document(run_dir)
+        raise
+
+
+def _document_run_still_authorized(user, run_dir):
+    return bool(
+        Path(run_dir).is_dir()
+        and is_relative_to(run_dir, RUN_ROOT)
+        and STORE.get_run_artifact(user["id"], str(run_dir))
+    )
+
+
+def initialize_current_document_for_registered_run(user_id, run_dir):
+    module = get_document_module()
+    if module is None:
+        return None
+    run_dir = Path(run_dir).resolve()
+    with locked_document_run(run_dir):
+        if not run_dir.is_dir() or not is_relative_to(run_dir, RUN_ROOT):
+            return None
+        if not STORE.get_run_artifact(int(user_id), str(run_dir)):
+            return None
+        return load_or_initialize_current_document(module, run_dir, run_dir.name)
+
+
 def handle_document_get(user, run_id):
     normalized_run_id = _document_run_id(run_id)
     if not normalized_run_id:
@@ -2555,20 +2704,27 @@ def handle_document_get(user, run_id):
     if not record:
         return contract_error_response(404, "document_not_found", "Document not found.")
     try:
-        document = module.load_current_document(run_dir)
-    except (FileNotFoundError, ValueError, TypeError, json.JSONDecodeError):
+        with locked_document_run(run_dir):
+            if not _document_run_still_authorized(user, run_dir):
+                return contract_error_response(404, "document_not_found", "Document not found.")
+            document = load_or_initialize_current_document(
+                module, run_dir, normalized_run_id
+            )
+            if not isinstance(document, dict):
+                return contract_error_response(404, "document_not_found", "Document not found.")
+            return json_response(
+                {
+                    "status": "success",
+                    "document": _document_view(document, normalized_run_id, record, run_dir),
+                }
+            )
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return contract_error_response(400, "document_invalid", "Stored document is invalid.")
+    except (FileNotFoundError, OSError):
         return contract_error_response(404, "document_not_found", "Document not found.")
-    if not isinstance(document, dict):
-        return contract_error_response(404, "document_not_found", "Document not found.")
-    return json_response(
-        {
-            "status": "success",
-            "document": _document_view(document, normalized_run_id, record, run_dir),
-        }
-    )
 
 
-def handle_documents(user, payload=None):
+def handle_documents(user, payload=None, _lock_held=False):
     payload = payload or {}
     run_id = _document_run_id(payload.get("run_id"))
     if not run_id:
@@ -2581,6 +2737,13 @@ def handle_documents(user, payload=None):
         return contract_error_response(503, "document_service_unavailable", "Document service unavailable.")
     record, run_dir = _authorized_document_run(user, run_id)
     if not record:
+        return contract_error_response(404, "document_not_found", "Document not found.")
+    if not _lock_held:
+        with locked_document_run(run_dir):
+            if not _document_run_still_authorized(user, run_dir):
+                return contract_error_response(404, "document_not_found", "Document not found.")
+            return handle_documents(user, payload, _lock_held=True)
+    if not _document_run_still_authorized(user, run_dir):
         return contract_error_response(404, "document_not_found", "Document not found.")
     expected_revision, revision_error = _document_expected_revision(payload)
     if revision_error:
@@ -2620,7 +2783,9 @@ def handle_documents(user, payload=None):
             )
         try:
             current = module.load_current_document(run_dir)
-        except (FileNotFoundError, ValueError, TypeError, json.JSONDecodeError):
+        except (ValueError, TypeError, json.JSONDecodeError):
+            return contract_error_response(400, "document_invalid", "Stored document is invalid.")
+        except (FileNotFoundError, OSError):
             current = None
         if not isinstance(current, dict):
             return contract_error_response(404, "document_not_found", "Document not found.")
@@ -2697,25 +2862,30 @@ def handle_document_download(user, run_id):
     record, run_dir = _authorized_document_run(user, normalized_run_id)
     if not record:
         return contract_error_response(404, "document_not_found", "Document not found.")
-    try:
-        document = module.load_current_document(run_dir)
-    except (FileNotFoundError, ValueError, TypeError, json.JSONDecodeError):
-        return contract_error_response(404, "document_not_found", "Document not found.")
-    if not isinstance(document, dict):
-        return contract_error_response(404, "document_not_found", "Document not found.")
-    target = (run_dir / RUN_ARTIFACT_FILE_NAMES["docx"]).resolve()
-    if not target.is_file() or not is_relative_to(target, RUN_ROOT):
-        return contract_error_response(404, "document_not_found", "Document not found.")
-    return (
-        200,
-        {
-            "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "Content-Disposition": safe_content_disposition(f"{normalized_run_id}-document.docx"),
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
-        target.read_bytes(),
-    )
+    with locked_document_run(run_dir):
+        if not _document_run_still_authorized(user, run_dir):
+            return contract_error_response(404, "document_not_found", "Document not found.")
+        try:
+            document = module.load_current_document(run_dir)
+        except (ValueError, TypeError, json.JSONDecodeError):
+            return contract_error_response(400, "document_invalid", "Stored document is invalid.")
+        except (FileNotFoundError, OSError):
+            return contract_error_response(404, "document_not_found", "Document not found.")
+        if not isinstance(document, dict):
+            return contract_error_response(404, "document_not_found", "Document not found.")
+        target = (run_dir / RUN_ARTIFACT_FILE_NAMES["docx"]).resolve()
+        if not target.is_file() or not is_relative_to(target, RUN_ROOT):
+            return contract_error_response(404, "document_not_found", "Document not found.")
+        return (
+            200,
+            {
+                "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "Content-Disposition": safe_content_disposition(f"{normalized_run_id}-document.docx"),
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+            },
+            target.read_bytes(),
+        )
 
 
 USAGE_EXPORT_FIELDS = [
@@ -3040,11 +3210,16 @@ def build_case_export_bundle(user, case_record):
             run_dir = Path(run_record["run_dir"])
             if not is_relative_to(run_dir, RUN_ROOT):
                 continue
-            for artifact_name in artifact_names:
-                source = run_dir / artifact_name
-                archive_name = f"runs/{run_dir.name}/{artifact_name}"
-                if add_file_to_zip(archive, source, archive_name):
-                    included_files.append(archive_name)
+            with locked_document_run(run_dir):
+                if not run_dir.is_dir() or not STORE.get_run_artifact(
+                    user["id"], str(run_dir)
+                ):
+                    continue
+                for artifact_name in artifact_names:
+                    source = run_dir / artifact_name
+                    archive_name = f"runs/{run_dir.name}/{artifact_name}"
+                    if add_file_to_zip(archive, source, archive_name):
+                        included_files.append(archive_name)
 
     STORE.register_run_artifact(
         user["id"],
@@ -3127,10 +3302,15 @@ def build_workspace_backup_bundle(user):
             if not run_dir.is_dir() or not is_relative_to(run_dir, RUN_ROOT):
                 continue
             files = []
-            for artifact_name in artifact_names:
-                archive_path = f"runs/{run_dir.name}/{artifact_name}"
-                if add_file_to_zip(archive, run_dir / artifact_name, archive_path):
-                    files.append(artifact_name)
+            with locked_document_run(run_dir):
+                if not run_dir.is_dir() or not STORE.get_run_artifact(
+                    user["id"], str(run_dir)
+                ):
+                    continue
+                for artifact_name in artifact_names:
+                    archive_path = f"runs/{run_dir.name}/{artifact_name}"
+                    if add_file_to_zip(archive, run_dir / artifact_name, archive_path):
+                        files.append(artifact_name)
             workspace_payload["run_artifacts"].append({**record, "run_name": run_dir.name, "files": files})
 
         manifest = {
@@ -3372,14 +3552,16 @@ def reset_workspace_data(user):
     audit_logs = STORE.list_audit_logs(user["id"], limit=1000)
     recent_activity_count = len(list_recent_runs(user["id"], limit=500))
 
-    for record in run_artifacts:
-        run_dir = Path(record["run_dir"])
-        if run_dir.exists():
-            safe_rmtree(run_dir, RUN_ROOT)
-    upload_root = user_upload_root(user["id"])
-    if upload_root.exists():
-        safe_rmtree(upload_root, active_upload_root())
-    STORE.clear_workspace(user["id"])
+    with locked_document_runs(run_artifacts):
+        delete_current_documents_for_runs(run_artifacts)
+        for record in run_artifacts:
+            run_dir = Path(record["run_dir"])
+            if run_dir.exists():
+                safe_rmtree(run_dir, RUN_ROOT)
+        upload_root = user_upload_root(user["id"])
+        if upload_root.exists():
+            safe_rmtree(upload_root, active_upload_root())
+        STORE.clear_workspace(user["id"])
     rewrite_run_log_for_user(user["id"])
     STORE.import_audit_log(
         user["id"],
@@ -3413,7 +3595,9 @@ def prune_workspace_retention(user):
     if not retention_days:
         raise ValueError("WORKBENCH_RETENTION_DAYS is not configured for this deployment.")
     cutoff = utc_now() - timedelta(days=retention_days)
-    pruned = STORE.prune_workspace_data(user["id"], cutoff)
+    run_records = STORE.list_run_artifacts(user["id"], limit=1000)
+    with locked_document_runs(run_records):
+        pruned = STORE.prune_workspace_data(user["id"], cutoff)
     prune_run_log_before(user["id"], cutoff)
     STORE.import_audit_log(
         user["id"],
@@ -3452,14 +3636,17 @@ def restore_workspace_backup_bundle(user, backup_path):
             raise ValueError(f"Backup bundle is missing {exc.args[0]}.")
         validate_workspace_backup_archive(archive, manifest, workspace)
 
-        for record in STORE.list_run_artifacts(user["id"], limit=1000):
-            run_dir = Path(record["run_dir"])
-            if run_dir.exists():
-                safe_rmtree(run_dir, RUN_ROOT)
-        upload_root = user_upload_root(user["id"])
-        if upload_root.exists():
-            safe_rmtree(upload_root, active_upload_root())
-        STORE.clear_workspace(user["id"])
+        existing_run_records = STORE.list_run_artifacts(user["id"], limit=1000)
+        with locked_document_runs(existing_run_records):
+            delete_current_documents_for_runs(existing_run_records)
+            for record in existing_run_records:
+                run_dir = Path(record["run_dir"])
+                if run_dir.exists():
+                    safe_rmtree(run_dir, RUN_ROOT)
+            upload_root = user_upload_root(user["id"])
+            if upload_root.exists():
+                safe_rmtree(upload_root, active_upload_root())
+            STORE.clear_workspace(user["id"])
         rewrite_run_log_for_user(user["id"])
 
         case_id_map = {}
@@ -3705,10 +3892,14 @@ def handle_cases(user, payload=None):
         case_id = int(payload.get("case_id") or 0)
         if not STORE.get_case(user["id"], case_id):
             return error_response(404, "Case not found.")
-        delete_current_documents_for_runs(
-            STORE.list_run_artifacts(user["id"], case_id=case_id, limit=1000)
+        run_records = STORE.list_run_artifacts(
+            user["id"], case_id=case_id, limit=1000
         )
-        deleted = STORE.delete_case(user["id"], case_id)
+        with locked_document_runs(run_records):
+            if not STORE.get_case(user["id"], case_id):
+                return error_response(404, "Case not found.")
+            delete_current_documents_for_runs(run_records)
+            deleted = STORE.delete_case(user["id"], case_id)
         if not deleted:
             return error_response(404, "Case not found.")
         deletion_entry = {
