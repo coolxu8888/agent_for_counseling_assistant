@@ -185,6 +185,16 @@ assert.equal(
   JSON.stringify({ run_dir: "agent-runs/run-legacy" }),
   "legacy saved records may retain the prior run directory locator",
 );
+assert.equal(
+  vm.runInContext('createDownloadLink("/api/runs/run-opaque-1/artifacts/docx", "下载 Word").href', context),
+  "/api/runs/run-opaque-1/artifacts/docx",
+  "opaque artifact endpoints must remain direct authenticated URLs",
+);
+assert.equal(
+  vm.runInContext('createDownloadLink("agent-runs/run-legacy/output.docx", "下载 Word").href', context),
+  "/files/agent-runs%2Frun-legacy%2Foutput.docx",
+  "legacy stored paths must keep using the compatibility download endpoint",
+);
 
 const payload = {
   status: "success",

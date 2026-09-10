@@ -456,6 +456,11 @@ function downloadUrl(path) {
   return `/files/${encodeURIComponent(path)}`;
 }
 
+function downloadHref(reference) {
+  const value = String(reference || "").trim();
+  return value.startsWith("/api/") ? value : downloadUrl(value);
+}
+
 function clearNode(node) {
   if (!node) {
     return;
@@ -889,7 +894,7 @@ function addStackPlaceholder(id, text) {
 function createDownloadLink(path, label) {
   const link = document.createElement("a");
   link.className = "download-link";
-  link.href = downloadUrl(path);
+  link.href = downloadHref(path);
   link.textContent = label;
   link.download = "";
   return link;
@@ -1812,7 +1817,7 @@ function ensureSavedRunsSection() {
   section.innerHTML = [
     '<div class="section-title">',
     "<strong>已保存运行</strong>",
-    "<span>重新打开这个个案的历史输出、结构化检查和 Word 文件。</span>",
+    "<span>重新打开这个个案的历史输出和 Word 文件。</span>",
     "</div>",
     '<div id="runArtifactList" class="stack-list muted-list"></div>',
   ].join("");
@@ -1835,7 +1840,7 @@ function renderSavedRuns(runs) {
     const item = document.createElement("div");
     item.className = "stack-item";
     const title = document.createElement("strong");
-    title.textContent = `${workflowLabel(run.workflow)}｜${run.run_name || "已保存运行"}`;
+    title.textContent = `${workflowLabel(run.workflow)}｜已保存结果`;
     const meta = document.createElement("span");
     const fileCount = Array.isArray(run.available_files) ? run.available_files.length : 0;
     meta.textContent = `${formatTimestamp(run.created_at)}｜${fileCount} 个产物`;
