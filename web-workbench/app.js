@@ -29,6 +29,8 @@ const state = {
   documentLoading: false,
   documentConflict: null,
   documentDownloadUrl: "",
+  savedRunLoadSequence: 0,
+  savedRunLoadController: null,
   continuationController: null,
   continuationRequestSerial: 0,
 };
@@ -1305,6 +1307,14 @@ function invalidateDocumentLoad() {
   state.documentLoadController = null;
 }
 
+function invalidateSavedRunLoad() {
+  state.savedRunLoadSequence += 1;
+  if (state.savedRunLoadController && typeof state.savedRunLoadController.abort === "function") {
+    state.savedRunLoadController.abort();
+  }
+  state.savedRunLoadController = null;
+}
+
 function destroyDocumentEditor() {
   if (state.documentEditor && typeof state.documentEditor.destroy === "function") {
     state.documentEditor.destroy();
@@ -1360,6 +1370,19 @@ function documentRunIdFromData(data) {
   }
   const legacyRunDir = String(data && data.run_dir || "").replaceAll("\\", "/").replace(/\/+$/, "");
   return normalizeDocumentRunId(legacyRunDir.split("/").pop());
+}
+
+function runReferenceFromData(data) {
+  return data && (data.run_id || data.run_dir) || "";
+}
+
+function runLocatorPayload(runReference) {
+  const candidate = String(runReference || "").trim();
+  if (!candidate) {
+    return {};
+  }
+  const runId = normalizeDocumentRunId(candidate);
+  return runId ? { run_id: runId } : { run_dir: candidate };
 }
 
 function renderDocumentDownloadLink(url, filename = "") {
@@ -1455,7 +1478,6 @@ function mountDocumentModule(documentState, runId, data, sequence) {
       throw stale;
     }
     if (payload.document) {
-      state.documentEditor.setDocument(payload.document);
       if (payload.document.download_url) {
         renderDocumentDownloadLink(payload.document.download_url, data.docx && data.docx.filename);
       }
@@ -1664,7 +1686,7 @@ function renderW3RecordBrief(data) {
 
 function updateRunResult(data) {
   state.lastRunData = data || null;
-  state.runDir = data.run_dir || null;
+  state.runDir = runReferenceFromData(data) || null;
   state.structuredOutput = data.structured_output || null;
   state.pendingRun = false;
   removePendingConversationMessage();
@@ -1679,10 +1701,10 @@ function updateRunResult(data) {
     issues: data.issues,
   });
   $("intentDisplay").textContent = workflowLabel(data.detected_workflow || data.workflow || "AUTO");
-  setPathDisplay("runDir", data.run_dir, false);
+  setPathDisplay("runDir", data.run_id || null, false);
   setPathDisplay(
     "docxPath",
-    data.docx && data.docx.path ? data.docx.path : null,
+    data.docx && (data.docx.filename || data.docx.path) ? data.docx.filename || data.docx.path : null,
     true,
     data.docx && data.docx.filename
       ? `${t("artifact.downloadWord")} (${data.docx.filename})`
@@ -1764,17 +1786,14 @@ function renderCaseActivity(entries) {
           ? `文件：${details.original_name}`
           : details.title || "最近活动";
     item.append(title, meta, detail);
-    if (details.run_dir) {
-      item.appendChild(createActionButton("打开结果", () => openSavedRun(details.run_dir)));
+    const runReference = runReferenceFromData(details);
+    if (runReference) {
+      item.appendChild(createActionButton("打开结果", () => openSavedRun(runReference)));
     }
     if (details.output_path) {
       item.appendChild(createDownloadLink(details.output_path, "下载输出"));
     } else if (details.stored_path) {
       item.appendChild(createDownloadLink(details.stored_path, "下载文件"));
-    } else if (details.run_dir) {
-      const runDir = document.createElement("span");
-      runDir.textContent = `运行目录：${details.run_dir}`;
-      item.appendChild(runDir);
     }
     list.appendChild(item);
   });
@@ -1821,7 +1840,10 @@ function renderSavedRuns(runs) {
     const fileCount = Array.isArray(run.available_files) ? run.available_files.length : 0;
     meta.textContent = `${formatTimestamp(run.created_at)}｜${fileCount} 个产物`;
     item.append(title, meta);
-    item.appendChild(createActionButton("打开结果", () => openSavedRun(run.run_dir)));
+    const runReference = runReferenceFromData(run);
+    if (runReference) {
+      item.appendChild(createActionButton("打开结果", () => openSavedRun(runReference)));
+    }
     if (run.download_files && run.download_files.docx) {
       item.appendChild(createDownloadLink(run.download_files.docx, "下载 Word"));
     }
@@ -1879,9 +1901,10 @@ function showRunError(message, { retry = Boolean(state.lastRequest) } = {}) {
 }
 
 function updateTemplateResult(data) {
-  if (data.run_dir) {
-    state.runDir = data.run_dir;
-    setPathDisplay("runDir", data.run_dir, false);
+  const runReference = runReferenceFromData(data);
+  if (runReference) {
+    state.runDir = runReference;
+    setPathDisplay("runDir", data.run_id || null, false);
   }
   setPathDisplay("filledTemplatePath", data.output_path, true);
   setPathDisplay("templateDraftPath", data.draft_path, true);
@@ -1923,6 +1946,7 @@ async function runAgent(requestOverride = null) {
   }
 
   const request = requestOverride || currentRunRequest(input);
+  invalidateSavedRunLoad();
   state.lastRequest = request;
   state.pendingRun = true;
   resetDocumentPanel();
@@ -1987,7 +2011,7 @@ async function draftTemplate() {
       style: $("styleSelect").value,
       custom_style: $("customStyle").value.trim(),
       existing_content_policy: $("existingPolicy").value,
-      run_dir: state.runDir,
+      ...runLocatorPayload(state.runDir),
       case_id: selectedCaseId(),
     });
     updateTemplateResult(data);
@@ -2060,7 +2084,7 @@ async function fillTemplateFromStructured() {
 
   try {
     const data = await postJson("/api/fill-template", {
-      run_dir: state.runDir,
+      ...runLocatorPayload(state.runDir),
       ...templatePayloadBase(),
     });
     updateTemplateResult(data);
@@ -2075,17 +2099,24 @@ async function fillTemplateFromStructured() {
   }
 }
 
-async function openSavedRun(runDir) {
-  if (!runDir) {
+async function openSavedRun(runReference) {
+  if (!runReference) {
     return;
   }
+  invalidateSavedRunLoad();
+  const sequence = state.savedRunLoadSequence;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.savedRunLoadController = controller;
   resetDocumentPanel();
   setStatus("Loading saved run", "running");
   try {
     const data = await postJson("/api/runs", {
       action: "detail",
-      run_dir: runDir,
-    });
+      ...runLocatorPayload(runReference),
+    }, { signal: controller && controller.signal });
+    if (sequence !== state.savedRunLoadSequence) {
+      return;
+    }
     state.conversation = [];
     state.lastRequest = null;
     updateRunResult(data);
@@ -2093,8 +2124,15 @@ async function openSavedRun(runDir) {
     $("auditStatus").textContent = `Loaded saved run ${data.run_name || ""}`.trim();
     setStatus("已重新打开", "success");
   } catch (error) {
+    if (sequence !== state.savedRunLoadSequence || error && error.name === "AbortError") {
+      return;
+    }
     setStatus("打开失败", "error");
     showRunError(error.message);
+  } finally {
+    if (sequence === state.savedRunLoadSequence) {
+      state.savedRunLoadController = null;
+    }
   }
 }
 
@@ -2134,6 +2172,7 @@ function primeLoginForm() {
 
 async function logout() {
   await postJson("/api/logout", {});
+  invalidateSavedRunLoad();
   state.user = null;
   state.caseId = "";
   state.lastRunData = null;
@@ -2667,6 +2706,7 @@ $("pruneWorkspaceButton").addEventListener("click", pruneWorkspaceRetention);
 $("resetWorkspaceButton").addEventListener("click", resetWorkspace);
 $("changePasswordButton").addEventListener("click", changeWorkspacePassword);
 $("caseSelect").addEventListener("change", () => {
+  invalidateSavedRunLoad();
   resetDocumentPanel();
   state.caseId = selectedCaseId();
   updateCaseActions();

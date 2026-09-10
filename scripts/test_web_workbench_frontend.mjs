@@ -146,6 +146,7 @@ assert.doesNotMatch(indexSource, /data-tab="json"/, "raw JSON must not be expose
 assert.match(source, /\$\("runButton"\)\.addEventListener\("click", \(\) => runAgent\(\)\)/, "the run click handler must not pass the click event as a request override");
 assert.match(source, /fetch\("\/api\/continue"/, "continuation must use the authenticated Web service endpoint");
 assert.match(source, /\/api\/documents\?run_id=/, "the Word drawer must load canonical current-document state");
+assert.doesNotMatch(source, /action:\s*"detail",\s*\n\s*run_dir:/, "saved-run detail requests must prefer opaque run ids");
 const visibleActionIndex = indexSource.indexOf('id="docxDownloadAction"');
 assert.ok(visibleActionIndex >= 0, "application markup must include the visible Word action container");
 assert.ok(
@@ -173,6 +174,17 @@ assert.equal(continuationCall.request.enabled, true);
 assert.equal(continuationCall.request.case_id, 12);
 assert.match(continuationCall.request.request_id, /^wb-/);
 getElement("caseSelect").value = "";
+
+assert.equal(
+  JSON.stringify(vm.runInContext('runLocatorPayload("run-opaque-1")', context)),
+  JSON.stringify({ run_id: "run-opaque-1" }),
+  "new workbench requests must address runs by opaque run id",
+);
+assert.equal(
+  JSON.stringify(vm.runInContext('runLocatorPayload("agent-runs/run-legacy")', context)),
+  JSON.stringify({ run_dir: "agent-runs/run-legacy" }),
+  "legacy saved records may retain the prior run directory locator",
+);
 
 const payload = {
   status: "success",
@@ -376,6 +388,41 @@ assert.equal(docxBox.hidden, false, "W6 Word output must render in the visible a
 assert.equal(docxBox.children.length, 1, "W6 successful Word output must render one visible download anchor");
 assert.equal(docxBox.children[0].href, w6Payload.docx.download_url);
 assert.match(docxBox.children[0].textContent, /Word/);
+
+const savedRunRequests = [];
+let resolveFirstSavedRun;
+let resolveSecondSavedRun;
+context.fetch = (_url, options) => {
+  const request = JSON.parse(options.body);
+  savedRunRequests.push(request);
+  return new Promise((resolve) => {
+    if (request.run_id === "saved-one") resolveFirstSavedRun = resolve;
+    else resolveSecondSavedRun = resolve;
+  });
+};
+const firstSavedRunPromise = vm.runInContext('openSavedRun("saved-one")', context);
+const secondSavedRunPromise = vm.runInContext('openSavedRun("saved-two")', context);
+resolveSecondSavedRun({
+  ok: true,
+  status: 200,
+  json: async () => ({ status: "success", run_id: "saved-two", workflow: "W2", clean_output: "new saved output" }),
+});
+await secondSavedRunPromise;
+resolveFirstSavedRun({
+  ok: true,
+  status: 200,
+  json: async () => ({ status: "success", run_id: "saved-one", workflow: "W1", clean_output: "stale saved output" }),
+});
+await firstSavedRunPromise;
+assert.equal(vm.runInContext("state.runDir", context), "saved-two", "a stale history response must not replace the newer run");
+assert.deepEqual(
+  savedRunRequests.map(({ action, run_id, run_dir }) => ({ action, run_id, run_dir })),
+  [
+    { action: "detail", run_id: "saved-one", run_dir: undefined },
+    { action: "detail", run_id: "saved-two", run_dir: undefined },
+  ],
+  "history requests must use opaque run ids without local paths",
+);
 
 const mountedDocuments = [];
 let resolveFirstDocument;
