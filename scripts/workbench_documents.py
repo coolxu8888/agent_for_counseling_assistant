@@ -6,15 +6,24 @@ import json
 import os
 import tempfile
 import zipfile
+import weakref
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock, RLock
 
 from render_docx import render_document_model
 
 
 DOCUMENT_SCHEMA = "web-workbench-document/v1"
 CURRENT_DOCUMENT_FILENAME = "current_document.json"
+
+
+# These locks serialize CAS operations inside one Python interpreter, which is
+# the deployment scope used by the ThreadingHTTPServer host. Multi-process or
+# multi-host deployments must provide an external lock or transactional store.
+_DOCUMENT_LOCKS_GUARD = Lock()
+_DOCUMENT_LOCKS = weakref.WeakValueDictionary()
 
 
 class DocumentRevisionConflict(RuntimeError):
@@ -149,6 +158,16 @@ def _document_path(run_dir):
     return Path(run_dir) / CURRENT_DOCUMENT_FILENAME
 
 
+def _document_lock(run_dir):
+    key = os.path.normcase(str(_document_path(run_dir).resolve(strict=False)))
+    with _DOCUMENT_LOCKS_GUARD:
+        lock = _DOCUMENT_LOCKS.get(key)
+        if lock is None:
+            lock = RLock()
+            _DOCUMENT_LOCKS[key] = lock
+        return lock
+
+
 def _atomic_write_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -174,17 +193,18 @@ def load_current_document(run_dir):
 
 def save_current_document(run_dir, document, *, expected_revision=None):
     candidate = normalize_document(document)
-    current = load_current_document(run_dir)
-    current_revision = current["revision"] if current else 0
-    if expected_revision is not None and expected_revision != current_revision:
-        raise DocumentRevisionConflict(current, candidate)
-    if current and current["document_id"] != candidate["document_id"]:
-        raise ValueError("document_id cannot change for an existing run.")
-    candidate["revision"] = current_revision + 1
-    candidate["updated_at"] = _now_iso()
-    candidate = normalize_document(candidate)
-    _atomic_write_json(_document_path(run_dir), candidate)
-    return candidate
+    with _document_lock(run_dir):
+        current = load_current_document(run_dir)
+        current_revision = current["revision"] if current else 0
+        if expected_revision is not None and expected_revision != current_revision:
+            raise DocumentRevisionConflict(current, candidate)
+        if current and current["document_id"] != candidate["document_id"]:
+            raise ValueError("document_id cannot change for an existing run.")
+        candidate["revision"] = current_revision + 1
+        candidate["updated_at"] = _now_iso()
+        candidate = normalize_document(candidate)
+        _atomic_write_json(_document_path(run_dir), candidate)
+        return candidate
 
 
 def _failure(revision, message):
@@ -226,8 +246,9 @@ def render_current_document(run_dir, *, output_path=None, template_path=None):
 
 
 def delete_current_document(run_dir):
-    path = _document_path(run_dir)
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        return
+    with _document_lock(run_dir):
+        path = _document_path(run_dir)
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            return
