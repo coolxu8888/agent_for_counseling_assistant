@@ -228,6 +228,58 @@ def _docx_text(body):
     return "".join(node.text or "" for node in root.iter(word_text))
 
 
+def _docx_xml(body):
+    with zipfile.ZipFile(io.BytesIO(body)) as archive:
+        return archive.read("word/document.xml").decode("utf-8")
+
+
+def _canonical_block_texts(blocks):
+    texts = []
+
+    def append_runs(runs):
+        text = "".join(str(run.get("text") or "") for run in runs if isinstance(run, dict))
+        if text:
+            texts.append(text)
+
+    for block in blocks or []:
+        if not isinstance(block, dict):
+            continue
+        block_type = block.get("type")
+        if block_type in {"paragraph", "heading"}:
+            append_runs(block.get("runs") or [])
+        elif block_type == "list":
+            for item in block.get("items") or []:
+                append_runs(item)
+        elif block_type == "table":
+            for row in block.get("rows") or []:
+                for cell in row:
+                    append_runs(cell)
+    return texts
+
+
+def _assert_docx_contains_document_blocks(body, blocks, label):
+    """Verify canonical block text and structural OOXML survived DOCX rendering."""
+
+    xml = _docx_xml(body)
+    visible_text = _docx_text(body)
+    for expected_text in _canonical_block_texts(blocks):
+        if expected_text not in visible_text:
+            raise AssertionError(f"{label} missing canonical text: {expected_text}")
+
+    block_types = {block.get("type") for block in (blocks or []) if isinstance(block, dict)}
+    if "heading" in block_types:
+        for block in blocks:
+            if not isinstance(block, dict) or block.get("type") != "heading":
+                continue
+            style = f'Heading{block.get("level", 1)}'
+            if not re.search(rf'<w:pStyle\s[^>]*w:val="{re.escape(style)}"', xml):
+                raise AssertionError(f"{label} missing heading structure: {style}")
+    if "list" in block_types and "ListParagraph" not in xml:
+        raise AssertionError(f"{label} missing list structure")
+    if "table" in block_types and not re.search(r"<w:tbl(?:\s|>)", xml):
+        raise AssertionError(f"{label} missing table structure")
+
+
 def _require_exact_keys(value, expected, label):
     actual = set(value) if isinstance(value, dict) else set()
     expected = set(expected)
@@ -1004,6 +1056,9 @@ def check_document_service_integration():
                         "Content-Type", ""
                     ):
                         raise AssertionError("current Word download failed")
+                    _assert_docx_contains_document_blocks(
+                        docx_body, final_blocks, "current Word download"
+                    )
                     downloaded_text = _docx_text(docx_body)
                     if final_text not in downloaded_text or "初始化文本" in downloaded_text:
                         raise AssertionError("downloaded Word was not rendered from the edited current state")
@@ -1064,8 +1119,10 @@ def check_document_service_integration():
                         (item for item in runs_payload.get("runs", []) if item.get("workflow") == "W3"),
                         None,
                     )
-                    restored_run_id = (restored_run or {}).get("run_id")
-                    if status != 200 or not restored_run_id or restored_run_id == run_id:
+                    restored_run_id = _require_opaque_run_id(
+                        (restored_run or {}).get("run_id"), "restored document run"
+                    )
+                    if status != 200 or restored_run_id == run_id:
                         raise AssertionError("restore did not register a new opaque run_id")
 
                     status, restored_payload, _headers, _body = owner_client.request(
@@ -1080,6 +1137,9 @@ def check_document_service_integration():
                         raise AssertionError("restore did not preserve current document revision and text")
                     status, _payload, _headers, restored_docx = owner_client.request(
                         "GET", _document_url(restored_run_id, download=True)
+                    )
+                    _assert_docx_contains_document_blocks(
+                        restored_docx, final_blocks, "restored Word download"
                     )
                     if status != 200 or final_text not in _docx_text(restored_docx):
                         raise AssertionError("restored current Word download did not contain edited text")
@@ -1844,6 +1904,37 @@ class ReleaseAcceptanceUtilityTest(unittest.TestCase):
             )
 
         self.assertEqual(_docx_text(buffer.getvalue()), "修改后的当前文本")
+
+    def test_docx_block_assertion_checks_text_and_structure(self):
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>标题</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="ListParagraph"/></w:pPr><w:r><w:t>• 列表项</w:t></w:r></w:p>
+            <w:tbl><w:tr><w:tc><w:p><w:r><w:t>表格值</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+          </w:body>
+        </w:document>"""
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("word/document.xml", xml)
+        blocks = [
+            {"type": "heading", "level": 1, "runs": [{"text": "标题", "marks": []}]},
+            {"type": "list", "ordered": False, "items": [[{"text": "列表项", "marks": []}]]},
+            {"type": "table", "rows": [[[{"text": "表格值", "marks": []}]]]},
+        ]
+
+        self.assertIsNone(_assert_docx_contains_document_blocks(buffer.getvalue(), blocks, "DOCX"))
+        without_table_buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "r") as source_archive, zipfile.ZipFile(
+            without_table_buffer, "w"
+        ) as destination_archive:
+            for item in source_archive.infolist():
+                payload = source_archive.read(item.filename)
+                if item.filename == "word/document.xml":
+                    payload = payload.replace(b"<w:tbl>", b"<w:p>").replace(b"</w:tbl>", b"</w:p>")
+                destination_archive.writestr(item, payload)
+        with self.assertRaisesRegex(AssertionError, "table"):
+            _assert_docx_contains_document_blocks(without_table_buffer.getvalue(), blocks, "DOCX")
 
     def test_usage_whitelist_rejects_diagnostic_fields_and_values(self):
         with self.assertRaisesRegex(AssertionError, "unexpected keys"):
