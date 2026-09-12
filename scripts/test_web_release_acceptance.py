@@ -10,6 +10,8 @@ it is exercised by a behavioral probe.
 
 import argparse
 import base64
+import csv
+import io
 import json
 import os
 import re
@@ -21,6 +23,9 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
+import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -143,11 +148,57 @@ def _safe_error(exc, root=None):
     return f"{type(exc).__name__}: {detail}"
 
 
+def _docx_text(body):
+    """Read visible text from a downloaded DOCX without trusting its producer."""
+
+    with zipfile.ZipFile(io.BytesIO(body)) as archive:
+        document_xml = archive.read("word/document.xml")
+    root = ET.fromstring(document_xml)
+    word_text = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"
+    return "".join(node.text or "" for node in root.iter(word_text))
+
+
+def _require_exact_keys(value, expected, label):
+    actual = set(value) if isinstance(value, dict) else set()
+    expected = set(expected)
+    if actual != expected:
+        raise AssertionError(
+            f"{label} has unexpected keys: missing={sorted(expected - actual)}, "
+            f"extra={sorted(actual - expected)}"
+        )
+
+
+def _assert_no_sensitive_values(value, sensitive_values, label):
+    if isinstance(value, bytes):
+        rendered_values = [value.decode("utf-8", errors="replace")]
+    elif isinstance(value, str):
+        rendered_values = [value]
+    else:
+        rendered_values = []
+
+        def collect(item):
+            if isinstance(item, dict):
+                for key, nested in item.items():
+                    rendered_values.append(str(key))
+                    collect(nested)
+            elif isinstance(item, (list, tuple)):
+                for nested in item:
+                    collect(nested)
+            elif item is not None:
+                rendered_values.append(str(item))
+
+        collect(value)
+    for sensitive in sensitive_values:
+        needle = str(sensitive or "")
+        if needle and any(needle in rendered for rendered in rendered_values):
+            raise AssertionError(f"{label} exposed a forbidden sensitive value")
+
+
 @contextmanager
 def temp_workbench():
     """Load the existing service with all mutable roots redirected to a temp tree."""
 
-    source_path = (Path(__file__).resolve().parent / "web_workbench.py").resolve()
+    source_path = (ROOT / "scripts" / "web_workbench.py").resolve()
     source_scripts = str(source_path.parent)
     if source_scripts not in sys.path:
         sys.path.insert(0, source_scripts)
@@ -228,8 +279,8 @@ def _fake_agent_factory(module, include_docx=True, metadata=None):
     return fake_run
 
 
-def _new_user(module, username, password):
-    return module.STORE.create_user(username, password)
+def _new_user(module, username, password, role="counselor"):
+    return module.STORE.create_user(username, password, role=role)
 
 
 def scopes_for_mode(mode):
@@ -237,6 +288,49 @@ def scopes_for_mode(mode):
         return SCOPES_BY_MODE[mode]
     except KeyError as exc:
         raise ValueError(f"Unknown acceptance mode: {mode}") from exc
+
+
+def _login(client, username, password):
+    response = client.request(
+        "POST", "/api/login", {"username": username, "password": password}
+    )
+    if response[0] != 200 or response[1].get("status") != "success":
+        raise AssertionError(f"login failed for synthetic account {username}")
+    return response[1]
+
+
+def _document_url(run_id, download=False):
+    route = "/api/documents/download" if download else "/api/documents"
+    return f"{route}?{urllib.parse.urlencode({'run_id': run_id})}"
+
+
+def _canonical_document(document, blocks):
+    return {
+        "schema": document["schema"],
+        "document_id": document["document_id"],
+        "revision": document["revision"],
+        "updated_at": document["updated_at"],
+        "template_ref": document.get("template_ref"),
+        "blocks": blocks,
+    }
+
+
+def _document_text(document):
+    return json.dumps(document.get("blocks", []), ensure_ascii=False)
+
+
+def _login(client, username, password):
+    status, payload, _headers, _body = client.request(
+        "POST", "/api/login", {"username": username, "password": password}
+    )
+    if status != 200 or payload.get("status") != "success":
+        raise AssertionError(f"login failed for {username}: status={status}")
+    return payload
+
+
+def _document_url(run_id, download=False):
+    route = "/api/documents/download" if download else "/api/documents"
+    return f"{route}?{urllib.parse.urlencode({'run_id': run_id})}"
 
 
 def check_local_main_flow():
@@ -559,17 +653,380 @@ def _source_text(*relative_paths):
     )
 
 
-def check_document_editor_integration():
+def check_document_service_integration():
     required = {
         "document contract": ROOT / "docs" / "contracts" / "web-document-contract-2026-09-09.md",
-        "browser document module": WEB_ROOT / "document-editor.js",
+        "service contract": ROOT / "docs" / "contracts" / "web-service-contract-2026-09-09.md",
         "document persistence module": ROOT / "scripts" / "workbench_documents.py",
     }
     missing = [label for label, path in required.items() if not path.is_file()]
     if missing:
         return AcceptanceResult(
+            "new-document-service",
+            "当前 Word 初始化、并发保存、重生成、下载与生命周期",
+            MISSING,
+            "Not integrated at baseline; missing " + ", ".join(missing) + ".",
+            scope="new",
+            evidence_type="static-readiness",
+        )
+
+    try:
+        with patch.dict(
+            os.environ,
+            {"WORKBENCH_ALLOW_SIGNUP": "false", "WORKBENCH_SIGNUP_INVITE_CODE": ""},
+            clear=False,
+        ):
+            with temp_workbench() as (module, temp_root):
+                required_handlers = (
+                    "handle_document_get",
+                    "handle_documents",
+                    "handle_document_download",
+                )
+                if any(not hasattr(module, name) for name in required_handlers):
+                    return AcceptanceResult(
+                        "new-document-service",
+                        "当前 Word 初始化、并发保存、重生成、下载与生命周期",
+                        MISSING,
+                        "Document HTTP handlers are not integrated.",
+                        scope="new",
+                        evidence_type="static-readiness",
+                    )
+
+                owner = _new_user(module, "document.owner", "document-pass-123")
+                other = _new_user(module, "document.other", "document-pass-456")
+                case = module.STORE.create_case(
+                    owner["id"], "Document acceptance", client_code="DOC-E2E"
+                )
+                run_dir = module.RUN_ROOT / "document-behavior-run"
+                run_dir.mkdir(parents=True)
+                (run_dir / "clean_output.md").write_text(
+                    "# 初始化咨询记录\n\n初始化文本。\n\n- 初始事项\n",
+                    encoding="utf-8",
+                )
+                module.STORE.register_run_artifact(
+                    owner["id"],
+                    str(run_dir),
+                    workflow="W3",
+                    case_id=case["id"],
+                    source_action="workflow.run",
+                )
+                run_id = run_dir.name
+
+                with running_server(module) as base_url:
+                    owner_client = HttpClient(base_url)
+                    competing_client = HttpClient(base_url)
+                    other_client = HttpClient(base_url)
+                    _login(owner_client, owner["username"], "document-pass-123")
+                    _login(competing_client, owner["username"], "document-pass-123")
+                    _login(other_client, other["username"], "document-pass-456")
+
+                    status, first_payload, _headers, _body = owner_client.request(
+                        "GET", _document_url(run_id)
+                    )
+                    if status != 200:
+                        raise AssertionError(f"document initialization status={status}")
+                    initial = first_payload.get("document") or {}
+                    if initial.get("revision") != 1 or "初始化文本" not in _document_text(initial):
+                        raise AssertionError("trusted clean text did not initialize revision 1")
+
+                    status, second_payload, _headers, _body = owner_client.request(
+                        "GET", _document_url(run_id)
+                    )
+                    if status != 200 or second_payload.get("document", {}).get("revision") != 1:
+                        raise AssertionError("document initialization was not idempotent")
+
+                    foreign_status, foreign_payload, _headers, _body = other_client.request(
+                        "GET", _document_url(run_id)
+                    )
+                    if foreign_status != 404 or foreign_payload.get("code") != "document_not_found":
+                        raise AssertionError("foreign account could read current document")
+
+                    barrier = threading.Barrier(2)
+
+                    def concurrent_save(client, text):
+                        candidate = _canonical_document(
+                            initial,
+                            [{"type": "paragraph", "runs": [{"text": text, "marks": []}]}],
+                        )
+                        barrier.wait(timeout=5)
+                        return client.request(
+                            "POST",
+                            "/api/documents",
+                            {
+                                "action": "save",
+                                "run_id": run_id,
+                                "revision": 1,
+                                "document": candidate,
+                            },
+                        )
+
+                    with ThreadPoolExecutor(max_workers=2) as executor:
+                        futures = [
+                            executor.submit(concurrent_save, owner_client, "并发修改甲"),
+                            executor.submit(concurrent_save, competing_client, "并发修改乙"),
+                        ]
+                        concurrent_results = [future.result(timeout=8) for future in futures]
+                    if sorted(result[0] for result in concurrent_results) != [200, 409]:
+                        raise AssertionError(
+                            "same-revision concurrent saves did not yield one success and one conflict"
+                        )
+                    conflict = next(result[1] for result in concurrent_results if result[0] == 409)
+                    if conflict.get("code") != "document_revision_conflict":
+                        raise AssertionError("concurrent save returned the wrong conflict code")
+
+                    status, current_payload, _headers, _body = owner_client.request(
+                        "GET", _document_url(run_id)
+                    )
+                    current = current_payload.get("document") or {}
+                    if status != 200 or current.get("revision") != 2:
+                        raise AssertionError("winning concurrent save was not revision 2")
+                    if not any(text in _document_text(current) for text in ("并发修改甲", "并发修改乙")):
+                        raise AssertionError("winning concurrent text was not retained")
+                    if (conflict.get("document") or {}).get("revision") != 2:
+                        raise AssertionError("conflict response did not expose the latest revision")
+
+                    final_text = "验收修改后的当前文本"
+                    final_blocks = [
+                        {
+                            "type": "heading",
+                            "level": 1,
+                            "runs": [{"text": "当前咨询记录", "marks": ["bold"]}],
+                        },
+                        {
+                            "type": "paragraph",
+                            "runs": [
+                                {"text": final_text, "marks": []},
+                                {"text": "（已复核）", "marks": ["bold", "italic"]},
+                            ],
+                        },
+                        {
+                            "type": "list",
+                            "ordered": False,
+                            "items": [[{"text": "当前事项", "marks": []}]],
+                        },
+                        {
+                            "type": "table",
+                            "rows": [
+                                [[{"text": "字段", "marks": ["bold"]}]],
+                                [[{"text": "当前值", "marks": []}]],
+                            ],
+                        },
+                    ]
+                    final_candidate = _canonical_document(current, final_blocks)
+                    status, saved_payload, _headers, _body = owner_client.request(
+                        "POST",
+                        "/api/documents",
+                        {
+                            "action": "save",
+                            "run_id": run_id,
+                            "revision": current["revision"],
+                            "document": final_candidate,
+                        },
+                    )
+                    saved = saved_payload.get("document") or {}
+                    if status != 200 or saved.get("revision") != 3:
+                        raise AssertionError("final canonical document save failed")
+
+                    status, history_payload, _headers, _body = owner_client.request(
+                        "POST", "/api/runs", {"action": "detail", "run_dir": str(run_dir)}
+                    )
+                    if status != 200 or history_payload.get("run_id") != run_id:
+                        raise AssertionError("history detail did not return the opaque run_id")
+                    status, reopened_payload, _headers, _body = owner_client.request(
+                        "GET", _document_url(history_payload["run_id"])
+                    )
+                    if status != 200 or final_text not in _document_text(
+                        reopened_payload.get("document") or {}
+                    ):
+                        raise AssertionError("history reopen did not load current document state")
+
+                    status, confirm_payload, _headers, _body = owner_client.request(
+                        "POST",
+                        "/api/documents",
+                        {"action": "regenerate", "run_id": run_id, "revision": saved["revision"]},
+                    )
+                    if (
+                        status != 409
+                        or confirm_payload.get("code")
+                        != "document_overwrite_confirmation_required"
+                    ):
+                        raise AssertionError("regeneration did not require explicit overwrite confirmation")
+                    status, unchanged_payload, _headers, _body = owner_client.request(
+                        "GET", _document_url(run_id)
+                    )
+                    unchanged = unchanged_payload.get("document") or {}
+                    if (
+                        status != 200
+                        or unchanged.get("revision") != saved["revision"]
+                        or final_text not in _document_text(unchanged)
+                    ):
+                        raise AssertionError("rejected regeneration changed current text")
+
+                    status, regenerated_payload, _headers, _body = owner_client.request(
+                        "POST",
+                        "/api/documents",
+                        {
+                            "action": "regenerate",
+                            "run_id": run_id,
+                            "revision": saved["revision"],
+                            "confirm_overwrite": True,
+                        },
+                    )
+                    if (
+                        status != 200
+                        or regenerated_payload.get("render", {}).get("status") != PASS
+                        or regenerated_payload.get("document", {}).get("docx_available") is not True
+                    ):
+                        raise AssertionError("confirmed regeneration did not render the current document")
+
+                    status, _payload, download_headers, docx_body = owner_client.request(
+                        "GET", _document_url(run_id, download=True)
+                    )
+                    if status != 200 or "wordprocessingml.document" not in download_headers.get(
+                        "Content-Type", ""
+                    ):
+                        raise AssertionError("current Word download failed")
+                    downloaded_text = _docx_text(docx_body)
+                    if final_text not in downloaded_text or "初始化文本" in downloaded_text:
+                        raise AssertionError("downloaded Word was not rendered from the edited current state")
+
+                    status, backup_payload, _headers, _body = owner_client.request(
+                        "POST", "/api/workspace", {"action": "export"}
+                    )
+                    backup_path = Path(str(backup_payload.get("output_path") or ""))
+                    if status != 200 or not backup_path.is_file():
+                        raise AssertionError("workspace backup did not produce a bundle")
+                    backup_bytes = backup_path.read_bytes()
+
+                    status, _delete_payload, _headers, _body = owner_client.request(
+                        "POST", "/api/cases", {"action": "delete", "case_id": case["id"]}
+                    )
+                    if status != 200:
+                        raise AssertionError("case deletion failed")
+                    status, _payload, _headers, _body = owner_client.request(
+                        "GET", _document_url(run_id)
+                    )
+                    if status != 404 or run_dir.exists():
+                        raise AssertionError("case deletion left current document state accessible")
+
+                    status, _restore_payload, _headers, _body = owner_client.request(
+                        "POST",
+                        "/api/workspace",
+                        {
+                            "action": "restore",
+                            "backup_base64": base64.b64encode(backup_bytes).decode("ascii"),
+                        },
+                    )
+                    if status != 200:
+                        raise AssertionError("workspace restore failed")
+                    status, cases_payload, _headers, _body = owner_client.request(
+                        "POST", "/api/cases", {"action": "list"}
+                    )
+                    restored_case = next(
+                        (
+                            item
+                            for item in cases_payload.get("cases", [])
+                            if item.get("client_code") == "DOC-E2E"
+                        ),
+                        None,
+                    )
+                    if status != 200 or not restored_case:
+                        raise AssertionError("restored document case was not listed")
+                    status, runs_payload, _headers, _body = owner_client.request(
+                        "POST",
+                        "/api/runs",
+                        {"action": "list", "case_id": restored_case["id"]},
+                    )
+                    restored_run = next(
+                        (item for item in runs_payload.get("runs", []) if item.get("workflow") == "W3"),
+                        None,
+                    )
+                    restored_run_id = (restored_run or {}).get("run_id")
+                    if status != 200 or not restored_run_id or restored_run_id == run_id:
+                        raise AssertionError("restore did not register a new opaque run_id")
+
+                    status, restored_payload, _headers, _body = owner_client.request(
+                        "GET", _document_url(restored_run_id)
+                    )
+                    restored_document = restored_payload.get("document") or {}
+                    if (
+                        status != 200
+                        or restored_document.get("revision") != saved["revision"]
+                        or final_text not in _document_text(restored_document)
+                    ):
+                        raise AssertionError("restore did not preserve current document revision and text")
+                    status, _payload, _headers, restored_docx = owner_client.request(
+                        "GET", _document_url(restored_run_id, download=True)
+                    )
+                    if status != 200 or final_text not in _docx_text(restored_docx):
+                        raise AssertionError("restored current Word download did not contain edited text")
+
+                    foreign_status, foreign_payload, _headers, _body = other_client.request(
+                        "GET", _document_url(restored_run_id)
+                    )
+                    if foreign_status != 404 or foreign_payload.get("code") != "document_not_found":
+                        raise AssertionError("foreign account could read restored document")
+                    foreign_status, _payload, _headers, _body = other_client.request(
+                        "GET", _document_url(restored_run_id, download=True)
+                    )
+                    if foreign_status != 404:
+                        raise AssertionError("foreign account could download restored document")
+                    foreign_status, _payload, _headers, _body = other_client.request(
+                        "POST",
+                        "/api/documents",
+                        {
+                            "action": "save",
+                            "run_id": restored_run_id,
+                            "revision": restored_document["revision"],
+                            "document": _canonical_document(
+                                restored_document,
+                                [
+                                    {
+                                        "type": "paragraph",
+                                        "runs": [{"text": "foreign overwrite", "marks": []}],
+                                    }
+                                ],
+                            ),
+                        },
+                    )
+                    if foreign_status != 404:
+                        raise AssertionError("foreign account could save restored document")
+
+        return AcceptanceResult(
+            "new-document-service",
+            "当前 Word 初始化、并发保存、重生成、下载与生命周期",
+            PASS,
+            "Synthetic HTTP probe passed initialization, concurrent CAS, current-text DOCX rendering, history, backup/restore, deletion, and cross-account rejection.",
+            scope="new",
+        )
+    except AssertionError as exc:
+        return AcceptanceResult(
+            "new-document-service",
+            "当前 Word 初始化、并发保存、重生成、下载与生命周期",
+            FAIL,
+            _safe_error(exc),
+            scope="new",
+        )
+    except Exception as exc:
+        return AcceptanceResult(
+            "new-document-service",
+            "当前 Word 初始化、并发保存、重生成、下载与生命周期",
+            ERROR,
+            _safe_error(exc),
+            scope="new",
+        )
+
+
+def check_document_editor_integration():
+    required = {
+        "document contract": ROOT / "docs" / "contracts" / "web-document-contract-2026-09-09.md",
+        "browser document module": WEB_ROOT / "document-editor.js",
+    }
+    missing = [label for label, path in required.items() if not path.is_file()]
+    if missing:
+        return AcceptanceResult(
             "new-document-editor",
-            "单一 Word 当前状态、编辑/自动保存/撤销重做/下载",
+            "浏览器 Word 编辑、自动保存、撤销重做与窄屏抽屉",
             MISSING,
             "Not integrated at baseline; missing " + ", ".join(missing) + ".",
             scope="new",
@@ -577,9 +1034,9 @@ def check_document_editor_integration():
         )
     return AcceptanceResult(
         "new-document-editor",
-        "单一 Word 当前状态、编辑/自动保存/撤销重做/下载",
+        "浏览器 Word 编辑、自动保存、撤销重做与窄屏抽屉",
         UNVERIFIED,
-        "Modules and contract exist, but E2E editor save/reopen/overwrite confirmation has not run in this worktree.",
+        "Browser module exists, but real-browser editing, IME, visibility, undo/redo, and responsive drawer behavior remain unverified.",
         scope="new",
         evidence_type="static-readiness",
     )
@@ -632,54 +1089,531 @@ def check_chat_ui_boundary():
 
 
 def check_controlled_account_flow():
-    source = _source_text("scripts/web_workbench.py", "scripts/workbench_store.py")
-    has_invite_guard = "WORKBENCH_SIGNUP_INVITE_CODE" in source and "handle_signup" in source
-    has_admin_invite_surface = bool(
-        re.search(r"(?:/api/)?admin|invite[_ -]?(?:user|account)", source, flags=re.IGNORECASE)
-    )
-    if has_invite_guard and has_admin_invite_surface:
+    try:
+        with patch.dict(
+            os.environ,
+            {"WORKBENCH_ALLOW_SIGNUP": "false", "WORKBENCH_SIGNUP_INVITE_CODE": ""},
+            clear=False,
+        ):
+            with temp_workbench() as (module, temp_root):
+                required_handlers = ("handle_admin_users", "handle_recover")
+                required_store_methods = (
+                    "create_invitation",
+                    "issue_recovery_token",
+                    "consume_recovery_token",
+                )
+                if any(not hasattr(module, name) for name in required_handlers) or any(
+                    not hasattr(module.STORE, name) for name in required_store_methods
+                ):
+                    return AcceptanceResult(
+                        "new-controlled-accounts",
+                        "管理员邀请失败重试、一次性消费与恢复会话轮换",
+                        MISSING,
+                        "Controlled administrator invitation and recovery handlers are not integrated.",
+                        scope="new",
+                        evidence_type="static-readiness",
+                    )
+
+                admin = _new_user(
+                    module, "acceptance.operator", "operator-pass-123", role="admin"
+                )
+                counselor = _new_user(
+                    module, "acceptance.counselor", "counselor-pass-123"
+                )
+
+                with running_server(module) as base_url:
+                    admin_client = HttpClient(base_url)
+                    counselor_client = HttpClient(base_url)
+                    _login(admin_client, admin["username"], "operator-pass-123")
+                    _login(counselor_client, counselor["username"], "counselor-pass-123")
+
+                    status, _payload, _headers, _body = counselor_client.request(
+                        "GET", "/api/admin/users"
+                    )
+                    if status != 403:
+                        raise AssertionError("counselor could access administrator users endpoint")
+
+                    status, invite_payload, _headers, _body = admin_client.request(
+                        "POST",
+                        "/api/admin/users",
+                        {
+                            "action": "invite",
+                            "username": "acceptance.invited",
+                            "role": "counselor",
+                            "expires_in_hours": 24,
+                        },
+                    )
+                    invitation = invite_payload.get("invite") or {}
+                    invite_token = invitation.get("invite_token")
+                    if status != 201 or not invite_token:
+                        raise AssertionError("administrator invitation was not issued")
+                    _require_exact_keys(
+                        invitation,
+                        {"username", "role", "invite_token", "expires_at"},
+                        "invitation response",
+                    )
+
+                    signup_client = HttpClient(base_url)
+                    status, _payload, _headers, _body = signup_client.request(
+                        "POST",
+                        "/api/signup",
+                        {
+                            "username": "acceptance.invited",
+                            "password": "short",
+                            "password_confirm": "short",
+                            "invite_token": invite_token,
+                        },
+                    )
+                    if status != 400:
+                        raise AssertionError("invalid invited signup did not fail validation")
+
+                    status, signup_payload, _headers, _body = signup_client.request(
+                        "POST",
+                        "/api/signup",
+                        {
+                            "username": "acceptance.invited",
+                            "password": "invited-pass-123",
+                            "password_confirm": "invited-pass-123",
+                            "invite_token": invite_token,
+                        },
+                    )
+                    if (
+                        status != 200
+                        or signup_payload.get("user", {}).get("username")
+                        != "acceptance.invited"
+                    ):
+                        raise AssertionError("failed invited signup consumed the token before retry")
+
+                    replay_client = HttpClient(base_url)
+                    status, replay_payload, _headers, _body = replay_client.request(
+                        "POST",
+                        "/api/signup",
+                        {
+                            "username": "acceptance.invited",
+                            "password": "replay-pass-123",
+                            "password_confirm": "replay-pass-123",
+                            "invite_token": invite_token,
+                        },
+                    )
+                    if status != 403 or replay_payload.get("status") != "error":
+                        raise AssertionError("consumed invitation was not rejected as a one-time token")
+
+                    status, recovery_payload, _headers, _body = admin_client.request(
+                        "POST",
+                        "/api/admin/users",
+                        {
+                            "action": "issue_recovery",
+                            "username": "acceptance.invited",
+                            "expires_in_hours": 24,
+                        },
+                    )
+                    recovery = recovery_payload.get("recovery") or {}
+                    recovery_token = recovery.get("recovery_token")
+                    if status != 201 or not recovery_token:
+                        raise AssertionError("administrator recovery token was not issued")
+                    _require_exact_keys(
+                        recovery,
+                        {"username", "recovery_token", "expires_at"},
+                        "recovery response",
+                    )
+
+                    recovered_client = HttpClient(base_url)
+                    status, recovered_payload, _headers, _body = recovered_client.request(
+                        "POST",
+                        "/api/recover",
+                        {
+                            "recovery_token": recovery_token,
+                            "new_password": "recovered-pass-456",
+                            "new_password_confirm": "recovered-pass-456",
+                        },
+                    )
+                    if (
+                        status != 200
+                        or recovered_payload.get("user", {}).get("username")
+                        != "acceptance.invited"
+                    ):
+                        raise AssertionError("recovery exchange did not create a new session")
+
+                    status, _payload, _headers, _body = signup_client.request(
+                        "POST", "/api/cases", {"action": "list"}
+                    )
+                    if status != 401:
+                        raise AssertionError("password recovery did not invalidate the old session")
+
+                    status, _payload, _headers, _body = replay_client.request(
+                        "POST",
+                        "/api/recover",
+                        {
+                            "recovery_token": recovery_token,
+                            "new_password": "replayed-pass-789",
+                            "new_password_confirm": "replayed-pass-789",
+                        },
+                    )
+                    if status != 403:
+                        raise AssertionError("recovery token could be consumed more than once")
+
+                    old_password_client = HttpClient(base_url)
+                    status, _payload, _headers, _body = old_password_client.request(
+                        "POST",
+                        "/api/login",
+                        {
+                            "username": "acceptance.invited",
+                            "password": "invited-pass-123",
+                        },
+                    )
+                    if status != 401:
+                        raise AssertionError("old password remained valid after recovery")
+                    status, session_payload, _headers, _body = recovered_client.request(
+                        "GET", "/api/session"
+                    )
+                    if status != 200 or session_payload.get("authenticated") is not True:
+                        raise AssertionError("recovery session was not authenticated")
+
         return AcceptanceResult(
             "new-controlled-accounts",
-            "管理员创建/邀请账号与恢复路径",
-            UNVERIFIED,
-            "Invite guard is present, but the administrator-controlled account lifecycle has not been exercised end to end.",
+            "管理员邀请失败重试、一次性消费与恢复会话轮换",
+            PASS,
+            "Synthetic HTTP probe passed admin authorization, failed-signup retry, one-time invitation/recovery, password rotation, and old-session invalidation.",
             scope="new",
-            evidence_type="static-readiness",
         )
-    return AcceptanceResult(
-        "new-controlled-accounts",
-        "管理员创建/邀请账号与恢复路径",
-        MISSING,
-        "Baseline only disables public signup or validates an invite code; no administrator account-management flow is integrated.",
-        scope="new",
-        evidence_type="static-readiness",
-    )
+    except AssertionError as exc:
+        return AcceptanceResult(
+            "new-controlled-accounts",
+            "管理员邀请失败重试、一次性消费与恢复会话轮换",
+            FAIL,
+            _safe_error(exc),
+            scope="new",
+        )
+    except Exception as exc:
+        return AcceptanceResult(
+            "new-controlled-accounts",
+            "管理员邀请失败重试、一次性消费与恢复会话轮换",
+            ERROR,
+            _safe_error(exc),
+            scope="new",
+        )
 
 
 def check_usage_and_operator_export():
-    source = _source_text("scripts/run_agent.py", "scripts/web_workbench.py")
-    raw_usage_present = "response_json[\"usage\"]" in source or "response_json.get(\"usage\")" in source
-    normalized_fields_present = all(
-        marker in source for marker in ("prompt_tokens", "completion_tokens", "total_tokens")
-    )
-    export_present = bool(re.search(r"CSV|csv|usage.*export|export.*usage", source, flags=re.IGNORECASE))
-    if raw_usage_present and normalized_fields_present and export_present:
+    required = {
+        "service contract": ROOT / "docs" / "contracts" / "web-service-contract-2026-09-09.md",
+        "provider runner": ROOT / "scripts" / "run_agent.py",
+    }
+    missing = [label for label, path in required.items() if not path.is_file()]
+    if missing:
         return AcceptanceResult(
             "new-usage-operator-export",
-            "usage 标准化与单一个案运营导出",
-            UNVERIFIED,
-            "Usage/export code markers exist, but single-case authorization and redacted JSON/CSV output have not run.",
+            "usage 别名/不可用值与单个案脱敏 JSON/CSV",
+            MISSING,
+            "Not integrated at baseline; missing " + ", ".join(missing) + ".",
             scope="new",
             evidence_type="static-readiness",
         )
-    return AcceptanceResult(
-        "new-usage-operator-export",
-        "usage 标准化与单一个案运营导出",
-        MISSING,
-        "Raw provider usage is retained, but standardized fields and a redacted single-case operator export are not integrated.",
-        scope="new",
-        evidence_type="static-readiness",
-    )
+
+    record_fields = {
+        "run_id",
+        "timestamp",
+        "provider",
+        "model",
+        "workflow",
+        "input_tokens",
+        "output_tokens",
+        "total_tokens",
+        "usage_status",
+        "status",
+        "latency_seconds",
+    }
+    totals_fields = {"input_tokens", "output_tokens", "total_tokens", "run_count"}
+
+    try:
+        with temp_workbench() as (module, temp_root):
+            required_handlers = (
+                "handle_case_usage",
+                "handle_case_usage_export",
+                "normalize_usage",
+            )
+            if any(not hasattr(module, name) for name in required_handlers):
+                return AcceptanceResult(
+                    "new-usage-operator-export",
+                    "usage 别名/不可用值与单个案脱敏 JSON/CSV",
+                    MISSING,
+                    "Usage normalization and operator export handlers are not integrated.",
+                    scope="new",
+                    evidence_type="static-readiness",
+                )
+
+            admin = _new_user(module, "usage.operator", "operator-pass-123", role="admin")
+            foreign_admin = _new_user(
+                module, "usage.foreign", "foreign-pass-123", role="admin"
+            )
+            counselor = _new_user(
+                module, "usage.counselor", "counselor-pass-123", role="counselor"
+            )
+            secret_key = "acceptance-secret-api-key"
+            sensitive_prompt = "synthetic-private-prompt-material"
+            sensitive_output = "synthetic-private-model-output"
+
+            def register_usage_run(user_id, case_id, name, usage):
+                run_dir = module.RUN_ROOT / name
+                run_dir.mkdir(parents=True)
+                metadata = {
+                    "status": "success",
+                    "provider": "deepseek",
+                    "model": "deepseek-synthetic",
+                    "workflow": "W3",
+                    "latency_seconds": 1.25,
+                    "usage": usage,
+                    "api_key": secret_key,
+                    "prompt": sensitive_prompt,
+                    "raw_output": sensitive_output,
+                    "path": str(run_dir),
+                }
+                (run_dir / "metadata.json").write_text(
+                    json.dumps(metadata, ensure_ascii=False), encoding="utf-8"
+                )
+                module.STORE.register_run_artifact(
+                    user_id,
+                    str(run_dir),
+                    workflow="W3",
+                    case_id=case_id,
+                    source_action="workflow.run",
+                )
+                return run_dir
+
+            with running_server(module) as base_url:
+                admin_client = HttpClient(base_url)
+                foreign_admin_client = HttpClient(base_url)
+                counselor_client = HttpClient(base_url)
+                _login(admin_client, admin["username"], "operator-pass-123")
+                _login(
+                    foreign_admin_client,
+                    foreign_admin["username"],
+                    "foreign-pass-123",
+                )
+                _login(counselor_client, counselor["username"], "counselor-pass-123")
+
+                status, own_case_payload, _headers, _body = admin_client.request(
+                    "POST",
+                    "/api/cases",
+                    {"action": "create", "title": "Usage own case", "client_code": "USE-OWN"},
+                )
+                if status != 200:
+                    raise AssertionError("administrator-owned usage case creation failed")
+                own_case_id = own_case_payload["case"]["id"]
+
+                status, foreign_case_payload, _headers, _body = foreign_admin_client.request(
+                    "POST",
+                    "/api/cases",
+                    {
+                        "action": "create",
+                        "title": "Usage foreign case",
+                        "client_code": "USE-FOREIGN",
+                    },
+                )
+                if status != 200:
+                    raise AssertionError("foreign administrator case creation failed")
+                foreign_case_id = foreign_case_payload["case"]["id"]
+
+                alias_run = register_usage_run(
+                    admin["id"],
+                    own_case_id,
+                    "usage-prompt-alias",
+                    {"prompt_tokens": 12, "completion_tokens": 3},
+                )
+                input_alias_run = register_usage_run(
+                    admin["id"],
+                    own_case_id,
+                    "usage-input-alias",
+                    {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7},
+                )
+                unknown_run = register_usage_run(
+                    admin["id"],
+                    own_case_id,
+                    "usage-unavailable",
+                    {
+                        "prompt_tokens": "999",
+                        "completion_tokens": None,
+                        "total_tokens": -7,
+                        "mystery_tokens": 999,
+                    },
+                )
+                register_usage_run(
+                    foreign_admin["id"],
+                    foreign_case_id,
+                    "usage-foreign",
+                    {"prompt_tokens": 50, "completion_tokens": 20, "total_tokens": 70},
+                )
+
+                status, _payload, _headers, _body = counselor_client.request(
+                    "GET", f"/api/admin/cases/{own_case_id}/usage"
+                )
+                if status != 403:
+                    raise AssertionError("non-admin account could read case usage")
+                for foreign_path in (
+                    f"/api/admin/cases/{foreign_case_id}/usage",
+                    f"/api/admin/cases/{foreign_case_id}/usage/export?format=json",
+                    f"/api/admin/cases/{foreign_case_id}/usage/export?format=csv",
+                ):
+                    status, _payload, _headers, _body = admin_client.request(
+                        "GET", foreign_path
+                    )
+                    if status != 404:
+                        raise AssertionError(
+                            "administrator could read or export an unauthorized foreign case"
+                        )
+
+                status, usage_payload, _headers, _body = admin_client.request(
+                    "GET", f"/api/admin/cases/{own_case_id}/usage"
+                )
+                if status != 200:
+                    raise AssertionError(f"authorized case usage status={status}")
+                _require_exact_keys(
+                    usage_payload,
+                    {"status", "scope", "case_id", "records", "totals"},
+                    "usage JSON",
+                )
+                if usage_payload.get("scope") != "single_case" or usage_payload.get(
+                    "case_id"
+                ) != own_case_id:
+                    raise AssertionError("usage response was not scoped to one case")
+                _require_exact_keys(usage_payload.get("totals") or {}, totals_fields, "usage totals")
+                records = usage_payload.get("records") or []
+                if len(records) != 3:
+                    raise AssertionError("usage response did not contain exactly the owned runs")
+                for record in records:
+                    _require_exact_keys(record, record_fields, "usage record")
+                by_run = {record["run_id"]: record for record in records}
+                alias_record = by_run.get(alias_run.name) or {}
+                if (
+                    alias_record.get("input_tokens") != 12
+                    or alias_record.get("output_tokens") != 3
+                    or alias_record.get("total_tokens") != 15
+                    or alias_record.get("usage_status") != "available"
+                ):
+                    raise AssertionError("prompt/completion aliases were not normalized with derived total")
+                input_alias_record = by_run.get(input_alias_run.name) or {}
+                if (
+                    input_alias_record.get("input_tokens") != 5
+                    or input_alias_record.get("output_tokens") != 2
+                    or input_alias_record.get("total_tokens") != 7
+                    or input_alias_record.get("usage_status") != "available"
+                ):
+                    raise AssertionError("input/output aliases were not normalized")
+                unknown_record = by_run.get(unknown_run.name) or {}
+                if (
+                    unknown_record.get("input_tokens") is not None
+                    or unknown_record.get("output_tokens") is not None
+                    or unknown_record.get("total_tokens") is not None
+                    or unknown_record.get("usage_status") != "unavailable"
+                ):
+                    raise AssertionError("unknown usage values were coerced to token counts")
+                if usage_payload.get("totals") != {
+                    "input_tokens": 17,
+                    "output_tokens": 5,
+                    "total_tokens": 22,
+                    "run_count": 3,
+                }:
+                    raise AssertionError("usage totals included unavailable or foreign records")
+
+                sensitive_values = [
+                    secret_key,
+                    sensitive_prompt,
+                    sensitive_output,
+                    str(temp_root),
+                    str(alias_run),
+                    str(input_alias_run),
+                    str(unknown_run),
+                    "mystery_tokens",
+                ]
+                _assert_no_sensitive_values(usage_payload, sensitive_values, "usage JSON")
+
+                status, export_payload, _headers, _body = admin_client.request(
+                    "GET", f"/api/admin/cases/{own_case_id}/usage/export?format=json"
+                )
+                if status != 200:
+                    raise AssertionError("usage JSON export failed")
+                _require_exact_keys(
+                    export_payload,
+                    {"status", "scope", "case_id", "records", "totals", "exported_at"},
+                    "usage JSON export",
+                )
+                _require_exact_keys(
+                    export_payload.get("totals") or {},
+                    totals_fields,
+                    "usage JSON export totals",
+                )
+                for record in export_payload.get("records") or []:
+                    _require_exact_keys(record, record_fields, "usage JSON export record")
+                if (
+                    export_payload.get("records") != usage_payload.get("records")
+                    or export_payload.get("totals") != usage_payload.get("totals")
+                ):
+                    raise AssertionError("usage JSON export did not match the authorized summary")
+                _assert_no_sensitive_values(
+                    export_payload, sensitive_values, "usage JSON export"
+                )
+
+                status, _payload, csv_headers, csv_body = admin_client.request(
+                    "GET", f"/api/admin/cases/{own_case_id}/usage/export?format=csv"
+                )
+                if status != 200 or "text/csv" not in csv_headers.get("Content-Type", ""):
+                    raise AssertionError("usage CSV export failed")
+                csv_text = csv_body.decode("utf-8-sig")
+                reader = csv.DictReader(io.StringIO(csv_text))
+                csv_rows = list(reader)
+                if reader.fieldnames != [
+                    "run_id",
+                    "timestamp",
+                    "provider",
+                    "model",
+                    "workflow",
+                    "input_tokens",
+                    "output_tokens",
+                    "total_tokens",
+                    "usage_status",
+                    "status",
+                    "latency_seconds",
+                ]:
+                    raise AssertionError("usage CSV columns did not match the contract whitelist")
+                if {row.get("run_id") for row in csv_rows} != {
+                    alias_run.name,
+                    input_alias_run.name,
+                    unknown_run.name,
+                }:
+                    raise AssertionError("usage CSV included foreign or omitted owned runs")
+                csv_unknown = next(
+                    (row for row in csv_rows if row.get("run_id") == unknown_run.name), None
+                )
+                if not csv_unknown or any(
+                    csv_unknown.get(field) not in {"", None}
+                    for field in ("input_tokens", "output_tokens", "total_tokens")
+                ):
+                    raise AssertionError("unavailable usage was serialized as zero in CSV")
+                _assert_no_sensitive_values(csv_body, sensitive_values, "usage CSV export")
+
+        return AcceptanceResult(
+            "new-usage-operator-export",
+            "usage 别名/不可用值与单个案脱敏 JSON/CSV",
+            PASS,
+            "Synthetic HTTP probe passed aliases, null unavailable values, owner-scoped admin access, exact JSON/CSV whitelists, and sensitive-data redaction.",
+            scope="new",
+        )
+    except AssertionError as exc:
+        return AcceptanceResult(
+            "new-usage-operator-export",
+            "usage 别名/不可用值与单个案脱敏 JSON/CSV",
+            FAIL,
+            _safe_error(exc),
+            scope="new",
+        )
+    except Exception as exc:
+        return AcceptanceResult(
+            "new-usage-operator-export",
+            "usage 别名/不可用值与单个案脱敏 JSON/CSV",
+            ERROR,
+            _safe_error(exc),
+            scope="new",
+        )
 
 
 def check_target_environment():
@@ -715,6 +1649,7 @@ def run_acceptance(mode="release"):
     if "new" in scopes:
         results.extend(
             [
+                check_document_service_integration(),
                 check_document_editor_integration(),
                 check_smart_continuation_integration(),
                 check_chat_ui_boundary(),
@@ -743,6 +1678,33 @@ def main(argv=None):
 
 
 class ReleaseAcceptanceUtilityTest(unittest.TestCase):
+    def test_docx_text_reads_split_wordprocessing_runs(self):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr(
+                "word/document.xml",
+                """<?xml version="1.0" encoding="UTF-8"?>
+                <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+                  <w:body><w:p><w:r><w:t>修改后的</w:t></w:r><w:r><w:t>当前文本</w:t></w:r></w:p></w:body>
+                </w:document>""",
+            )
+
+        self.assertEqual(_docx_text(buffer.getvalue()), "修改后的当前文本")
+
+    def test_usage_whitelist_rejects_diagnostic_fields_and_values(self):
+        with self.assertRaisesRegex(AssertionError, "unexpected keys"):
+            _require_exact_keys(
+                {"run_id": "run-1", "prompt": "sensitive"},
+                {"run_id"},
+                "usage record",
+            )
+        with self.assertRaisesRegex(AssertionError, "sensitive value"):
+            _assert_no_sensitive_values(
+                {"run_id": "run-1", "model": "secret-model"},
+                ["secret-model"],
+                "usage JSON",
+            )
+
     def test_static_readiness_result_cannot_claim_pass(self):
         with self.assertRaisesRegex(ValueError, "static readiness"):
             AcceptanceResult(

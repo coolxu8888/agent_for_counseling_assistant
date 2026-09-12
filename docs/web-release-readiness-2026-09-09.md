@@ -64,7 +64,17 @@ Write-Output "release_exit=$releaseExit"
 
 ### 静态准备度不能成为通过证据
 
-当前 `check_document_editor_integration`、`check_smart_continuation_integration`、`check_chat_ui_boundary`、`check_controlled_account_flow` 和 `check_usage_and_operator_export` 只检查模块/合同/源码标记，证据类型统一为 `static-readiness`。它们只能输出 `MISSING` 或 `UNVERIFIED`；`AcceptanceResult` 会拒绝把 `static-readiness` 构造成 `PASS`。这类检查的用途只是告诉协调任务“可以开始接真实探针”，不能证明浏览器或 API 行为完成。
+`check_document_editor_integration`、`check_smart_continuation_integration` 和 `check_chat_ui_boundary` 仍只检查模块/合同/源码准备度，证据类型为 `static-readiness`。它们只能输出 `MISSING` 或 `UNVERIFIED`；`AcceptanceResult` 会拒绝把 `static-readiness` 构造成 `PASS`。这类检查的用途只是告诉协调任务“可以开始接真实浏览器探针”，不能证明浏览器行为完成。
+
+### 2026-09-10 后端集成行为探针
+
+以下项目在依赖模块和合同存在时会启动隔离的临时 HTTP 服务，并且只有真实请求及副作用断言全部成立才输出 `behavior/PASS`；端点尚未集成时仍输出 `static-readiness/MISSING`：
+
+- `new-document-service`：两个同账号 cookie 会话并发保存同一 revision，必须恰好一个成功、一个 `409 document_revision_conflict`；首次 GET 从可信 `clean_output.md` 幂等初始化 revision 1。随后保存包含中文标题、段落、列表、表格和粗斜体的当前状态，验证重新生成必须确认、真实 B 模块渲染 DOCX、下载并解析 `word/document.xml` 确为修改后文本。还覆盖历史重开、工作区备份恢复后 revision/文本/DOCX、个案删除，以及外账号读/写/下载均为 404。
+- `new-controlled-accounts`：管理员通过 HTTP 签发邀请；密码校验失败不得消费 token，修正后可重试一次成功，成功后的同 token 重放必须为 403。管理员签发恢复 token 后，交换新密码会建立新会话、使旧 cookie 会话和旧密码失效，并拒绝恢复 token 重放；非管理员访问管理端点为 403。
+- `new-usage-operator-export`：由 admin 自己创建 case，并注册三个合成 metadata 运行；验证 `prompt/completion` 与 `input/output` 两套别名、派生 total，以及异常/未知值保持 `null/unavailable` 而非 0。另一个 admin 的 case 对当前 admin 的摘要及 JSON/CSV 导出都必须为 404；JSON 顶层、record、totals 和 CSV 列严格使用合同白名单，输出不得包含合成密钥、材料、原始输出、未知 usage 字段或临时路径。
+
+供应商层不发真实请求：usage 使用完整的合成 metadata，文档存储、CAS、渲染、下载、删除和备份恢复均走集成版本真实代码。真实浏览器中的文档编辑器、中文 IME、可见性/无障碍树和窄屏抽屉仍未验，不能因 `new-document-service` 通过而升级为完成。
 
 现有 `scripts/test_web_workbench_frontend.mjs` 会在 Node `vm` 与 `ElementStub` 中运行部分函数，也包含 HTML 源码断言；它是快速组件/DOM 合同回归，不是完整浏览器验收。A/B/C 集成后必须新增或替换以下探针，静态检查才可移除：
 
