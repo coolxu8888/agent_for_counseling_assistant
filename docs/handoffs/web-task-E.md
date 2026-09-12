@@ -47,3 +47,10 @@
 - `AcceptanceResult.evidence_type` 区分 `behavior`、`static-readiness` 和 `target-evidence`；静态准备度被代码禁止产生 `PASS`。
 - 报告已列出 A 真实浏览器、B 文档编辑/保存/下载/历史、C HTTP/账号/隔离/usage/续写/备份恢复必须增加或替换的行为探针。现有 Node `vm`/DOM stub 和源码字符串只保留为快速回归，不能作为浏览器完成证据。
 - 本补充只运行 E 的 4 个纯工具单元测试和语法/差异检查；没有重复 517 项全量基线、没有运行尚不存在的集成版本、没有真实模型调用或部署。
+
+## 2026-09-10 后端行为探针补充
+
+- 新增 `new-document-service` 行为项，与仍为 `static-readiness` 的 `new-document-editor` 分开：后端可独立验证初始化、真实 DOCX、并发 CAS、确认重生成、历史、备份恢复、删除和跨账号 404；这不代表浏览器编辑器、IME、视觉或无障碍已经通过。
+- `new-controlled-accounts` 改为真实 cookie HTTP 流程，覆盖邀请失败后重试、成功后一次性消费、恢复 token 一次性消费、旧密码和旧 session 失效、非管理员 403。
+- `new-usage-operator-export` 改为真实 HTTP 摘要及 JSON/CSV 导出，覆盖两套 usage 别名、异常值保持 null、admin 只能读取自己拥有的 case、严格字段白名单和敏感值/路径脱敏。
+- 缺少模块或 handler 时仍返回 `static-readiness/MISSING`；只有实际请求、文件副作用及下载内容断言全部成立才返回 `behavior/PASS`。供应商数据为合成 metadata，不调用真实模型；文档保存和 DOCX 渲染不 mock B 模块。
