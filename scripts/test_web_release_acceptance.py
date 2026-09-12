@@ -137,8 +137,78 @@ def _decode_json(body):
         return {}
 
 
-def _response_body(response):
-    return json.loads(response[2].decode("utf-8"))
+_PRODUCT_PATH_KEYS = frozenset(
+    {
+        "run_dir",
+        "run_name",
+        "output_path",
+        "stored_path",
+        "check_path",
+        "report_path",
+        "mapping_path",
+        "local_path",
+        "path",
+    }
+)
+
+
+def _assert_no_product_paths(value, label):
+    """Reject server-local path fields in product responses."""
+
+    if isinstance(value, dict):
+        leaked = sorted(_PRODUCT_PATH_KEYS.intersection(value))
+        if leaked:
+            raise AssertionError(f"{label} exposed server path fields: {leaked}")
+        for nested in value.values():
+            _assert_no_product_paths(nested, label)
+    elif isinstance(value, (list, tuple)):
+        for nested in value:
+            _assert_no_product_paths(nested, label)
+
+
+def _require_opaque_run_id(value, label):
+    if not isinstance(value, str):
+        raise AssertionError(f"{label} must contain an opaque run_id")
+    run_id = str(value or "").strip()
+    if (
+        not run_id
+        or run_id != str(value).strip()
+        or run_id in {".", ".."}
+        or "/" in run_id
+        or "\\" in run_id
+        or ":" in run_id
+    ):
+        raise AssertionError(f"{label} must contain an opaque run_id")
+    return run_id
+
+
+def _require_product_run_id(payload, label):
+    if not isinstance(payload, dict):
+        raise AssertionError(f"{label} is not a product response with run_id")
+    run_id = _require_opaque_run_id(payload.get("run_id"), label)
+    _assert_no_product_paths(payload, label)
+    return run_id
+
+
+def _fixture_run_dir(module, run_id):
+    """Resolve a test-known run_id below the fixture's run root only."""
+
+    run_id = _require_opaque_run_id(run_id, "fixture run_id")
+    root = Path(module.RUN_ROOT).resolve()
+    candidate = (root / run_id).resolve()
+    if candidate.parent != root:
+        raise AssertionError("fixture run_id escaped the known RUN_ROOT")
+    return candidate
+
+
+def _require_workspace_download(payload):
+    if not isinstance(payload, dict):
+        raise AssertionError("workspace export has no download_url")
+    download_url = str(payload.get("download_url") or "").strip()
+    if not download_url or not download_url.startswith("/") or "\\" in download_url:
+        raise AssertionError("workspace export has no service-generated download_url")
+    _require_product_run_id(payload, "workspace export")
+    return download_url
 
 
 def _safe_error(exc, root=None):
@@ -156,6 +226,58 @@ def _docx_text(body):
     root = ET.fromstring(document_xml)
     word_text = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}t"
     return "".join(node.text or "" for node in root.iter(word_text))
+
+
+def _docx_xml(body):
+    with zipfile.ZipFile(io.BytesIO(body)) as archive:
+        return archive.read("word/document.xml").decode("utf-8")
+
+
+def _canonical_block_texts(blocks):
+    texts = []
+
+    def append_runs(runs):
+        text = "".join(str(run.get("text") or "") for run in runs if isinstance(run, dict))
+        if text:
+            texts.append(text)
+
+    for block in blocks or []:
+        if not isinstance(block, dict):
+            continue
+        block_type = block.get("type")
+        if block_type in {"paragraph", "heading"}:
+            append_runs(block.get("runs") or [])
+        elif block_type == "list":
+            for item in block.get("items") or []:
+                append_runs(item)
+        elif block_type == "table":
+            for row in block.get("rows") or []:
+                for cell in row:
+                    append_runs(cell)
+    return texts
+
+
+def _assert_docx_contains_document_blocks(body, blocks, label):
+    """Verify canonical block text and structural OOXML survived DOCX rendering."""
+
+    xml = _docx_xml(body)
+    visible_text = _docx_text(body)
+    for expected_text in _canonical_block_texts(blocks):
+        if expected_text not in visible_text:
+            raise AssertionError(f"{label} missing canonical text: {expected_text}")
+
+    block_types = {block.get("type") for block in (blocks or []) if isinstance(block, dict)}
+    if "heading" in block_types:
+        for block in blocks:
+            if not isinstance(block, dict) or block.get("type") != "heading":
+                continue
+            style = f'Heading{block.get("level", 1)}'
+            if not re.search(rf'<w:pStyle\s[^>]*w:val="{re.escape(style)}"', xml):
+                raise AssertionError(f"{label} missing heading structure: {style}")
+    if "list" in block_types and "ListParagraph" not in xml:
+        raise AssertionError(f"{label} missing list structure")
+    if "table" in block_types and not re.search(r"<w:tbl(?:\s|>)", xml):
+        raise AssertionError(f"{label} missing table structure")
 
 
 def _require_exact_keys(value, expected, label):
@@ -398,6 +520,7 @@ def check_local_main_flow():
                     )
                     if status != 200 or run_payload.get("status") != "success":
                         raise AssertionError("AUTO run failed")
+                    run_id = _require_product_run_id(run_payload, "AUTO run response")
                     if not run_payload.get("docx", {}).get("download_url"):
                         raise AssertionError("Word artifact was not exposed")
 
@@ -408,9 +531,10 @@ def check_local_main_flow():
                         raise AssertionError("Word download failed")
 
                     status, history, _headers, _body = client.request(
-                        "POST", "/api/runs", {"action": "detail", "run_dir": run_payload["run_dir"]}
+                        "POST", "/api/runs", {"action": "detail", "run_id": run_id}
                     )
-                    if status != 200 or history.get("clean_output") != run_payload.get("clean_output"):
+                    history_run_id = _require_product_run_id(history, "history detail response")
+                    if status != 200 or history_run_id != run_id or history.get("clean_output") != run_payload.get("clean_output"):
                         raise AssertionError("history reopen did not restore output")
 
             return AcceptanceResult(
@@ -467,6 +591,7 @@ def check_local_isolation():
                     )
                     if status != 200:
                         raise AssertionError("owner run setup failed")
+                    run_id = _require_product_run_id(run_payload, "owner run response")
 
                     status, _payload, _headers, _body = other_client.request(
                         "POST", "/api/cases", {"action": "detail", "case_id": case_id}
@@ -475,7 +600,7 @@ def check_local_isolation():
                         violations.append(f"foreign case detail status={status}")
 
                     status, _payload, _headers, _body = other_client.request(
-                        "POST", "/api/runs", {"action": "detail", "run_dir": run_payload["run_dir"]}
+                        "POST", "/api/runs", {"action": "detail", "run_id": run_id}
                     )
                     if status not in {403, 404}:
                         violations.append(f"foreign run detail status={status}")
@@ -544,7 +669,8 @@ def check_local_failure_modes():
 
             user = _new_user(module, "release.render", "render-pass-123")
             case = module.STORE.create_case(user["id"], "Render failure case", client_code="RF")
-            run_dir = module.RUN_ROOT / "synthetic-render-failure"
+            run_id = "synthetic-render-failure"
+            run_dir = _fixture_run_dir(module, run_id)
             run_dir.mkdir(parents=True)
             (run_dir / "clean_output.md").write_text("text must survive render failure", encoding="utf-8")
             (run_dir / "structured_output.json").write_text('{"workflow":"W3"}', encoding="utf-8")
@@ -553,7 +679,7 @@ def check_local_failure_modes():
             module.STORE.register_run_artifact(user["id"], str(run_dir), workflow="W3", case_id=case["id"])
             with patch.object(module, "render_docx", return_value={"status": "FAIL", "message": "synthetic render failure"}):
                 status, _headers, _body = module.handle_render_docx(
-                    {"run_dir": str(run_dir), "user_id": user["id"]}
+                    {"run_id": run_id, "user_id": user["id"]}
                 )
             if status != 500:
                 raise AssertionError("render failure did not return an error")
@@ -586,14 +712,14 @@ def check_local_backup_restore():
         with temp_workbench() as (source, source_root):
             source_user = _new_user(source, "release.backup", "backup-pass-123")
             case = source.STORE.create_case(source_user["id"], "Backup synthetic case", client_code="BK")
-            upload = source.STORE.store_upload(
+            source.STORE.store_upload(
                 source_user["id"],
                 "synthetic.txt",
                 base64.b64encode(b"synthetic upload").decode("ascii"),
                 content_type="text/plain",
                 case_id=case["id"],
             )
-            run_dir = source.RUN_ROOT / "synthetic-backup-run"
+            run_dir = _fixture_run_dir(source, "synthetic-backup-run")
             run_dir.mkdir(parents=True)
             (run_dir / "clean_output.md").write_text("synthetic backup output", encoding="utf-8")
             source.STORE.register_run_artifact(
@@ -603,30 +729,74 @@ def check_local_backup_restore():
                 json.dumps({"action": "workflow.run", "user_id": source_user["id"], "case_id": case["id"]}) + "\n",
                 encoding="utf-8",
             )
-            status, _headers, body = source.handle_workspace(source_user, {"action": "export"})
-            if status != 200:
-                raise AssertionError("workspace export failed")
-            export_payload = _response_body((status, _headers, body))
-            backup_path = Path(export_payload["output_path"])
-            backup_bytes = backup_path.read_bytes()
+            with running_server(source) as source_base_url:
+                source_client = HttpClient(source_base_url)
+                _login(source_client, source_user["username"], "backup-pass-123")
+                status, export_payload, _headers, _body = source_client.request(
+                    "POST", "/api/workspace", {"action": "export"}
+                )
+                if status != 200:
+                    raise AssertionError("workspace export failed")
+                backup_url = _require_workspace_download(export_payload)
+                status, _download_payload, _headers, backup_bytes = source_client.request(
+                    "GET", backup_url
+                )
+                if status != 200 or not backup_bytes:
+                    raise AssertionError("workspace backup download failed")
 
             with temp_workbench() as (fresh, fresh_root):
                 fresh_user = _new_user(fresh, "release.restore", "restore-pass-123")
-                status, _headers, body = fresh.handle_workspace(
-                    fresh_user,
-                    {"action": "restore", "backup_base64": base64.b64encode(backup_bytes).decode("ascii")},
-                )
-                if status != 200:
-                    raise AssertionError("restore into independent temp root failed")
-                restored_cases = fresh.STORE.list_cases(fresh_user["id"])
-                restored_uploads = fresh.STORE.list_uploads(fresh_user["id"])
-                restored_runs = fresh.STORE.list_run_artifacts(fresh_user["id"])
-                if not restored_cases or restored_cases[0]["client_code"] != "BK":
-                    raise AssertionError("restored case missing")
-                if not restored_uploads or not Path(restored_uploads[0]["stored_path"]).is_file():
-                    raise AssertionError("restored upload missing")
-                if not restored_runs or not Path(restored_runs[0]["run_dir"]).is_dir():
-                    raise AssertionError("restored run directory missing")
+                with running_server(fresh) as fresh_base_url:
+                    fresh_client = HttpClient(fresh_base_url)
+                    _login(fresh_client, fresh_user["username"], "restore-pass-123")
+                    status, _restore_payload, _headers, _body = fresh_client.request(
+                        "POST",
+                        "/api/workspace",
+                        {
+                            "action": "restore",
+                            "backup_base64": base64.b64encode(backup_bytes).decode("ascii"),
+                        },
+                    )
+                    if status != 200:
+                        raise AssertionError("restore into independent temp root failed")
+
+                    status, restored_cases_payload, _headers, _body = fresh_client.request(
+                        "POST", "/api/cases", {"action": "list"}
+                    )
+                    _assert_no_product_paths(restored_cases_payload, "restored cases response")
+                    restored_cases = restored_cases_payload.get("cases") or []
+                    restored_case = next(
+                        (item for item in restored_cases if item.get("client_code") == "BK"), None
+                    )
+                    if status != 200 or not restored_case:
+                        raise AssertionError("restored case missing")
+
+                    status, restored_uploads_payload, _headers, _body = fresh_client.request(
+                        "POST", "/api/uploads", {"case_id": restored_case["id"]}
+                    )
+                    _assert_no_product_paths(restored_uploads_payload, "restored uploads response")
+                    restored_uploads = restored_uploads_payload.get("uploads") or []
+                    if status != 200 or not restored_uploads:
+                        raise AssertionError("restored upload missing")
+                    upload_root = fresh.user_upload_root(fresh_user["id"]) / f"case-{restored_case['id']}"
+                    upload_files = list(upload_root.glob("*-synthetic.txt"))
+                    if len(upload_files) != 1 or upload_files[0].read_bytes() != b"synthetic upload":
+                        raise AssertionError("restored upload file missing")
+
+                    status, restored_runs_payload, _headers, _body = fresh_client.request(
+                        "POST", "/api/runs", {"action": "list", "case_id": restored_case["id"]}
+                    )
+                    _assert_no_product_paths(restored_runs_payload, "restored runs response")
+                    restored_runs = restored_runs_payload.get("runs") or []
+                    restored_run = next(
+                        (item for item in restored_runs if item.get("workflow") == "W3"), None
+                    )
+                    restored_run_id = _require_opaque_run_id(
+                        (restored_run or {}).get("run_id"), "restored run"
+                    )
+                    restored_run_dir = _fixture_run_dir(fresh, restored_run_id)
+                    if status != 200 or not restored_run_dir.is_dir():
+                        raise AssertionError("restored run directory missing")
 
         return AcceptanceResult(
             "local-backup-restore",
@@ -697,7 +867,8 @@ def check_document_service_integration():
                 case = module.STORE.create_case(
                     owner["id"], "Document acceptance", client_code="DOC-E2E"
                 )
-                run_dir = module.RUN_ROOT / "document-behavior-run"
+                run_id = "document-behavior-run"
+                run_dir = _fixture_run_dir(module, run_id)
                 run_dir.mkdir(parents=True)
                 (run_dir / "clean_output.md").write_text(
                     "# 初始化咨询记录\n\n初始化文本。\n\n- 初始事项\n",
@@ -710,8 +881,6 @@ def check_document_service_integration():
                     case_id=case["id"],
                     source_action="workflow.run",
                 )
-                run_id = run_dir.name
-
                 with running_server(module) as base_url:
                     owner_client = HttpClient(base_url)
                     competing_client = HttpClient(base_url)
@@ -828,9 +997,10 @@ def check_document_service_integration():
                         raise AssertionError("final canonical document save failed")
 
                     status, history_payload, _headers, _body = owner_client.request(
-                        "POST", "/api/runs", {"action": "detail", "run_dir": str(run_dir)}
+                        "POST", "/api/runs", {"action": "detail", "run_id": run_id}
                     )
-                    if status != 200 or history_payload.get("run_id") != run_id:
+                    history_run_id = _require_product_run_id(history_payload, "document history response")
+                    if status != 200 or history_run_id != run_id:
                         raise AssertionError("history detail did not return the opaque run_id")
                     status, reopened_payload, _headers, _body = owner_client.request(
                         "GET", _document_url(history_payload["run_id"])
@@ -886,6 +1056,9 @@ def check_document_service_integration():
                         "Content-Type", ""
                     ):
                         raise AssertionError("current Word download failed")
+                    _assert_docx_contains_document_blocks(
+                        docx_body, final_blocks, "current Word download"
+                    )
                     downloaded_text = _docx_text(docx_body)
                     if final_text not in downloaded_text or "初始化文本" in downloaded_text:
                         raise AssertionError("downloaded Word was not rendered from the edited current state")
@@ -893,10 +1066,14 @@ def check_document_service_integration():
                     status, backup_payload, _headers, _body = owner_client.request(
                         "POST", "/api/workspace", {"action": "export"}
                     )
-                    backup_path = Path(str(backup_payload.get("output_path") or ""))
-                    if status != 200 or not backup_path.is_file():
+                    if status != 200:
                         raise AssertionError("workspace backup did not produce a bundle")
-                    backup_bytes = backup_path.read_bytes()
+                    backup_url = _require_workspace_download(backup_payload)
+                    status, _download_payload, _headers, backup_bytes = owner_client.request(
+                        "GET", backup_url
+                    )
+                    if status != 200 or not backup_bytes:
+                        raise AssertionError("workspace backup download failed")
 
                     status, _delete_payload, _headers, _body = owner_client.request(
                         "POST", "/api/cases", {"action": "delete", "case_id": case["id"]}
@@ -937,12 +1114,15 @@ def check_document_service_integration():
                         "/api/runs",
                         {"action": "list", "case_id": restored_case["id"]},
                     )
+                    _assert_no_product_paths(runs_payload, "restored document runs response")
                     restored_run = next(
                         (item for item in runs_payload.get("runs", []) if item.get("workflow") == "W3"),
                         None,
                     )
-                    restored_run_id = (restored_run or {}).get("run_id")
-                    if status != 200 or not restored_run_id or restored_run_id == run_id:
+                    restored_run_id = _require_opaque_run_id(
+                        (restored_run or {}).get("run_id"), "restored document run"
+                    )
+                    if status != 200 or restored_run_id == run_id:
                         raise AssertionError("restore did not register a new opaque run_id")
 
                     status, restored_payload, _headers, _body = owner_client.request(
@@ -957,6 +1137,9 @@ def check_document_service_integration():
                         raise AssertionError("restore did not preserve current document revision and text")
                     status, _payload, _headers, restored_docx = owner_client.request(
                         "GET", _document_url(restored_run_id, download=True)
+                    )
+                    _assert_docx_contains_document_blocks(
+                        restored_docx, final_blocks, "restored Word download"
                     )
                     if status != 200 or final_text not in _docx_text(restored_docx):
                         raise AssertionError("restored current Word download did not contain edited text")
@@ -1678,6 +1861,37 @@ def main(argv=None):
 
 
 class ReleaseAcceptanceUtilityTest(unittest.TestCase):
+    def test_product_run_contract_requires_opaque_run_id_and_hides_paths(self):
+        self.assertEqual(
+            _require_product_run_id(
+                {"status": "success", "run_id": "run-opaque-1", "docx": {"download_url": "/api/runs/run-opaque-1/artifacts/docx"}},
+                "run response",
+            ),
+            "run-opaque-1",
+        )
+        with self.assertRaisesRegex(AssertionError, "run_id"):
+            _require_product_run_id({"run_dir": "C:/private/run-opaque-1"}, "run response")
+        with self.assertRaisesRegex(AssertionError, "path"):
+            _require_product_run_id(
+                {"run_id": "run-opaque-1", "docx": {"output_path": "C:/private/output.docx"}},
+                "run response",
+            )
+
+    def test_fixture_run_dir_resolves_only_known_run_id_under_run_root(self):
+        module = types.SimpleNamespace(RUN_ROOT=Path("C:/synthetic-run-root"))
+        self.assertEqual(
+            _fixture_run_dir(module, "run-opaque-1"),
+            Path("C:/synthetic-run-root/run-opaque-1"),
+        )
+        with self.assertRaisesRegex(AssertionError, "opaque run_id"):
+            _fixture_run_dir(module, "../private")
+
+    def test_workspace_export_contract_requires_service_download_link(self):
+        payload = {"status": "success", "run_id": "backup-opaque-1", "download_url": "/files/backup-token"}
+        self.assertEqual(_require_workspace_download(payload), "/files/backup-token")
+        with self.assertRaisesRegex(AssertionError, "download_url"):
+            _require_workspace_download({"status": "success", "output_path": "C:/private/backup.zip"})
+
     def test_docx_text_reads_split_wordprocessing_runs(self):
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as archive:
@@ -1690,6 +1904,37 @@ class ReleaseAcceptanceUtilityTest(unittest.TestCase):
             )
 
         self.assertEqual(_docx_text(buffer.getvalue()), "修改后的当前文本")
+
+    def test_docx_block_assertion_checks_text_and_structure(self):
+        xml = """<?xml version="1.0" encoding="UTF-8"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body>
+            <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>标题</w:t></w:r></w:p>
+            <w:p><w:pPr><w:pStyle w:val="ListParagraph"/></w:pPr><w:r><w:t>• 列表项</w:t></w:r></w:p>
+            <w:tbl><w:tr><w:tc><w:p><w:r><w:t>表格值</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+          </w:body>
+        </w:document>"""
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("word/document.xml", xml)
+        blocks = [
+            {"type": "heading", "level": 1, "runs": [{"text": "标题", "marks": []}]},
+            {"type": "list", "ordered": False, "items": [[{"text": "列表项", "marks": []}]]},
+            {"type": "table", "rows": [[[{"text": "表格值", "marks": []}]]]},
+        ]
+
+        self.assertIsNone(_assert_docx_contains_document_blocks(buffer.getvalue(), blocks, "DOCX"))
+        without_table_buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "r") as source_archive, zipfile.ZipFile(
+            without_table_buffer, "w"
+        ) as destination_archive:
+            for item in source_archive.infolist():
+                payload = source_archive.read(item.filename)
+                if item.filename == "word/document.xml":
+                    payload = payload.replace(b"<w:tbl>", b"<w:p>").replace(b"</w:tbl>", b"</w:p>")
+                destination_archive.writestr(item, payload)
+        with self.assertRaisesRegex(AssertionError, "table"):
+            _assert_docx_contains_document_blocks(without_table_buffer.getvalue(), blocks, "DOCX")
 
     def test_usage_whitelist_rejects_diagnostic_fields_and_values(self):
         with self.assertRaisesRegex(AssertionError, "unexpected keys"):
