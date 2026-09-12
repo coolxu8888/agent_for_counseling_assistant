@@ -52,8 +52,9 @@ class WebServiceContractTest(unittest.TestCase):
             store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
             owner = store.authenticate("demo", "demo123")["user"]
             admin = store.create_user("operator", "operator-pass-123", role="admin")
-            case_record = store.create_case(owner["id"], "Route case")
-            store.register_run_artifact(owner["id"], str(run_dir), workflow="W3", case_id=case_record["id"])
+            case_record = store.create_case(admin["id"], "Route case")
+            foreign_case = store.create_case(owner["id"], "Foreign route case")
+            store.register_run_artifact(admin["id"], str(run_dir), workflow="W3", case_id=case_record["id"])
             admin_auth = store.authenticate("operator", "operator-pass-123")
 
             with patch.object(web_workbench, "STORE", store):
@@ -71,6 +72,18 @@ class WebServiceContractTest(unittest.TestCase):
                             f"/api/admin/cases/{case_record['id']}/usage",
                             token=admin_auth["token"],
                         )
+                        foreign_status, _headers, foreign_body = self.request(
+                            base_url,
+                            f"/api/admin/cases/{foreign_case['id']}/usage",
+                            token=admin_auth["token"],
+                        )
+                        recovery_status, _headers, recovery_body = self.request(
+                            base_url,
+                            "/api/admin/users",
+                            method="POST",
+                            payload={"action": "issue_recovery", "username": owner["username"]},
+                            token=admin_auth["token"],
+                        )
                     finally:
                         server.shutdown()
                         server.server_close()
@@ -78,12 +91,160 @@ class WebServiceContractTest(unittest.TestCase):
 
         self.assertEqual(users_status, 200)
         self.assertEqual(usage_status, 200)
+        self.assertEqual(foreign_status, 404)
+        self.assertEqual(recovery_status, 201)
         users = json.loads(users_body.decode("utf-8"))
         usage = json.loads(usage_body.decode("utf-8"))
         self.assertEqual(users["status"], "success")
         self.assertTrue(any(item["username"] == "operator" for item in users["users"]))
         self.assertEqual(usage["scope"], "single_case")
         self.assertEqual(usage["totals"]["total_tokens"], 3)
+        self.assertEqual(
+            set(usage["totals"]),
+            {"input_tokens", "output_tokens", "total_tokens", "run_count"},
+        )
+        self.assertEqual(
+            json.loads(foreign_body.decode("utf-8"))["message"], "Case not found."
+        )
+        self.assertEqual(
+            json.loads(recovery_body.decode("utf-8"))["recovery"]["username"],
+            owner["username"],
+        )
+
+    def test_run_history_and_artifact_routes_use_opaque_ids_and_product_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_dir = run_root / "run-safe-route"
+            run_dir.mkdir(parents=True)
+            (run_dir / "clean_output.md").write_text("safe output", encoding="utf-8")
+            (run_dir / "structured_output.json").write_text(
+                '{"workflow":"W3"}', encoding="utf-8"
+            )
+            (run_dir / "structured_check.json").write_text(
+                '{"status":"PASS"}', encoding="utf-8"
+            )
+            (run_dir / "metadata.json").write_text(
+                '{"provider":"deepseek","usage":{"total_tokens":99}}',
+                encoding="utf-8",
+            )
+            (run_dir / "output.docx").write_bytes(b"route-docx")
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            auth = store.authenticate("demo", "demo123")
+            case_record = store.create_case(auth["user"]["id"], "Safe history")
+            store.register_run_artifact(
+                auth["user"]["id"], str(run_dir), workflow="W3", case_id=case_record["id"]
+            )
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    server = web_workbench.create_server(host="127.0.0.1", port=0)
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+                    try:
+                        list_status, _headers, list_body = self.request(
+                            base_url,
+                            "/api/runs",
+                            method="POST",
+                            payload={"action": "list"},
+                            token=auth["token"],
+                        )
+                        detail_status, _headers, detail_body = self.request(
+                            base_url,
+                            "/api/runs",
+                            method="POST",
+                            payload={"action": "detail", "run_id": run_dir.name},
+                            token=auth["token"],
+                        )
+                        file_status, file_headers, file_body = self.request(
+                            base_url,
+                            f"/api/runs/{run_dir.name}/artifacts/docx",
+                            token=auth["token"],
+                        )
+                    finally:
+                        server.shutdown()
+                        server.server_close()
+                        thread.join(timeout=5)
+
+        listed = json.loads(list_body.decode("utf-8"))
+        detail = json.loads(detail_body.decode("utf-8"))
+        serialized = json.dumps({"list": listed, "detail": detail}, ensure_ascii=False)
+        self.assertEqual(list_status, 200)
+        self.assertEqual(detail_status, 200)
+        self.assertEqual(file_status, 200)
+        self.assertEqual(file_body, b"route-docx")
+        self.assertEqual(file_headers["Cache-Control"], "no-store")
+        self.assertEqual(listed["runs"][0]["run_id"], run_dir.name)
+        self.assertEqual(detail["run_id"], run_dir.name)
+        self.assertEqual(detail["clean_output"], "safe output")
+        self.assertEqual(
+            detail["docx"]["download_url"],
+            f"/api/runs/{run_dir.name}/artifacts/docx",
+        )
+        for forbidden in (
+            "run_dir",
+            "structured_check",
+            "metadata",
+            "provider",
+            "usage",
+            str(run_dir),
+        ):
+            self.assertNotIn(forbidden, serialized)
+
+    def test_cross_account_case_is_rejected_before_run_or_upload_side_effect(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_root.mkdir()
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            owner_auth = store.authenticate("demo", "demo123")
+            other = store.create_user("other.user", "safe-pass-123")
+            foreign_case = store.create_case(other["id"], "Foreign case")
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "run_agent_once") as run_agent:
+                        server = web_workbench.create_server(host="127.0.0.1", port=0)
+                        thread = threading.Thread(target=server.serve_forever, daemon=True)
+                        thread.start()
+                        base_url = f"http://127.0.0.1:{server.server_address[1]}"
+                        try:
+                            run_status, _headers, run_body = self.request(
+                                base_url,
+                                "/api/run",
+                                method="POST",
+                                payload={
+                                    "case_id": foreign_case["id"],
+                                    "input": "synthetic text",
+                                    "workflow": "W3",
+                                },
+                                token=owner_auth["token"],
+                            )
+                            upload_status, _headers, upload_body = self.request(
+                                base_url,
+                                "/api/upload",
+                                method="POST",
+                                payload={
+                                    "case_id": foreign_case["id"],
+                                    "filename": "synthetic.txt",
+                                    "content_base64": "dGVzdA==",
+                                },
+                                token=owner_auth["token"],
+                            )
+                        finally:
+                            server.shutdown()
+                            server.server_close()
+                            thread.join(timeout=5)
+
+            owner_uploads = store.list_uploads(owner_auth["user"]["id"])
+
+        self.assertEqual(run_status, 404)
+        self.assertEqual(upload_status, 404)
+        self.assertEqual(json.loads(run_body.decode("utf-8"))["message"], "Case not found.")
+        self.assertEqual(json.loads(upload_body.decode("utf-8"))["message"], "Case not found.")
+        self.assertEqual(owner_uploads, [])
+        run_agent.assert_not_called()
 
     def test_continue_route_returns_only_product_completion(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -360,6 +360,61 @@ class WorkbenchStore:
                 return None
             return {"username": row["username"], "role": row["role"]}
 
+    def accept_invitation(self, token, username, password):
+        """Validate and create an invited account in the token-consumption transaction."""
+        normalized_username = validate_username(username)
+        validated_password = validate_password(password)
+        hashed = hash_password(validated_password)
+        token_hash = self._token_hash(token)
+        now = utc_iso()
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            invitation = conn.execute(
+                """
+                SELECT id, username, role
+                FROM invitations
+                WHERE token_hash = ?
+                  AND consumed_at IS NULL
+                  AND expires_at > ?
+                  AND lower(username) = lower(?)
+                """,
+                (token_hash, now, normalized_username),
+            ).fetchone()
+            if not invitation:
+                return None
+            existing = conn.execute(
+                "SELECT id FROM users WHERE lower(username) = lower(?)",
+                (normalized_username,),
+            ).fetchone()
+            if existing:
+                raise ValueError("Username is already in use.")
+            cursor = conn.execute(
+                """
+                INSERT INTO users (
+                    username, password_salt, password_hash, password_iterations, role, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    invitation["username"],
+                    hashed["salt"],
+                    hashed["hash"],
+                    hashed["iterations"],
+                    invitation["role"],
+                    now,
+                ),
+            )
+            consumed = conn.execute(
+                "UPDATE invitations SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL",
+                (now, invitation["id"]),
+            )
+            if consumed.rowcount != 1:
+                raise RuntimeError("Invitation consumption lost its transaction lock.")
+            return {
+                "id": cursor.lastrowid,
+                "username": invitation["username"],
+                "role": invitation["role"],
+            }
+
     def issue_recovery_token(self, actor_id, user_id, expires_in_hours=24):
         self._require_admin(actor_id)
         target = self.get_user(user_id)
@@ -408,6 +463,53 @@ class WorkbenchStore:
             if updated.rowcount != 1:
                 return None
             return {"user_id": row["user_id"], "username": row["username"]}
+
+    def recover_password(self, token, new_password):
+        """Validate and rotate a password atomically with one-time token consumption."""
+        validated_password = validate_password(new_password)
+        hashed = hash_password(validated_password)
+        token_hash = self._token_hash(token)
+        now = utc_iso()
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            target = conn.execute(
+                """
+                SELECT recovery_tokens.id, recovery_tokens.user_id, users.username, users.role
+                FROM recovery_tokens
+                JOIN users ON users.id = recovery_tokens.user_id
+                WHERE recovery_tokens.token_hash = ?
+                  AND recovery_tokens.consumed_at IS NULL
+                  AND recovery_tokens.expires_at > ?
+                """,
+                (token_hash, now),
+            ).fetchone()
+            if not target:
+                return None
+            conn.execute(
+                """
+                UPDATE users
+                SET password_salt = ?, password_hash = ?, password_iterations = ?
+                WHERE id = ?
+                """,
+                (
+                    hashed["salt"],
+                    hashed["hash"],
+                    hashed["iterations"],
+                    target["user_id"],
+                ),
+            )
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (target["user_id"],))
+            consumed = conn.execute(
+                "UPDATE recovery_tokens SET consumed_at = ? WHERE id = ? AND consumed_at IS NULL",
+                (now, target["id"]),
+            )
+            if consumed.rowcount != 1:
+                raise RuntimeError("Recovery-token consumption lost its transaction lock.")
+            return {
+                "user_id": target["user_id"],
+                "username": target["username"],
+                "role": target["role"],
+            }
 
     def reset_user_password(self, actor_id, user_id, new_password):
         self._require_admin(actor_id)

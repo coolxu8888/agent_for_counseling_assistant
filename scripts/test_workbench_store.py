@@ -85,6 +85,26 @@ class WorkbenchStoreTest(unittest.TestCase):
         self.assertIsNone(replay)
         self.assertIsNone(wrong_user)
 
+    def test_accept_invitation_validates_before_atomic_consumption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.make_store(tmp)
+            admin = store.create_user("operator", "operator-pass-123", role="admin")
+            invitation = store.create_invitation(admin["id"], "pilot.user", expires_in_hours=24)
+
+            with self.assertRaisesRegex(ValueError, "at least"):
+                store.accept_invitation(
+                    invitation["invite_token"], "pilot.user", "short"
+                )
+            created = store.accept_invitation(
+                invitation["invite_token"], "pilot.user", "safe-pass-123"
+            )
+            replay = store.accept_invitation(
+                invitation["invite_token"], "pilot.user", "another-pass-456"
+            )
+
+        self.assertEqual(created["username"], "pilot.user")
+        self.assertIsNone(replay)
+
     def test_recovery_token_is_single_use_and_returns_target_user(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = self.make_store(tmp)
@@ -98,6 +118,30 @@ class WorkbenchStoreTest(unittest.TestCase):
         self.assertEqual(exchanged["user_id"], target["id"])
         self.assertEqual(exchanged["username"], "pilot.user")
         self.assertIsNone(replay)
+
+    def test_recover_password_validates_before_atomic_consumption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.make_store(tmp)
+            admin = store.create_user("operator", "operator-pass-123", role="admin")
+            target = store.create_user("pilot.user", "safe-pass-123")
+            recovery = store.issue_recovery_token(admin["id"], target["id"], expires_in_hours=1)
+
+            with self.assertRaisesRegex(ValueError, "at least"):
+                store.recover_password(recovery["recovery_token"], "short")
+            recovered = store.recover_password(
+                recovery["recovery_token"], "safer-pass-456"
+            )
+            replay = store.recover_password(
+                recovery["recovery_token"], "another-pass-789"
+            )
+
+            old_auth = store.authenticate("pilot.user", "safe-pass-123")
+            new_auth = store.authenticate("pilot.user", "safer-pass-456")
+
+        self.assertEqual(recovered["username"], "pilot.user")
+        self.assertIsNone(replay)
+        self.assertIsNone(old_auth)
+        self.assertIsNotNone(new_auth)
 
     def test_list_users_exposes_only_public_account_fields(self):
         with tempfile.TemporaryDirectory() as tmp:

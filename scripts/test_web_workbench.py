@@ -753,7 +753,7 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertEqual(payload["w1_summary_brief"]["main_distress"], "Sleep worsened after the breakup.")
         self.assertIn("passive disappearance language", payload["w1_summary_brief"]["risk_highlight"].lower())
 
-    def test_handle_run_returns_route_explanation_summary_for_auto_route(self):
+    def test_handle_run_keeps_product_route_notice_but_hides_route_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "agent-runs" / "run-1"
             run_dir.mkdir(parents=True)
@@ -771,9 +771,11 @@ class WebWorkbenchTest(unittest.TestCase):
 
         payload = json.loads(body.decode("utf-8"))
         self.assertEqual(status, 200)
-        self.assertIn("routing_reasons_summary", payload)
-        self.assertIn("W1", payload["routing_reasons_summary"])
-        self.assertIn("W3", payload["routing_reasons_summary"])
+        self.assertIn("route_notice", payload)
+        self.assertNotIn("routing_reasons_summary", payload)
+        self.assertNotIn("routing_reasons", payload)
+        self.assertNotIn("routing_scores", payload)
+        self.assertNotIn("routing_candidates", payload)
 
     def test_handle_run_returns_w3_birp_brief_for_product_ui(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -931,7 +933,10 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertTrue(fake_run.call_args.kwargs["structured"])
         self.assertEqual(payload["docx"]["status"], "PASS")
         self.assertEqual(payload["docx"]["filename"], "output.docx")
-        self.assertIn("/files/", payload["docx"]["download_url"])
+        self.assertEqual(
+            payload["docx"]["download_url"],
+            "/api/runs/run-1/artifacts/docx",
+        )
 
     def test_handle_login_sets_session_cookie(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1388,10 +1393,11 @@ class WebWorkbenchTest(unittest.TestCase):
                         case_id=case_record["id"],
                         source_action="workflow.run",
                     )
-                    status, _headers, body = web_workbench.handle_cases(
-                        user,
-                        {"action": "detail", "case_id": case_record["id"]},
-                    )
+                    with patch.object(web_workbench, "RUN_ROOT", run_root):
+                        status, _headers, body = web_workbench.handle_cases(
+                            user,
+                            {"action": "detail", "case_id": case_record["id"]},
+                        )
 
         payload = json.loads(body.decode("utf-8"))
         self.assertEqual(status, 200)
@@ -1400,8 +1406,15 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertEqual(payload["audit_logs"][0]["action"], "workflow.run")
         self.assertEqual(payload["recent_runs"][0]["action"], "template.draft")
         self.assertEqual(payload["recent_runs"][1]["details"]["workflow"], "W2")
+        self.assertEqual(payload["recent_runs"][0]["details"]["run_id"], "run-1")
+        self.assertEqual(payload["recent_runs"][1]["details"]["run_id"], "run-1")
         self.assertEqual(payload["run_artifacts"][0]["workflow"], "W2")
-        self.assertIn("clean_output.md", payload["run_artifacts"][0]["available_files"])
+        self.assertEqual(payload["run_artifacts"][0]["run_id"], "run-1")
+        serialized = json.dumps(payload, ensure_ascii=False)
+        self.assertNotIn("run_dir", serialized)
+        self.assertNotIn("output_path", serialized)
+        self.assertNotIn("report_path", serialized)
+        self.assertNotIn(r"C:\runs", serialized)
 
     def test_handle_cases_detail_rejects_unknown_case(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2173,7 +2186,8 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertEqual(payload["workflow"], "W1")
         self.assertEqual(payload["clean_output"], "clean answer")
         self.assertEqual(payload["structured_output"], {"workflow": "W1"})
-        self.assertEqual(payload["structured_check"], {"status": "PASS"})
+        self.assertNotIn("structured_check", payload)
+        self.assertNotIn("safety_check", payload)
         self.assertIn("机构留档", fake_run.call_args.kwargs["inline_input"])
 
     def test_handle_run_rejects_unknown_workflow(self):
@@ -2284,6 +2298,43 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertEqual(payload["status"], "success")
         self.assertTrue(payload["output_path"].endswith("filled_template.docx"))
         self.assertEqual(payload["report"]["status"], "PASS")
+
+    def test_handle_fill_template_accepts_owned_run_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_dir = run_root / "run-fill-id"
+            run_dir.mkdir(parents=True)
+            (run_dir / "structured_output.json").write_text(
+                '{"workflow":"W3"}', encoding="utf-8"
+            )
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            store.register_run_artifact(user["id"], str(run_dir), workflow="W3")
+            upload = store.store_upload(
+                user["id"], "template.docx", "ZG9jeA=="
+            )
+
+            def fake_fill(_template, _structured, output_path, report_path):
+                Path(output_path).write_bytes(b"filled")
+                Path(report_path).write_text('{"status":"PASS"}', encoding="utf-8")
+                return {"status": "PASS"}
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "fill_docx_template", side_effect=fake_fill):
+                        status, _headers, body = web_workbench.handle_fill_template(
+                            {
+                                "run_id": run_dir.name,
+                                "template_ref": f"upload:{upload['id']}",
+                                "user_id": user["id"],
+                            }
+                        )
+
+        payload = json.loads(body.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["run_id"], run_dir.name)
+
 
     def test_handle_fill_template_can_enable_llm_mapping(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2404,6 +2455,56 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertTrue(payload["output_path"].endswith("filled_template.docx"))
         self.assertTrue(payload["draft_path"].endswith("template_draft.json"))
         self.assertEqual(payload["report"]["existing_content_policy"], "merge")
+
+    def test_handle_draft_template_accepts_owned_run_id(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_dir = run_root / "run-draft-id"
+            run_dir.mkdir(parents=True)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            case_record = store.create_case(user["id"], "Template case")
+            store.register_run_artifact(
+                user["id"], str(run_dir), workflow="W3", case_id=case_record["id"]
+            )
+            upload = store.store_upload(
+                user["id"], "template.docx", "ZG9jeA==", case_id=case_record["id"]
+            )
+
+            def fake_fill(
+                _template,
+                _raw_input,
+                output_path,
+                report_path,
+                draft_path,
+                **_kwargs,
+            ):
+                Path(output_path).write_bytes(b"filled")
+                Path(report_path).write_text('{"status":"PASS"}', encoding="utf-8")
+                Path(draft_path).write_text('{"drafts":[]}', encoding="utf-8")
+                return {"status": "PASS"}
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(
+                        web_workbench, "fill_docx_template_from_raw", side_effect=fake_fill
+                    ):
+                        status, _headers, body = web_workbench.handle_draft_template(
+                            {
+                                "run_id": run_dir.name,
+                                "template_ref": f"upload:{upload['id']}",
+                                "raw_input": "脱敏材料",
+                                "user_id": user["id"],
+                            }
+                        )
+
+            updated_record = store.get_run_artifact(user["id"], str(run_dir))
+
+        payload = json.loads(body.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["run_id"], run_dir.name)
+        self.assertEqual(updated_record["case_id"], case_record["id"])
 
     def test_handle_draft_template_rejects_run_dir_outside_run_root(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2577,7 +2678,7 @@ class WebWorkbenchTest(unittest.TestCase):
                 with patch.object(web_workbench, "RUN_ROOT", run_root):
                     status, _headers, body = web_workbench.handle_runs(
                         user,
-                        {"action": "detail", "run_dir": str(run_dir)},
+                        {"action": "detail", "run_id": run_dir.name},
                     )
 
         payload = json.loads(body.decode("utf-8"))
@@ -2585,7 +2686,14 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertEqual(payload["status"], "success")
         self.assertEqual(payload["workflow"], "W3")
         self.assertEqual(payload["clean_output"], "saved output")
-        self.assertEqual(payload["available_files"]["docx"], str((run_dir / "output.docx").resolve()))
+        self.assertEqual(payload["run_id"], run_dir.name)
+        self.assertEqual(payload["available_files"], ["output.docx"])
+        self.assertEqual(
+            payload["download_files"]["docx"],
+            "/api/runs/run-1/artifacts/docx",
+        )
+        self.assertNotIn("run_dir", payload)
+        self.assertNotIn(str(run_dir), json.dumps(payload))
 
     def test_handle_runs_detail_rejects_unregistered_run(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2603,7 +2711,7 @@ class WebWorkbenchTest(unittest.TestCase):
                 with patch.object(web_workbench, "RUN_ROOT", run_root):
                     status, _headers, body = web_workbench.handle_runs(
                         user,
-                        {"action": "detail", "run_dir": str(run_dir)},
+                        {"action": "detail", "run_id": run_dir.name},
                     )
 
         payload = json.loads(body.decode("utf-8"))
@@ -2708,6 +2816,69 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertIsNotNone(new_auth)
         self.assertEqual(replay_status, 403)
         self.assertIn("invalid", json.loads(replay_body.decode("utf-8"))["message"].lower())
+
+    def test_signup_validation_failure_does_not_consume_invitation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = WorkbenchStore(Path(tmp) / "workbench.sqlite3", Path(tmp) / "uploads")
+            admin = store.create_user("operator", "operator-pass-123", role="admin")
+            invitation = store.create_invitation(admin["id"], "pilot.user")
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_LOG_PATH", Path(tmp) / "run-log.jsonl"):
+                    with patch.dict("os.environ", {}, clear=True):
+                        invalid_status, _headers, _body = web_workbench.handle_signup(
+                            {
+                                "username": "pilot.user",
+                                "password": "short",
+                                "password_confirm": "short",
+                                "invite_token": invitation["invite_token"],
+                            }
+                        )
+                        valid_status, _headers, _body = web_workbench.handle_signup(
+                            {
+                                "username": "pilot.user",
+                                "password": "safe-pass-123",
+                                "password_confirm": "safe-pass-123",
+                                "invite_token": invitation["invite_token"],
+                            }
+                        )
+                        replay_status, _headers, _body = web_workbench.handle_signup(
+                            {
+                                "username": "pilot.user",
+                                "password": "safe-pass-123",
+                                "password_confirm": "safe-pass-123",
+                                "invite_token": invitation["invite_token"],
+                            }
+                        )
+
+        self.assertEqual(invalid_status, 400)
+        self.assertEqual(valid_status, 200)
+        self.assertEqual(replay_status, 403)
+
+    def test_recovery_validation_failure_does_not_consume_token(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = WorkbenchStore(Path(tmp) / "workbench.sqlite3", Path(tmp) / "uploads")
+            admin = store.create_user("operator", "operator-pass-123", role="admin")
+            target = store.create_user("pilot.user", "safe-pass-123")
+            recovery = store.issue_recovery_token(admin["id"], target["id"])
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_LOG_PATH", Path(tmp) / "run-log.jsonl"):
+                    invalid_status, _headers, _body = web_workbench.handle_recover(
+                        {
+                            "recovery_token": recovery["recovery_token"],
+                            "new_password": "short",
+                            "new_password_confirm": "short",
+                        }
+                    )
+                    valid_status, _headers, _body = web_workbench.handle_recover(
+                        {
+                            "recovery_token": recovery["recovery_token"],
+                            "new_password": "safer-pass-456",
+                            "new_password_confirm": "safer-pass-456",
+                        }
+                    )
+
+        self.assertEqual(invalid_status, 400)
+        self.assertEqual(valid_status, 200)
 
     def test_run_rejects_case_from_another_account_before_model_call(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2848,8 +3019,8 @@ class WebWorkbenchTest(unittest.TestCase):
             store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
             owner = store.authenticate("demo", "demo123")["user"]
             admin = store.create_user("operator", "operator-pass-123", role="admin")
-            case_record = store.create_case(owner["id"], "Case A-001")
-            store.register_run_artifact(owner["id"], str(run_dir), workflow="W3", case_id=case_record["id"])
+            case_record = store.create_case(admin["id"], "Case A-001")
+            store.register_run_artifact(admin["id"], str(run_dir), workflow="W3", case_id=case_record["id"])
 
             with patch.object(web_workbench, "STORE", store):
                 with patch.object(web_workbench, "RUN_ROOT", run_root):
@@ -2867,8 +3038,36 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertEqual(payload["records"][0]["input_tokens"], 12)
         self.assertEqual(payload["records"][0]["output_tokens"], 3)
         self.assertEqual(payload["records"][0]["total_tokens"], 15)
+        self.assertEqual(
+            set(payload["totals"]),
+            {"input_tokens", "output_tokens", "total_tokens", "run_count"},
+        )
         self.assertNotIn("api_key", json.dumps(payload))
         self.assertNotIn(str(run_dir), json.dumps(payload))
+
+    def test_handle_case_usage_rejects_foreign_case_for_admin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_dir = run_root / "foreign-run"
+            run_dir.mkdir(parents=True)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            owner = store.authenticate("demo", "demo123")["user"]
+            admin = store.create_user("operator", "operator-pass-123", role="admin")
+            foreign_case = store.create_case(owner["id"], "Foreign case")
+            store.register_run_artifact(
+                owner["id"], str(run_dir), workflow="W3", case_id=foreign_case["id"]
+            )
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    status, _headers, body = web_workbench.handle_case_usage(
+                        {"id": admin["id"], "username": admin["username"], "role": "admin"},
+                        foreign_case["id"],
+                    )
+
+        self.assertEqual(status, 404)
+        self.assertEqual(json.loads(body.decode("utf-8"))["message"], "Case not found.")
 
     def test_handle_case_usage_export_csv_has_fixed_safe_columns(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2892,8 +3091,8 @@ class WebWorkbenchTest(unittest.TestCase):
             store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
             owner = store.authenticate("demo", "demo123")["user"]
             admin = store.create_user("operator", "operator-pass-123", role="admin")
-            case_record = store.create_case(owner["id"], "Case A-002")
-            store.register_run_artifact(owner["id"], str(run_dir), workflow="W2", case_id=case_record["id"])
+            case_record = store.create_case(admin["id"], "Case A-002")
+            store.register_run_artifact(admin["id"], str(run_dir), workflow="W2", case_id=case_record["id"])
 
             with patch.object(web_workbench, "STORE", store):
                 with patch.object(web_workbench, "RUN_ROOT", run_root):
@@ -2940,6 +3139,54 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertNotIn("usage", serialized.lower())
         self.assertNotIn("deepseek-private", serialized)
         self.assertNotIn("selected_rag_chunks", serialized)
+        self.assertNotIn("run_dir", payload)
+        self.assertNotIn(str(run_dir), serialized)
+
+    def test_product_run_payload_is_an_explicit_allowlist_with_safe_download(self):
+        payload = web_workbench.product_run_payload(
+            {
+                "status": "success",
+                "workflow": "W3",
+                "run_id": "run-safe-1",
+                "clean_output": "safe answer",
+                "structured_output": {"workflow": "W3"},
+                "run_dir": r"C:\private\agent-runs\run-safe-1",
+                "raw_output": "provider raw text",
+                "metadata": {"provider": "deepseek", "api_key": "secret"},
+                "routing_scores": {"W3": 99},
+                "routing_reasons": ["private pattern"],
+                "checks": {"private": True},
+                "docx": {
+                    "status": "PASS",
+                    "path": r"C:\private\agent-runs\run-safe-1\output.docx",
+                    "filename": "output.docx",
+                    "download_url": "/files/private-path",
+                    "check": {"status": "PASS", "private": True},
+                },
+            }
+        )
+
+        serialized = json.dumps(payload, ensure_ascii=False)
+        self.assertEqual(payload["clean_output"], "safe answer")
+        self.assertEqual(
+            payload["docx"],
+            {
+                "status": "PASS",
+                "filename": "output.docx",
+                "download_url": "/api/runs/run-safe-1/artifacts/docx",
+            },
+        )
+        for forbidden in (
+            "run_dir",
+            "raw_output",
+            "metadata",
+            "routing_scores",
+            "routing_reasons",
+            "checks",
+            "C:\\private",
+            "/files/",
+        ):
+            self.assertNotIn(forbidden, serialized)
 
     def test_document_http_save_get_regenerate_download_and_ownership(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -3249,7 +3496,7 @@ class WebWorkbenchTest(unittest.TestCase):
                                 )
                             list_status, _headers, list_body = web_workbench.handle_runs(user)
                             detail_status, _headers, detail_body = web_workbench.handle_runs(
-                                user, {"action": "detail", "run_dir": str(run_dir)}
+                                user, {"action": "detail", "run_id": run_dir.name}
                             )
 
             run_payload = json.loads(run_body.decode("utf-8"))
@@ -3267,6 +3514,36 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertEqual(detail_payload["run_id"], run_dir.name)
         self.assertEqual(current_document["document_id"], run_dir.name)
         self.assertEqual(current_document["revision"], 1)
+        self.assertNotIn("run_dir", run_payload)
+        self.assertNotIn("run_dir", list_payload["runs"][0])
+        self.assertNotIn("run_dir", detail_payload)
+
+    def test_web_run_artifact_download_uses_opaque_run_id_and_owner_scope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_dir = run_root / "run-download-1"
+            run_dir.mkdir(parents=True)
+            (run_dir / "output.docx").write_bytes(b"safe-docx")
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            owner = store.authenticate("demo", "demo123")["user"]
+            other = store.create_user("other.user", "safe-pass-123")
+            store.register_run_artifact(owner["id"], str(run_dir), workflow="W3")
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    status, headers, body = web_workbench.handle_run_artifact_download(
+                        owner, run_dir.name, "docx"
+                    )
+                    foreign_status, _headers, foreign_body = web_workbench.handle_run_artifact_download(
+                        other, run_dir.name, "docx"
+                    )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(body, b"safe-docx")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(foreign_status, 404)
+        self.assertNotIn(str(run_dir), foreign_body.decode("utf-8"))
 
     def test_case_delete_waits_for_inflight_document_save(self):
         save_started = threading.Event()

@@ -1663,14 +1663,53 @@ def available_run_files(run_dir):
     return files
 
 
+WEB_DOWNLOAD_ARTIFACT_KEYS = ("docx", "filled_template")
+
+
+def _web_run_id(value):
+    run_id = str(value or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", run_id):
+        return ""
+    return run_id
+
+
+def find_web_run_record(user_id, run_id):
+    run_id = _web_run_id(run_id)
+    if not run_id:
+        return None
+    for record in STORE.list_run_artifacts(user_id, limit=1000):
+        run_dir = Path(str(record.get("run_dir") or "")).resolve()
+        if run_dir.name == run_id and is_relative_to(run_dir, RUN_ROOT):
+            return record
+    return None
+
+
+def visible_run_downloads(run_dir, run_id):
+    run_dir = Path(run_dir).resolve()
+    run_id = _web_run_id(run_id)
+    if not run_id:
+        return {}, []
+    downloads = {}
+    filenames = []
+    for key in WEB_DOWNLOAD_ARTIFACT_KEYS:
+        filename = RUN_ARTIFACT_FILE_NAMES[key]
+        if (run_dir / filename).is_file():
+            filenames.append(filename)
+            downloads[key] = f"/api/runs/{quote(run_id, safe='')}/artifacts/{key}"
+    return downloads, filenames
+
+
 def summarize_run_artifact(record):
     run_dir = Path(record["run_dir"]).resolve()
-    summary = dict(record)
-    summary["run_name"] = run_dir.name
-    summary["run_id"] = run_dir.name
-    summary["available_files"] = sorted(path.name for path in run_dir.iterdir() if path.is_file()) if run_dir.is_dir() else []
-    summary["download_files"] = available_run_files(run_dir) if run_dir.is_dir() else {}
-    return summary
+    downloads, filenames = visible_run_downloads(run_dir, run_dir.name)
+    return {
+        "run_id": run_dir.name,
+        "case_id": record.get("case_id"),
+        "workflow": str(record.get("workflow") or ""),
+        "created_at": record.get("created_at"),
+        "available_files": filenames,
+        "download_files": downloads,
+    }
 
 
 def load_saved_run_payload(run_record):
@@ -1688,22 +1727,58 @@ def load_saved_run_payload(run_record):
 
 
 def product_run_payload(payload):
-    """Remove backend diagnostics before a regular Web response is serialized."""
-    result = dict(payload or {})
-    metadata = result.get("metadata")
-    if isinstance(metadata, dict):
-        allowed = {
-            "status",
-            "workflow",
-            "workflow_name",
-            "structured",
-            "w1_mode",
-            "safety_status",
-            "rubric_status",
-            "structured_status",
-            "docx_status",
+    """Serialize only the fields intentionally exposed by the regular Web product."""
+    source = payload if isinstance(payload, dict) else {}
+    allowed_fields = (
+        "status",
+        "workflow",
+        "run_id",
+        "case_id",
+        "clean_output",
+        "structured_output",
+        "detected_workflow",
+        "requested_workflow",
+        "route_status",
+        "route_notice",
+        "w1_mode",
+        "workflow_mode",
+        "workflow_mode_label",
+        "workflow_mode_notice",
+        "w1_summary_brief",
+        "w3_record_brief",
+        "created_at",
+    )
+    result = {key: source[key] for key in allowed_fields if key in source}
+
+    run_id = _web_run_id(source.get("run_id"))
+    if run_id:
+        result["run_id"] = run_id
+    else:
+        result.pop("run_id", None)
+    docx = source.get("docx") if isinstance(source.get("docx"), dict) else {}
+    filename = str(docx.get("filename") or "").strip()
+    if filename != RUN_ARTIFACT_FILE_NAMES["docx"]:
+        filename = None
+    result["docx"] = {
+        "status": str(docx.get("status") or "skipped"),
+        "filename": filename,
+        "download_url": (
+            f"/api/runs/{quote(run_id, safe='')}/artifacts/docx"
+            if run_id and filename
+            else None
+        ),
+    }
+
+    internal_files = source.get("available_files")
+    if isinstance(internal_files, dict):
+        keys = set(internal_files)
+        visible_keys = [key for key in WEB_DOWNLOAD_ARTIFACT_KEYS if key in keys]
+        result["available_files"] = [RUN_ARTIFACT_FILE_NAMES[key] for key in visible_keys]
+        result["download_files"] = {
+            key: f"/api/runs/{quote(run_id, safe='')}/artifacts/{key}"
+            for key in visible_keys
+            if run_id
         }
-        result["metadata"] = {key: metadata[key] for key in allowed if key in metadata}
     return result
 
 
@@ -1798,6 +1873,7 @@ def handle_api_run(payload):
                     pass
         response_payload = load_run_payload(result)
         response_payload["run_id"] = Path(result.run_dir).resolve().name
+        response_payload["case_id"] = resolved_case_id
         response_payload["detected_workflow"] = workflow
         response_payload["requested_workflow"] = requested_workflow
         response_payload["routing_reasons"] = route_details.get("reasons", [])
@@ -1854,8 +1930,22 @@ def handle_render_docx(payload):
 
 
 def handle_fill_template(payload):
+    requested_run_id = _web_run_id(payload.get("run_id"))
+    if payload.get("run_id") and not requested_run_id:
+        return error_response(404, "Run not found.")
     try:
-        run_dir, structured_path = require_run_file(payload.get("run_dir"), "structured_output.json")
+        if requested_run_id:
+            user_id = int(payload["user_id"]) if payload.get("user_id") else None
+            run_record = find_web_run_record(user_id, requested_run_id) if user_id else None
+            if not run_record:
+                return error_response(404, "Run not found.")
+            run_dir, structured_path = require_run_file(
+                run_record["run_dir"], "structured_output.json"
+            )
+        else:
+            run_dir, structured_path = require_run_file(
+                payload.get("run_dir"), "structured_output.json"
+            )
         require_run_dir_access(payload.get("user_id"), run_dir)
         template_path = resolve_template_path(
             payload.get("template_path"),
@@ -1880,6 +1970,7 @@ def handle_fill_template(payload):
         return json_response(
             {
                 "status": status,
+                "run_id": run_dir.name,
                 "output_path": path_for_ui(output_path) if output_path.exists() else None,
                 "report_path": path_for_ui(report_path),
                 "mapping_path": path_for_ui(mapping_path) if payload.get("llm_map") and mapping_path.exists() else None,
@@ -1961,7 +2052,27 @@ def handle_draft_template(payload):
             template_ref=payload.get("template_ref"),
         )
 
-        run_dir = optional_run_dir(payload.get("run_dir"), workflow_id="TEMPLATE", user_id=user_id)
+        requested_run_id = _web_run_id(payload.get("run_id"))
+        existing_record = None
+        if payload.get("run_id") and not requested_run_id:
+            return error_response(404, "Run not found.")
+        if requested_run_id:
+            existing_record = (
+                find_web_run_record(user_id, requested_run_id) if user_id else None
+            )
+            if not existing_record:
+                return error_response(404, "Run not found.")
+            run_dir = Path(existing_record["run_dir"]).resolve()
+            require_run_dir_access(user_id, run_dir)
+            existing_case_id = existing_record.get("case_id")
+            if resolved_case_id is None:
+                resolved_case_id = existing_case_id
+            elif existing_case_id not in (None, resolved_case_id):
+                return error_response(400, "case_id does not match the selected run.")
+        else:
+            run_dir = optional_run_dir(
+                payload.get("run_dir"), workflow_id="TEMPLATE", user_id=user_id
+            )
         output_path = run_dir / "filled_template.docx"
         draft_path = run_dir / "template_draft.json"
         report_path = run_dir / "template_fill_report.json"
@@ -1979,9 +2090,9 @@ def handle_draft_template(payload):
             STORE.register_run_artifact(
                 user_id,
                 path_for_ui(run_dir),
-                workflow="TEMPLATE",
+                workflow=(existing_record or {}).get("workflow") or "TEMPLATE",
                 case_id=resolved_case_id,
-                source_action="template.draft",
+                source_action=(existing_record or {}).get("source_action") or "template.draft",
             )
             STORE.audit(
                 user_id,
@@ -2005,6 +2116,7 @@ def handle_draft_template(payload):
         return json_response(
             {
                 "status": status,
+                "run_id": run_dir.name,
                 "run_dir": path_for_ui(run_dir),
                 "output_path": path_for_ui(output_path) if output_path.exists() else None,
                 "draft_path": path_for_ui(draft_path) if draft_path.exists() else None,
@@ -2206,8 +2318,17 @@ def handle_mobile_run(user, payload):
             str(result.get("message") or "Agent run failed."),
         )
 
-    run_dir = Path(str(result.get("run_dir") or ""))
-    safe_payload = mobile_safe_run_payload(result, case_id=case_id, run_id=run_dir.name)
+    run_id = _web_run_id(result.get("run_id"))
+    record = find_mobile_run_record(user["id"], run_id)
+    if not record:
+        return mobile_error_response(404, "run_not_found", "Run not found.")
+    try:
+        internal_result = load_saved_run_payload(record)
+    except (FileNotFoundError, PermissionError, ValueError):
+        return mobile_error_response(404, "run_not_found", "Run not found.")
+    for key in ("detected_workflow", "route_status", "route_notice"):
+        internal_result[key] = result.get(key)
+    safe_payload = mobile_safe_run_payload(internal_result, case_id=case_id, run_id=run_id)
     return mobile_json_response(safe_payload)
 
 
@@ -2321,14 +2442,17 @@ def is_admin_user(user):
 
 
 def _admin_target_user(payload):
-    target_id = payload.get("user_id")
-    if target_id not in (None, ""):
+    username = str(payload.get("username") or "").strip()
+    target_id = payload.get("target_user_id")
+    if username:
+        target = STORE.get_user_by_username(username)
+    elif target_id not in (None, ""):
         try:
             target = STORE.get_user(int(target_id))
         except (TypeError, ValueError):
             target = None
     else:
-        target = STORE.get_user_by_username(str(payload.get("username") or "").strip())
+        target = None
     if not target:
         raise ValueError("User not found.")
     return target
@@ -2399,10 +2523,9 @@ def handle_recover(payload, handler=None):
     if new_password != password_confirm:
         return error_response(400, "New password confirmation does not match.")
     try:
-        target = STORE.consume_recovery_token(token)
+        target = STORE.recover_password(token, new_password)
         if not target:
             return error_response(403, "Recovery token is invalid or expired.")
-        STORE.set_user_password(target["user_id"], new_password)
     except ValueError as exc:
         return error_response(400, str(exc))
     auth = STORE.authenticate(target["username"], new_password)
@@ -2950,20 +3073,26 @@ def build_case_usage_payload(user, case_id):
         resolved_case_id = int(case_id)
     except (TypeError, ValueError):
         return None, error_response(400, "case_id must be an integer.")
-    case_record = STORE.get_case_by_id(resolved_case_id)
+    case_record = STORE.get_case(user["id"], resolved_case_id)
     if not case_record:
         return None, error_response(404, "Case not found.")
     records = []
-    for record in STORE.list_run_artifacts_for_case(resolved_case_id, limit=500):
+    for record in STORE.list_run_artifacts(
+        user["id"], case_id=resolved_case_id, limit=500
+    ):
         run_dir = Path(str(record.get("run_dir") or "")).resolve()
         if not run_dir.is_dir() or not is_relative_to(run_dir, RUN_ROOT):
             continue
         records.append(_usage_export_record(record))
-    totals = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0, "run_count": len(records), "usage_run_count": 0}
+    totals = {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+        "run_count": len(records),
+    }
     for record in records:
         if record["usage_status"] != "available":
             continue
-        totals["usage_run_count"] += 1
         totals["input_tokens"] += record["input_tokens"]
         totals["output_tokens"] += record["output_tokens"]
         totals["total_tokens"] += record["total_tokens"]
@@ -3015,26 +3144,28 @@ def handle_signup(payload, handler=None):
     password_confirm = str(payload.get("password_confirm") or "")
     if password != password_confirm:
         return error_response(400, "Password confirmation does not match.")
-    if username and STORE.get_user_by_username(username):
-        return error_response(400, "Username already exists.")
-
     invite_code = str(os.environ.get("WORKBENCH_SIGNUP_INVITE_CODE", "")).strip()
     provided_invite = str(payload.get("invite_code") or "").strip()
     invite_token = str(payload.get("invite_token") or "").strip()
     invitation = None
+    created_user = None
     if invite_token:
-        invitation = STORE.consume_invitation(invite_token, str(payload.get("username") or "").strip())
-        if not invitation:
+        try:
+            created_user = STORE.accept_invitation(invite_token, username, password)
+        except ValueError as exc:
+            return error_response(400, str(exc))
+        if not created_user:
             return error_response(403, "Invite is invalid or expired.")
     elif not config["signup_enabled"]:
         return error_response(403, "Account creation is disabled for this deployment.")
     elif invite_code and provided_invite != invite_code:
         return error_response(403, "Invite code is invalid.")
 
-    try:
-        created_user = STORE.create_user(username, password, role=(invitation or {}).get("role", "counselor"))
-    except ValueError as exc:
-        return error_response(400, str(exc))
+    if created_user is None:
+        try:
+            created_user = STORE.create_user(username, password, role="counselor")
+        except ValueError as exc:
+            return error_response(400, str(exc))
 
     auth = STORE.authenticate(created_user["username"], password)
     if not auth:
@@ -3131,6 +3262,62 @@ def list_recent_runs(user_id, case_id=None, limit=12):
 
     entries.sort(key=lambda item: item.get("timestamp", ""), reverse=True)
     return entries[:limit]
+
+
+def _activity_run_id(details):
+    if not isinstance(details, dict):
+        return ""
+    for key, is_file in (("run_dir", False), ("output_path", True)):
+        value = str(details.get(key) or "").strip().replace("\\", "/").rstrip("/")
+        if not value:
+            continue
+        parts = [part for part in value.split("/") if part]
+        if is_file and parts:
+            parts.pop()
+        if parts:
+            return _web_run_id(parts[-1])
+    return ""
+
+
+def product_recent_activity(user_id, entries):
+    """Return case activity without local paths, routing diagnostics, or raw logs."""
+    safe_entries = []
+    allowed_detail_fields = {
+        "workflow",
+        "status",
+        "title",
+        "client_code",
+        "original_name",
+        "size_bytes",
+        "content_type",
+        "file_count",
+    }
+    for entry in entries or []:
+        details = entry.get("details") if isinstance(entry, dict) else {}
+        details = details if isinstance(details, dict) else {}
+        safe_details = {
+            key: details[key] for key in allowed_detail_fields if key in details
+        }
+        run_id = _activity_run_id(details)
+        record = find_web_run_record(user_id, run_id) if run_id else None
+        if record:
+            summary = summarize_run_artifact(record)
+            safe_details.update(
+                {
+                    "run_id": summary["run_id"],
+                    "available_files": summary["available_files"],
+                    "download_files": summary["download_files"],
+                }
+            )
+        safe_entries.append(
+            {
+                "timestamp": entry.get("timestamp"),
+                "action": entry.get("action"),
+                "case_id": entry.get("case_id"),
+                "details": safe_details,
+            }
+        )
+    return safe_entries
 
 
 def parse_audit_log_entry(entry):
@@ -3793,17 +3980,25 @@ def handle_runs(user, payload=None):
     payload = payload or {}
     action = payload.get("action") or "list"
     if action == "detail":
-        run_dir = str(payload.get("run_dir") or "").strip()
-        if not run_dir:
-            return error_response(400, "run_dir is required.")
-        run_record = STORE.get_run_artifact(user["id"], run_dir)
+        run_id = _web_run_id(payload.get("run_id"))
+        run_record = find_web_run_record(user["id"], run_id) if run_id else None
+        if not run_record:
+            legacy_run_dir = str(payload.get("run_dir") or "").strip()
+            if legacy_run_dir:
+                run_record = STORE.get_run_artifact(user["id"], legacy_run_dir)
+                if run_record:
+                    run_id = Path(run_record["run_dir"]).resolve().name
+        if not run_id and not payload.get("run_dir"):
+            return error_response(400, "run_id is required.")
         if not run_record:
             return error_response(404, "Run not found.")
         try:
             require_run_dir_access(user["id"], Path(run_record["run_dir"]))
-            return json_response({"status": "success", **product_run_payload(load_saved_run_payload(run_record))})
+            loaded = load_saved_run_payload(run_record)
+            loaded["case_id"] = run_record.get("case_id")
+            return json_response({"status": "success", **product_run_payload(loaded)})
         except (FileNotFoundError, PermissionError, ValueError) as exc:
-            return error_response(400, str(exc))
+            return error_response(404, "Run not found.")
     case_id = payload.get("case_id")
     run_artifacts = STORE.list_run_artifacts(user["id"], case_id=int(case_id) if case_id else None)
     return json_response(
@@ -3811,6 +4006,31 @@ def handle_runs(user, payload=None):
             "status": "success",
             "runs": [summarize_run_artifact(record) for record in run_artifacts],
         }
+    )
+
+
+def handle_run_artifact_download(user, run_id, artifact_key):
+    run_id = _web_run_id(run_id)
+    record = find_web_run_record(user["id"], run_id)
+    if not record or artifact_key not in WEB_DOWNLOAD_ARTIFACT_KEYS:
+        return error_response(404, "Artifact not found.")
+    run_dir = Path(str(record.get("run_dir") or "")).resolve()
+    target = run_dir / RUN_ARTIFACT_FILE_NAMES[artifact_key]
+    try:
+        require_run_dir_access(user["id"], run_dir)
+        if not target.is_file():
+            raise FileNotFoundError(target)
+    except (FileNotFoundError, PermissionError, ValueError):
+        return error_response(404, "Artifact not found.")
+    return (
+        200,
+        {
+            "Content-Type": mimetypes.guess_type(target.name)[0] or "application/octet-stream",
+            "Content-Disposition": safe_content_disposition(target.name),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+        target.read_bytes(),
     )
 
 
@@ -3877,7 +4097,9 @@ def handle_cases(user, payload=None):
                 "case": case_record,
                 "uploads": [serialize_upload(item) for item in STORE.list_uploads(user["id"], case_id=case_id)],
                 "audit_logs": STORE.list_audit_logs(user["id"], case_id=case_id),
-                "recent_runs": list_recent_runs(user["id"], case_id=case_id),
+                "recent_runs": product_recent_activity(
+                    user["id"], list_recent_runs(user["id"], case_id=case_id)
+                ),
                 "run_artifacts": [summarize_run_artifact(record) for record in run_artifacts],
             }
         )
@@ -4112,6 +4334,20 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             user, error = require_user(self)
             run_id = query.get("run_id", [""])[0]
             send_response_tuple(self, error or handle_document_download(user, run_id))
+            return
+        run_artifact_match = re.fullmatch(
+            r"/api/runs/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/artifacts/([A-Za-z0-9_]+)",
+            path,
+        )
+        if run_artifact_match:
+            user, error = require_user(self)
+            send_response_tuple(
+                self,
+                error
+                or handle_run_artifact_download(
+                    user, run_artifact_match.group(1), run_artifact_match.group(2)
+                ),
+            )
             return
         if path == f"{MOBILE_API_PREFIX}/session":
             send_response_tuple(self, handle_mobile_session(self))

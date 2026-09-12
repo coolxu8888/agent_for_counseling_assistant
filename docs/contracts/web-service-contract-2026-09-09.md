@@ -1,6 +1,6 @@
 # Web 服务合同（C，2026-09-09）
 
-状态：C 任务首版合同；以现有 Python 单服务和现有移动 `v1` 合同为兼容基线。本文描述 A/B 可消费的服务边界，不表示所有端点已经接通。
+状态：C 服务切片已实现；以现有 Python 单服务和现有移动 `v1` 合同为兼容基线。本文描述 A/B 可消费的服务边界。
 
 ## 1. 共同约束
 
@@ -26,9 +26,10 @@
 | `POST /api/cases` | 会话 | 现有 `list/create/update/detail/export/delete` action | 个案和个案导出只属于当前账号；删除必须同时清理上传、运行目录、当前文档状态及关联索引。 |
 | `POST /api/uploads` | 会话 | `{ "case_id"? }` | 返回当前账号可见上传列表。给出其他账号 `case_id` 返回 `404`。 |
 | `POST /api/upload` | 会话 | `{ "filename", "content_base64", "content_type"?, "case_id"? }` | 上传记录和模板引用绑定当前账号；其他账号个案不得写入。 |
-| `POST /api/runs` | 会话 | `list` 或 `{ "action":"detail", "run_dir": "legacy path" }` | list 每项和 detail 顶层都返回不透明 `run_id`；旧 `run_dir`/`run_name` 字段暂保留兼容。C 先由注册记录确认所有权再读取。 |
-| `POST /api/run` | 会话 | `{ "input", "workflow":"AUTO"?, "case_id"?, "structured"?, "render_docx"?, "dry_run"?, "output_style"? }` | 返回现有产品结果和顶层 `run_id`；`case_id` 必须属于当前账号。成功且有可信 `clean_output.md` 时，服务端同时创建唯一当前文档。普通响应不显示供应商/usage 诊断。 |
-| `POST /api/render-docx`、`/api/fill-template`、`/api/inspect-template`、`/api/draft-template` | 会话 | 现有 `run_dir`/`template_ref` 字段 | 所有运行、上传模板和输出均做服务端所有权检查；拒绝跨账号或越界路径。 |
+| `POST /api/runs` | 会话 | `list` 或 `{ "action":"detail", "run_id":"opaque-id" }`；detail 暂接受旧 `run_dir` 输入回退 | list 每项返回 `run_id`、`case_id`、`workflow`、`created_at`、可见 `available_files` 和安全 `download_files`；detail 增加正文结果。响应不返回 `run_dir`、`run_name`、本地路径或诊断文件。C 先由当前账号的注册记录解析目录。 |
+| `POST /api/run` | 会话 | `{ "input", "workflow":"AUTO"?, "case_id"?, "structured"?, "render_docx"?, "dry_run"?, "output_style"? }` | 显式白名单返回 `run_id`、`case_id`、`workflow`、`clean_output`、可选 `structured_output` 和 `docx:{status,filename,download_url}` 等产品字段；`case_id` 必须属于当前账号。成功且有可信 `clean_output.md` 时，服务端同时创建唯一当前文档。普通响应不显示服务器路径、原始模型输出、路由分数、校验 JSON、供应商或 usage 诊断。 |
+| `POST /api/render-docx`、`/api/fill-template`、`/api/inspect-template`、`/api/draft-template` | 会话 | fill/draft 对既有运行优先接受 `run_id`，暂保留 `run_dir` 输入兼容；模板使用 `template_ref` | 所有运行、上传模板和输出均做服务端所有权检查；拒绝跨账号或越界路径。fill/draft 成功响应包含 `run_id`。 |
+| `GET /api/runs/<run_id>/artifacts/<docx\|filled_template>` | 会话 | 仅接受合同列出的 artifact key | 服务端按当前账号解析运行并返回文件；不存在、跨账号或非法 key 统一 `404`，URL 不含本地路径。 |
 | `GET /files/<encoded path>` | 会话 | 仅使用服务端生成的下载链接 | 只下载已注册且属于当前账号的文件；不返回未授权路径。 |
 | `POST /api/audit`、`POST /api/demo-catalog`、`POST /api/workspace` | 会话 | 现有 action | 审计、演练目录和工作区状态/备份/恢复/清理保留现有形状；备份必须含当前文档状态，不得只含旧 DOCX。 |
 
@@ -51,7 +52,7 @@
 }
 ```
 
-`POST /api/admin/users` 支持三种最小 action：
+`POST /api/admin/users` 支持最小 action；按用户名选择目标，也可用显式 `target_user_id`，会话注入的操作者 `user_id` 绝不解释为目标账号：
 
 ```json
 {"action":"create", "username":"counselor_a", "password":"至少8位"}
@@ -69,7 +70,7 @@
 {"status":"success", "invite":{"username":"counselor_b", "role":"counselor", "invite_token":"opaque-token","expires_at":"2026-09-12T10:00:00+08:00"}}
 ```
 
-邀请 token 只能用于 `/api/signup` 一次，服务端只保存 token 摘要；响应、审计和日志不记录明文 token。无效、过期、已消费、用户名不匹配的 token 统一 `403 Invite is invalid or expired.`。
+邀请 token 只能用于 `/api/signup` 一次，服务端只保存 token 摘要；响应、审计和日志不记录明文 token。用户名和密码先完成校验，账号创建与 token 消费再在同一 SQLite 写事务中完成；校验或写入失败不消费 token。无效、过期、已消费、用户名不匹配（包括用同一用户名重放）的 token 统一 `403 Invite is invalid or expired.`。
 
 ```json
 {"action":"issue_recovery", "username":"counselor_b", "expires_in_hours":24}
@@ -91,7 +92,7 @@
 {"recovery_token":"opaque-token", "new_password":"新的至少8位", "new_password_confirm":"新的至少8位"}
 ```
 
-成功返回新会话 cookie 和 `user`；token 立即失效。无效/过期/已消费 token、确认不一致或密码不合规返回 `403`/`400`。这是首期唯一的无邮箱/短信/MFA 恢复路径，不应在 UI 中暗示外部验证已接通。
+成功返回新会话 cookie 和 `user`；密码先校验，密码轮换、旧会话删除和 token 消费在同一 SQLite 写事务中完成。无效/过期/已消费 token 返回 `403`；确认不一致或密码不合规返回 `400`，且不消费 token。这是首期唯一的无邮箱/短信/MFA 恢复路径，不应在 UI 中暗示外部验证已接通。
 
 管理员端点的审计只保存 action、目标用户 ID、操作者 ID、时间和结果类别，不保存密码、token、咨询材料或文件路径。
 
@@ -211,7 +212,7 @@ C 负责 HTTP、会话和所有权；B 负责 `workbench_documents.py` 的当前
 - 工作区清空/过期清理：清理当前文档状态以及对应文件，并保留其他账号数据。
 - 个案导出和工作区备份：在清单中包含当前文档状态及 revision；恢复时重建为目标账号的新 ID/新路径，不接受备份内原始绝对路径作为授权依据。
 - 旧数据兼容：没有 `current_document.json` 时，只能从同一已授权 run 的 `clean_output.md` 做一次 canonical 初始化；不能把旧 `output.docx` 二进制伪装成已编辑状态。
-- 生命周期互斥：同一 run 的读取、保存、重生成、下载、删除和备份使用同一 C 层互斥键；删除/工作区清理取得锁后再次确认授权和记录。B 模块仍负责文件级 CAS，C 层锁不替代 B 对并发 `expected_revision` 的校验。
+- 生命周期互斥：同一 run 的读取、保存、重生成、下载、删除和备份使用同一 C 层互斥键；删除/工作区清理取得锁后再次确认授权和记录。B 模块仍负责文件级 CAS，C 层锁不替代 B 对并发 `expected_revision` 的校验。两层锁都只覆盖同一 Python 解释器；若改成多 worker、进程或主机，必须先增加外部锁或事务型条件更新存储。
 
 ## 7. Usage 标准化与单个案运营导出
 
@@ -231,7 +232,7 @@ C 负责 HTTP、会话和所有权；B 负责 `workbench_documents.py` 的当前
 
 兼容 `prompt_tokens`/`input_tokens`、`completion_tokens`/`output_tokens` 和 `total_tokens`。只有数值为非负整数才能作为对应字段；缺失或格式异常为 `null`，不得转换成 0。若 input/output 均可用而 provider 未给 total，可记录可审计的加和并标记 `total_source:"derived"`；任一必需值不可用则汇总不纳入累计。模型已成功但结构化校验或 DOCX 失败，仍必须保留 raw usage、标准化结果和延迟。
 
-仅管理员可查询运营 usage：
+仅管理员可查询自己 workspace 内、自己拥有的单个案运营 usage；管理员角色本身不授予跨账号读取权。当前没有跨 workspace 授权模型，其他账号的 `case_id` 返回不泄露存在性的 `404`：
 
 `GET /api/admin/cases/<case_id>/usage`
 
