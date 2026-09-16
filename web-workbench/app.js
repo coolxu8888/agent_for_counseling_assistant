@@ -1,6 +1,12 @@
+const DEFAULT_WORKSPACE_POLICY = Object.freeze({
+  max_upload_bytes: 10 * 1024 * 1024,
+  retention_days: null,
+  reset_enabled: true,
+});
+
 const state = {
   workflow: "AUTO",
-  runDir: null,
+  runId: null,
   structuredOutput: null,
   lastRunData: null,
   templateSlots: [],
@@ -14,8 +20,28 @@ const state = {
   caseDetail: null,
   selectedTemplateRef: "",
   selectedTemplateLabel: "",
-  workspacePolicy: { max_upload_bytes: 10 * 1024 * 1024, retention_days: null, reset_enabled: true },
+  workspacePolicy: { ...DEFAULT_WORKSPACE_POLICY },
   deploymentReadiness: null,
+  conversation: [],
+  pendingRun: false,
+  lastRequest: null,
+  documentArtifactKey: "",
+  documentPanelClosed: false,
+  documentEditor: null,
+  documentRunId: "",
+  documentCaseId: "",
+  documentLoadSequence: 0,
+  documentLoadController: null,
+  documentLoading: false,
+  documentConflict: null,
+  documentDownloadUrl: "",
+  demoCredentialsVisible: null,
+  savedRunLoadSequence: 0,
+  savedRunLoadController: null,
+  runRequestSequence: 0,
+  runRequestController: null,
+  continuationController: null,
+  continuationRequestSerial: 0,
 };
 
 const FALLBACK_DEMO_CATALOG = {
@@ -261,17 +287,6 @@ const MESSAGES = {
     "governance.signedOut": "先检查存储、上传上限和保留策略，再用托管环境做试点验证。",
     "deployment.title": "部署就绪度",
     "deployment.signedOut": "登录后可查看模型访问、工作台认证、保留策略和存储持久性。",
-    "intent.title": "意图路由",
-    "intent.empty": "每次运行后，这里会显示系统识别到的咨询任务类型。",
-    "intent.routeStatus": "{prefix} | 路由状态：{status}。",
-    "intent.completed": "{prefix} | 自动路由已完成。",
-    "workflowMode.title": "工作流模式",
-    "workflowMode.empty": "当运行首访工作流时，这里会显示“首访准备”或“首访总结”的细分模式。",
-    "workflowMode.defaultNotice": "已启用当前模式对应的首访引导。",
-    "workflowMode.intake_prep.label": "首访准备",
-    "workflowMode.intake_prep.notice": "正在使用访谈前信息收集提纲模式。",
-    "workflowMode.initial_interview_summary.label": "首访总结",
-    "workflowMode.initial_interview_summary.notice": "正在使用已完成首访材料的固定总结结构。",
     "artifact.downloadWord": "下载可编辑 Word 文档",
     "workspace.export": "备份工作台",
     "workspace.restore": "恢复备份",
@@ -358,17 +373,6 @@ const MESSAGES = {
     "governance.signedOut": "Review storage, upload limits, and retention before using hosted pilot data.",
     "deployment.title": "Deployment readiness",
     "deployment.signedOut": "Sign in to review model access, workspace auth, retention, and storage durability before pilot launch.",
-    "intent.title": "Intent route",
-    "intent.empty": "Automatic routing will label the detected counselor task after each run.",
-    "intent.routeStatus": "{prefix} | Routing status: {status}.",
-    "intent.completed": "{prefix} | Automatic routing completed.",
-    "workflowMode.title": "Workflow mode",
-    "workflowMode.empty": "W1 prep vs summary details will appear here when the intake workflow runs.",
-    "workflowMode.defaultNotice": "Mode-specific intake guidance is active.",
-    "workflowMode.intake_prep.label": "Initial interview prep",
-    "workflowMode.intake_prep.notice": "Using the pre-interview intake guide mode.",
-    "workflowMode.initial_interview_summary.label": "Initial interview summary",
-    "workflowMode.initial_interview_summary.notice": "Using the fixed initial interview summary structure for completed intake notes.",
     "artifact.downloadWord": "Download editable Word document",
     "workspace.export": "Backup workspace",
     "workspace.restore": "Restore backup",
@@ -394,6 +398,11 @@ function t(key, params = {}) {
   return formatMessage(catalog[key] || fallback[key] || key, params);
 }
 
+function setLocaleControlVisibility(workspaceVisible) {
+  setElementHidden("globalLocaleSwitch", workspaceVisible);
+  setElementHidden("workspaceLocaleSwitch", !workspaceVisible);
+}
+
 function applyLocale(locale = DEFAULT_LOCALE) {
   state.locale = SUPPORTED_LOCALES.includes(locale) ? locale : DEFAULT_LOCALE;
   localStorage.setItem(LOCALE_KEY, state.locale);
@@ -404,16 +413,20 @@ function applyLocale(locale = DEFAULT_LOCALE) {
   document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
     node.placeholder = t(node.dataset.i18nPlaceholder);
   });
-  $("localeZhButton").classList.toggle("active", state.locale === "zh-CN");
-  $("localeEnButton").classList.toggle("active", state.locale === "en");
+  ["localeZhButton", "workspaceLocaleZhButton"].forEach((id) => {
+    const button = $(id);
+    if (button) button.classList.toggle("active", state.locale === "zh-CN");
+  });
+  ["localeEnButton", "workspaceLocaleEnButton"].forEach((id) => {
+    const button = $(id);
+    if (button) button.classList.toggle("active", state.locale === "en");
+  });
   updateAuthModeUi();
   initializeWorkspaceBackupUi();
   renderAccountSummary(state.user);
   renderWorkspaceGovernance(null);
   renderDeploymentReadiness(state.deploymentReadiness);
-  renderWorkflowModeSummary(state.lastRunData);
-  renderWordDownloadAction(state.lastRunData);
-  renderIntentSummary(state.lastRunData);
+  renderWordDownloadAction(state.pendingRun ? null : state.lastRunData);
   if (state.demoCatalog) {
     renderDemoCatalog(state.demoCatalog);
   } else {
@@ -425,52 +438,179 @@ function applyLocale(locale = DEFAULT_LOCALE) {
   }
 }
 
-function pretty(value) {
-  if (value === null || value === undefined || value === "") {
-    return t("common.none");
-  }
-  if (typeof value === "string") {
-    return value;
-  }
-  return JSON.stringify(value, null, 2);
-}
-
-function downloadUrl(path) {
-  return `/files/${encodeURIComponent(path)}`;
-}
-
 function clearNode(node) {
+  if (!node) {
+    return;
+  }
   while (node.firstChild) {
     node.removeChild(node.firstChild);
   }
 }
 
-function setPathDisplay(id, path, downloadable = false, downloadLabel = "", downloadHref = "") {
-  const target = $(id);
-  if (!target) {
+function setElementHidden(id, hidden) {
+  const node = $(id);
+  if (node) {
+    node.hidden = Boolean(hidden);
+  }
+}
+
+function messageText(data) {
+  if (data === null || data === undefined) {
+    return "";
+  }
+  return String(data);
+}
+
+function renderConversation() {
+  const list = $("messageList");
+  if (!list) {
     return;
   }
-  clearNode(target);
-  if (!path) {
-    target.textContent = t("common.none");
+  clearNode(list);
+  const messages = state.conversation.length
+    ? state.conversation
+    : [{ role: "assistant", text: "你好。把首访材料、会谈笔记或你想完成的咨询任务写在下面，我会先自动识别工作流，再把结果放在这里供你复核。" }];
+  messages.forEach((message) => {
+    const article = document.createElement("article");
+    article.className = `message message-${message.role}${message.pending ? " message-pending" : ""}`;
+    if (article.dataset) {
+      article.dataset.message = messageText(message.text);
+    }
+    const avatar = document.createElement("div");
+    avatar.className = "message-avatar";
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.textContent = message.role === "user" ? "你" : "CA";
+    const body = document.createElement("div");
+    body.className = "message-body";
+    const role = document.createElement("span");
+    role.className = "message-role";
+    role.textContent = message.role === "user" ? "你的材料" : "工作台";
+    const paragraph = document.createElement("p");
+    paragraph.textContent = messageText(message.text);
+    if (message.pending) {
+      paragraph.className = "typing-dots";
+    }
+    body.append(role, paragraph);
+    article.append(avatar, body);
+    list.appendChild(article);
+  });
+  list.scrollTop = list.scrollHeight;
+}
+
+function appendConversationMessage(role, text, options = {}) {
+  const normalized = messageText(text).trim();
+  if (!normalized && !options.pending) {
     return;
   }
-  if (!downloadable) {
-    target.textContent = path;
+  const last = state.conversation[state.conversation.length - 1];
+  if (!options.pending && last && last.role === role && last.text === normalized) {
     return;
   }
-  const link = document.createElement("a");
-  link.className = "download-link";
-  link.href = downloadHref || downloadUrl(path);
-  link.textContent = downloadLabel || path;
-  link.download = "";
-  target.appendChild(link);
+  state.conversation.push({ role, text: normalized, pending: Boolean(options.pending) });
+  renderConversation();
+}
+
+function removePendingConversationMessage() {
+  state.conversation = state.conversation.filter((message) => !message.pending);
+}
+
+function setCaseContext(caseRecord = null) {
+  const context = $("caseContext");
+  if (!context) {
+    return;
+  }
+  context.textContent = caseRecord
+    ? `${caseRecord.title || "当前个案"}${caseRecord.client_code ? ` · ${caseRecord.client_code}` : ""}`
+    : "未选择个案";
+}
+
+const SAFE_ERROR_MESSAGES = Object.freeze({
+  authentication_required: "登录状态已失效，请重新登录。",
+  invalid_credentials: "用户名或密码不正确。",
+  invite_invalid: "邀请码无效，请检查后重试。",
+  input_required: "请先填写去标识化材料。",
+  title_required: "请先填写个案标题。",
+  case_not_found: "未找到该个案，请刷新后重试。",
+  run_not_found: "未找到该运行记录，请刷新后重试。",
+  artifact_not_found: "未找到该文件，请刷新后重试。",
+  document_not_found: "未找到当前文档，请刷新后重试。",
+  document_revision_conflict: "文档已被更新，请加载最新内容后重试。",
+  revision_conflict: "文档已被更新，请加载最新内容后重试。",
+  backup_invalid: "工作台备份无效，请选择有效的 .zip 文件。",
+  confirmation_required: "确认信息不匹配，操作未执行。",
+});
+
+function safeErrorMessage(error, fallback = "操作没有完成，请稍后重试。") {
+  const source = error && typeof error === "object" ? error : {};
+  const code = String(source.code || (source.data && source.data.code) || "").trim().toLowerCase();
+  if (code && SAFE_ERROR_MESSAGES[code]) {
+    return SAFE_ERROR_MESSAGES[code];
+  }
+  const status = Number(source.status || (source.data && source.data.status));
+  if (status === 401) {
+    return SAFE_ERROR_MESSAGES.authentication_required;
+  }
+  if (status === 403) {
+    return "当前账号没有权限执行此操作。";
+  }
+  if (status === 404) {
+    return "请求的资源不存在或已失效。";
+  }
+  if (status === 409) {
+    return SAFE_ERROR_MESSAGES.revision_conflict;
+  }
+  if (status === 413) {
+    return "文件超过当前大小限制。";
+  }
+  if (status === 429) {
+    return "请求过于频繁，请稍后重试。";
+  }
+  if (status >= 500) {
+    return "服务暂时不可用，请稍后重试。";
+  }
+  return fallback;
+}
+
+function userFacingError(error, fallback = "这次生成没有完成。请检查材料后重试，已输入的内容仍保留在输入区。") {
+  return safeErrorMessage(error, fallback);
+}
+
+function setRetryVisibility(visible) {
+  const retry = $("retryRunButton");
+  if (retry) {
+    retry.hidden = !visible;
+  }
 }
 
 function setStatus(text, kind = "idle") {
   const status = $("runStatus");
+  if (!status) {
+    return;
+  }
   status.textContent = text;
   status.className = `status ${kind}`;
+}
+
+function setWorkspaceNotice(message = "", kind = "idle") {
+  const notice = $("workspaceNotice");
+  if (!notice) {
+    return;
+  }
+  notice.textContent = message || "";
+  notice.dataset.state = kind;
+}
+
+function setTemplateStatus(message = "", title = "模板状态") {
+  const box = $("templateSummary");
+  if (!box) {
+    return;
+  }
+  box.innerHTML = "";
+  const heading = document.createElement("strong");
+  heading.textContent = title;
+  const body = document.createElement("span");
+  body.textContent = message;
+  box.append(heading, body);
 }
 
 function setSelectedTemplate(ref, label, message = "") {
@@ -480,7 +620,7 @@ function setSelectedTemplate(ref, label, message = "") {
     $("templatePath").value = label;
   }
   if (message) {
-    $("templatePane").textContent = message;
+    setTemplateStatus(message);
   }
 }
 
@@ -498,30 +638,12 @@ function syncTemplateSelectionFromInput() {
   }
 }
 
-function setPane(tabName) {
-  document.querySelectorAll(".tab").forEach((tab) => {
-    const active = tab.dataset.tab === tabName;
-    tab.classList.toggle("active", active);
-    tab.setAttribute("aria-selected", String(active));
-  });
-
-  document.querySelectorAll(".pane").forEach((pane) => pane.classList.remove("active"));
-  const paneId =
-    tabName === "markdown"
-      ? "markdownPane"
-      : tabName === "json"
-        ? "jsonPane"
-        : tabName === "template"
-          ? "templatePane"
-          : "checksPane";
-  $(paneId).classList.add("active");
-}
-
-async function postJson(url, payload) {
+async function postJson(url, payload, options = {}) {
   const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
+    signal: options.signal,
   });
 
   let data = null;
@@ -535,21 +657,78 @@ async function postJson(url, payload) {
     if (response.status === 401) {
       showLogin();
     }
-    throw new Error(data.message || "Request failed.");
+    throw createHttpError(response, data);
   }
   return data;
 }
 
-async function getJson(url) {
-  const response = await fetch(url);
-  const data = await response.json();
+function createHttpError(response, data = {}) {
+  const error = new Error(data.message || "Request failed.");
+  error.status = response.status;
+  error.code = data.code || "";
+  error.data = data;
+  if (data.document) {
+    error.current = data.document;
+  }
+  return error;
+}
+
+async function getJson(url, options = {}) {
+  const response = await fetch(url, { signal: options.signal });
+  let data = null;
+  try {
+    data = await response.json();
+  } catch (_error) {
+    data = { message: "Response was not valid JSON." };
+  }
   if (!response.ok) {
     if (response.status === 401) {
       showLogin();
     }
-    throw new Error(data.message || "Request failed.");
+    throw createHttpError(response, data);
   }
   return data;
+}
+
+function continuationRequestId(localRequestId) {
+  state.continuationRequestSerial += 1;
+  return `wb-${Date.now().toString(36)}-${state.continuationRequestSerial}-${String(localRequestId || 0)}`;
+}
+
+async function requestContinuation(value, { signal, requestId } = {}) {
+  const prefix = String(value || "").slice(-4000);
+  const apiRequestId = continuationRequestId(requestId);
+  const payload = {
+    request_id: apiRequestId,
+    prefix,
+    context: "",
+    enabled: true,
+  };
+  const caseId = Number(selectedCaseId());
+  if (Number.isInteger(caseId) && caseId > 0) {
+    payload.case_id = caseId;
+  }
+  const response = await fetch("/api/continue", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  let data = null;
+  try {
+    data = await response.json();
+  } catch (_error) {
+    data = { message: "Continuation failed." };
+  }
+  if (!response.ok) {
+    throw createHttpError(response, data);
+  }
+  if (data.request_id !== apiRequestId) {
+    const stale = new Error("Stale continuation response.");
+    stale.name = "AbortError";
+    throw stale;
+  }
+  return { text: typeof data.completion === "string" ? data.completion : "" };
 }
 
 function applyAuthConfig(config = {}) {
@@ -590,18 +769,21 @@ function setAuthMode(mode) {
 
 function showLogin(message = "") {
   $("loginOverlay").classList.remove("hidden");
+  setLocaleControlVisibility(false);
   $("loginMessage").textContent = message;
   updateAuthModeUi();
 }
 
 function hideLogin() {
   $("loginOverlay").classList.add("hidden");
+  setLocaleControlVisibility(true);
   $("loginMessage").textContent = "";
 }
 
 function showIntro() {
   $("introOverlay").classList.remove("hidden");
   $("loginOverlay").classList.add("hidden");
+  setLocaleControlVisibility(false);
 }
 
 function hideIntro() {
@@ -611,7 +793,11 @@ function hideIntro() {
 function completeIntro() {
   localStorage.setItem(INTRO_KEY, "1");
   hideIntro();
-  showLogin();
+  if (state.user) {
+    hideLogin();
+  } else {
+    showLogin();
+  }
 }
 
 function shouldShowIntro() {
@@ -622,11 +808,14 @@ function shouldShowIntro() {
 }
 
 function workspace() {
-  return document.querySelector(".workspace");
+  return typeof document.querySelector === "function" ? document.querySelector(".workspace") : null;
 }
 
 function setSideCollapsed(collapsed) {
-  workspace().classList.toggle("side-collapsed", collapsed);
+  const shell = workspace();
+  if (shell) {
+    shell.classList.toggle("side-collapsed", collapsed);
+  }
   localStorage.setItem(SIDE_COLLAPSED_KEY, collapsed ? "1" : "0");
 }
 
@@ -639,13 +828,14 @@ function applySavedSidePanelState() {
 }
 
 function beginSideResize(event) {
-  if (workspace().classList.contains("side-collapsed")) {
+  const shell = workspace();
+  if (!shell || shell.classList.contains("side-collapsed")) {
     return;
   }
   event.preventDefault();
   const startX = event.clientX;
   const currentWidth = document.querySelector(".side-panel").getBoundingClientRect().width;
-  workspace().classList.add("resizing");
+  shell.classList.add("resizing");
 
   function move(pointerEvent) {
     const nextWidth = Math.min(420, Math.max(220, currentWidth + pointerEvent.clientX - startX));
@@ -654,7 +844,7 @@ function beginSideResize(event) {
   }
 
   function stop() {
-    workspace().classList.remove("resizing");
+    shell.classList.remove("resizing");
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", stop);
   }
@@ -676,7 +866,7 @@ function selectedClientCode() {
 }
 
 function canFillFromStructured() {
-  return Boolean(state.runDir && state.structuredOutput);
+  return Boolean(state.runId && state.structuredOutput);
 }
 
 function updateTemplateAvailability() {
@@ -716,10 +906,13 @@ function addStackPlaceholder(id, text) {
   container.appendChild(item);
 }
 
-function createDownloadLink(path, label) {
+function createDownloadLink(url, label) {
+  if (!url) {
+    return null;
+  }
   const link = document.createElement("a");
   link.className = "download-link";
-  link.href = downloadUrl(path);
+  link.href = url;
   link.textContent = label;
   link.download = "";
   return link;
@@ -788,8 +981,7 @@ function applyDemoTemplate(templateRef, title = "template") {
     title,
     t("demo.templateLoaded", { title }),
   );
-  $("auditStatus").textContent = t("demo.templateLoaded", { title });
-  setPane("template");
+  setWorkspaceNotice(t("demo.templateLoaded", { title }), "success");
 }
 
 function applyDemoScenario(scenarioId) {
@@ -800,13 +992,8 @@ function applyDemoScenario(scenarioId) {
   $("inputText").value = scenario.input || "";
   $("outputStyleSelect").value = scenario.output_style || "default";
   $("outputCustomStyle").value = "";
-  $("markdownPane").textContent = t("demo.sampleLoaded", {
-    title: scenario.title,
-    summary: scenario.summary,
-  });
   setStatus(t("demo.loadedWorkflow", { workflow: workflowLabel(scenario.workflow) }), "idle");
-  $("auditStatus").textContent = t("demo.loadedScenario", { title: scenario.title });
-  setPane("markdown");
+  setWorkspaceNotice(t("demo.loadedScenario", { title: scenario.title }), "success");
 }
 
 function renderDemoCatalog(payload) {
@@ -867,45 +1054,25 @@ async function loadDemoCatalog() {
 
 function actionLabel(action) {
   return {
-    "workflow.run": "Workflow run",
-    "template.draft": "Template draft",
-    "file.upload": "File upload",
-    "case.create": "Case created",
-    "case.update": "Case updated",
-    "case.export": "Case export",
-    "workspace.export": "Workspace backup",
-    "workspace.restore": "Workspace restore",
+    "workflow.run": "工作流运行",
+    "template.draft": "模板草稿",
+    "file.upload": "文件上传",
+    "case.create": "已创建个案",
+    "case.update": "已更新个案",
+    "case.export": "个案导出",
+    "workspace.export": "工作区备份",
+    "workspace.restore": "工作区恢复",
   }[action] || action;
 }
 
 function formatTemplateSummary(data) {
   const summary = data.summary || {};
-  const slots = data.slots || [];
-  const typeText = Object.entries(summary.slot_types || {})
-    .map(([type, count]) => `${type}: ${count}`)
-    .join(", ") || "None";
-  const preview = slots
-    .slice(0, 30)
-    .map((slot, index) => {
-      const current = slot.current_text && slot.current_text !== slot.label ? ` current: ${slot.current_text}` : "";
-      return `${index + 1}. ${slot.label || "Unnamed slot"} (${slot.slot_type})${current}`;
-    })
-    .join("\n");
-  const more = slots.length > 30 ? `\n... ${slots.length - 30} more slots not shown` : "";
-  return [
-    `Detected slots: ${summary.total_slots || 0}`,
-    `Fillable slots: ${summary.fillable_slots || 0}`,
-    `Prefilled slots: ${summary.prefilled_slots || 0}`,
-    `Slot types: ${typeText}`,
-    "",
-    preview || "No fillable slots were detected in this template.",
-    more,
-  ].join("\n");
+  return `已识别 ${summary.total_slots || 0} 个字段，其中 ${summary.fillable_slots || 0} 个可填，${summary.prefilled_slots || 0} 个已有内容。`;
 }
 
 function formatReportSummary(report) {
   if (!report || typeof report !== "object") {
-    return pretty(report);
+    return "模板处理已完成，可下载结果并继续复核。";
   }
   const filled = report.filled_fields || [];
   const drafted = report.drafted_fields || [];
@@ -913,43 +1080,26 @@ function formatReportSummary(report) {
   const skipped = report.skipped_fields || [];
   const unfilled = report.unfilled_fields || [];
   const issues = report.issues || [];
-  const lines = [
-    `Status: ${report.status || "Unknown"}`,
-    `Filled fields: ${filled.length}`,
-    `Drafted fields: ${drafted.length}`,
-    `Kept fields: ${kept.length}`,
-    `Skipped fields: ${skipped.length}`,
-    `Unfilled fields: ${unfilled.length}`,
-    `Issues: ${issues.length}`,
-  ];
-  const important = [...unfilled, ...skipped, ...issues].slice(0, 12);
-  if (important.length) {
-    lines.push("", "Needs review:");
-    important.forEach((item, index) => {
-      const label = item.template_label || item.location || item.slot_id || "Unnamed item";
-      const reason = item.reason || item.message || "No reason provided";
-      lines.push(`${index + 1}. ${label}: ${reason}`);
-    });
-  }
-  lines.push("", "Full report:", pretty(report));
-  return lines.join("\n");
+  const reviewCount = skipped.length + unfilled.length + issues.length;
+  return `已填 ${filled.length} 个字段，起草 ${drafted.length} 个，保留 ${kept.length} 个。` +
+    (reviewCount ? ` 还有 ${reviewCount} 项需要复核。` : " 所有已识别字段均已处理。");
 }
 
 function renderCaseExportSummary(data) {
   const box = $("caseExportSummary");
   box.innerHTML = "";
   const title = document.createElement("strong");
-  title.textContent = "Case export";
+  title.textContent = "个案导出";
   const body = document.createElement("span");
-  if (!data || !data.output_path) {
-    body.textContent = "Select a case to bundle its notes, uploads, recent runs, and generated outputs.";
+  if (!data || !data.download_url) {
+    body.textContent = "选择个案后，可打包笔记、上传文件、历史运行和生成结果。";
     box.append(title, body);
     return;
   }
   const manifest = data.manifest || {};
   const artifacts = manifest.artifacts || {};
-  body.textContent = `Includes ${artifacts.run_count || 0} runs, ${artifacts.upload_count || 0} uploads, and ${artifacts.audit_log_count || 0} audit entries.`;
-  box.append(title, body, createDownloadLink(data.output_path, "Download bundle"));
+  body.textContent = `包含 ${artifacts.run_count || 0} 次运行、${artifacts.upload_count || 0} 个上传文件和 ${artifacts.audit_log_count || 0} 条活动记录。`;
+  box.append(title, body, createDownloadLink(data.download_url, "下载个案资料"));
 }
 
 function renderWorkspaceBackupSummary(data) {
@@ -959,16 +1109,16 @@ function renderWorkspaceBackupSummary(data) {
   }
   box.innerHTML = "";
   const title = document.createElement("strong");
-  title.textContent = "Workspace backup";
+  title.textContent = "工作台备份";
   const body = document.createElement("span");
-  if (!data || !data.output_path) {
-    body.textContent = "Download a full snapshot of this account's cases, uploads, run folders, and activity for restore on a fresh instance.";
+  if (!data || !data.download_url) {
+    body.textContent = "可下载当前账号的个案、上传文件、历史运行和活动记录，用于恢复到新的实例。";
     box.append(title, body);
     return;
   }
   const counts = (data.manifest && data.manifest.counts) || {};
-  body.textContent = `Includes ${counts.cases || 0} cases, ${counts.uploads || 0} uploads, and ${counts.runs || 0} run folders.`;
-  box.append(title, body, createDownloadLink(data.output_path, "Download backup"));
+  body.textContent = `包含 ${counts.cases || 0} 个个案、${counts.uploads || 0} 个上传文件和 ${counts.runs || 0} 次运行。`;
+  box.append(title, body, createDownloadLink(data.download_url, "下载工作台备份"));
 }
 
 function renderAccountSummary(user = state.user) {
@@ -1021,8 +1171,23 @@ function renderWorkspaceGovernance(data) {
   box.append(title, body);
 }
 
+function updateLoginCredentialHint(readiness = null) {
+  const hint = $("loginCredentialHint");
+  if (!hint) {
+    return;
+  }
+  if (readiness && Array.isArray(readiness.checks)) {
+    const operatorCheck = readiness.checks.find((item) => item && item.id === "operator_auth");
+    state.demoCredentialsVisible = operatorCheck ? operatorCheck.status !== "pass" : true;
+  }
+  if (state.demoCredentialsVisible !== null) {
+    hint.hidden = !state.demoCredentialsVisible;
+  }
+}
+
 function renderDeploymentReadiness(readiness) {
   const box = $("deploymentReadinessSummary");
+  updateLoginCredentialHint(readiness || state.deploymentReadiness);
   if (!box) {
     return;
   }
@@ -1051,51 +1216,331 @@ function renderDeploymentReadiness(readiness) {
   box.append(title, body);
 }
 
-function renderIntentSummary(data) {
-  const box = $("intentSummary");
-  if (!box) {
+function setDocumentPanelVisibility(visible) {
+  const panel = $("documentPanel");
+  if (!panel) {
     return;
   }
-  const detected = data && (data.detected_workflow || data.workflow || "AUTO");
-  const routeStatus = data && data.route_status;
-  const routeNotice = data && data.route_notice;
-  const routeReasonsSummary = data && data.routing_reasons_summary;
-  const title = document.createElement("strong");
-  title.textContent = t("intent.title");
-  const body = document.createElement("span");
-  const prefix = workflowLabel(detected);
-  if (!data) {
-    body.textContent = t("intent.empty");
-  } else if (routeNotice) {
-    body.textContent = routeReasonsSummary
-      ? `${prefix} | ${routeNotice} ${routeReasonsSummary}`
-      : `${prefix} | ${routeNotice}`;
-  } else if (routeStatus) {
-    body.textContent = t("intent.routeStatus", { prefix, status: routeStatus });
-  } else {
-    body.textContent = t("intent.completed", { prefix });
+  panel.hidden = !visible;
+  const shell = workspace();
+  if (shell) {
+    shell.classList.toggle("document-open", visible);
   }
-  box.innerHTML = "";
-  box.append(title, body);
+  if (document.body && document.body.classList) {
+    document.body.classList.toggle("document-modal-open", visible);
+  }
 }
 
-function renderWorkflowModeSummary(data) {
-  const box = $("workflowModeSummary");
-  if (!box) {
+function setDocumentPanelStatus(message = "", kind = "idle") {
+  const status = $("documentPanelStatus");
+  if (!status) {
     return;
   }
-  const title = document.createElement("strong");
-  title.textContent = t("workflowMode.title");
-  const body = document.createElement("span");
-  if (!data || !data.workflow_mode_label) {
-    body.textContent = t("workflowMode.empty");
-  } else {
-    const modeLabel = t(`workflowMode.${data.workflow_mode}.label`);
-    const modeNotice = t(`workflowMode.${data.workflow_mode}.notice`);
-    body.textContent = `${modeLabel} | ${modeNotice || data.workflow_mode_notice || t("workflowMode.defaultNotice")}`;
+  status.textContent = message;
+  if (status.dataset) {
+    status.dataset.state = kind;
   }
-  box.innerHTML = "";
-  box.append(title, body);
+}
+
+function setDocumentPanelControls(enabled) {
+  const saveButton = $("documentSaveButton");
+  const regenerateButton = $("documentRegenerateButton");
+  if (saveButton) saveButton.disabled = !enabled;
+  if (regenerateButton) regenerateButton.disabled = !enabled;
+}
+
+function invalidateDocumentLoad() {
+  state.documentLoadSequence += 1;
+  state.documentLoading = false;
+  if (state.documentLoadController && typeof state.documentLoadController.abort === "function") {
+    state.documentLoadController.abort();
+  }
+  state.documentLoadController = null;
+}
+
+function invalidateSavedRunLoad() {
+  state.savedRunLoadSequence += 1;
+  if (state.savedRunLoadController && typeof state.savedRunLoadController.abort === "function") {
+    state.savedRunLoadController.abort();
+  }
+  state.savedRunLoadController = null;
+}
+
+function invalidateRunRequest() {
+  state.runRequestSequence += 1;
+  if (state.runRequestController && typeof state.runRequestController.abort === "function") {
+    state.runRequestController.abort();
+  }
+  state.runRequestController = null;
+}
+
+function destroyDocumentEditor() {
+  if (state.documentEditor && typeof state.documentEditor.destroy === "function") {
+    state.documentEditor.destroy();
+  }
+  state.documentEditor = null;
+  state.documentConflict = null;
+  const reloadButton = $("documentReloadButton");
+  if (reloadButton) reloadButton.hidden = true;
+  setDocumentPanelControls(false);
+}
+
+function showDocumentMessage(message) {
+  const content = $("documentPanelContent");
+  if (!content) {
+    return;
+  }
+  clearNode(content);
+  const note = document.createElement("p");
+  note.className = "document-pending";
+  note.textContent = message;
+  content.appendChild(note);
+}
+
+function resetDocumentPanel() {
+  invalidateDocumentLoad();
+  destroyDocumentEditor();
+  state.documentRunId = "";
+  state.documentCaseId = "";
+  state.documentArtifactKey = "";
+  state.documentPanelClosed = false;
+  state.documentDownloadUrl = "";
+  const box = $("docxDownloadAction");
+  if (box) {
+    clearNode(box);
+    box.hidden = true;
+  }
+  const openButton = $("documentOpenButton");
+  if (openButton) openButton.hidden = true;
+  showDocumentMessage("生成 Word 后，可在这里复核并编辑当前文档。");
+  setDocumentPanelStatus();
+  setDocumentPanelVisibility(false);
+}
+
+function clearRunResultState({ clearRequest = false } = {}) {
+  state.lastRunData = null;
+  state.runId = null;
+  state.structuredOutput = null;
+  state.pendingRun = false;
+  if (clearRequest) {
+    state.lastRequest = null;
+  }
+  resetDocumentPanel();
+  updateTemplateAvailability();
+}
+
+function normalizeDocumentRunId(value) {
+  const candidate = String(value || "").trim();
+  return /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(candidate) ? candidate : "";
+}
+
+function documentRunIdFromData(data) {
+  const direct = normalizeDocumentRunId(data && (data.run_id || (data.docx && data.docx.run_id)));
+  return direct;
+}
+
+function runReferenceFromData(data) {
+  return normalizeDocumentRunId(data && data.run_id);
+}
+
+function runLocatorPayload(runReference) {
+  const runId = normalizeDocumentRunId(runReference);
+  return runId ? { run_id: runId } : {};
+}
+
+function renderDocumentDownloadLink(url, filename = "") {
+  const box = $("docxDownloadAction");
+  if (!box || !url) {
+    return;
+  }
+  clearNode(box);
+  const link = document.createElement("a");
+  link.className = "download-link";
+  link.href = url;
+  link.download = "";
+  link.textContent = filename
+    ? `${t("artifact.downloadWord")} (${filename})`
+    : t("artifact.downloadWord");
+  box.appendChild(link);
+  box.hidden = false;
+  state.documentDownloadUrl = url;
+}
+
+function triggerDocumentDownload(runId) {
+  const url = state.documentDownloadUrl || `/api/documents/download?run_id=${encodeURIComponent(runId)}`;
+  if (!document.body || typeof document.body.appendChild !== "function") {
+    return { url };
+  }
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "";
+  link.hidden = true;
+  document.body.appendChild(link);
+  link.click();
+  if (typeof link.remove === "function") {
+    link.remove();
+  } else if (link.parentNode) {
+    link.parentNode.removeChild(link);
+  }
+  return { url };
+}
+
+function isCurrentDocumentRequest(sequence, runId) {
+  return sequence === state.documentLoadSequence && runId === state.documentRunId;
+}
+
+function documentConflictNotice({ current, attempted }) {
+  state.documentConflict = { current, attempted };
+  const reloadButton = $("documentReloadButton");
+  if (reloadButton) reloadButton.hidden = false;
+  setDocumentPanelStatus("文档已在别处更新。你的当前编辑仍保留；加载最新内容后再继续。", "error");
+}
+
+function mountDocumentModule(documentState, runId, data, sequence) {
+  const content = $("documentPanelContent");
+  const module = typeof window !== "undefined" ? window.WorkbenchDocumentEditor : null;
+  if (!content || !module || typeof module.mountDocumentEditor !== "function") {
+    showDocumentMessage("Word 文件已经生成。当前环境尚未加载文档编辑模块，可先下载文件。");
+    setDocumentPanelStatus("文档编辑模块尚未接通", "error");
+    return;
+  }
+  destroyDocumentEditor();
+  clearNode(content);
+  const onSave = async ({ document: nextDocument, expectedRevision }) => {
+    setDocumentPanelStatus("正在保存当前内容…", "running");
+    const payload = await postJson("/api/documents", {
+      action: "save",
+      run_id: runId,
+      revision: expectedRevision,
+      expected_revision: expectedRevision,
+      document: nextDocument,
+    });
+    if (!isCurrentDocumentRequest(sequence, runId)) {
+      const stale = new Error("Stale document save.");
+      stale.name = "AbortError";
+      throw stale;
+    }
+    if (payload.document && payload.document.download_url) {
+      renderDocumentDownloadLink(payload.document.download_url, data.docx && data.docx.filename);
+    }
+    setDocumentPanelStatus("已保存", "success");
+    return payload.document;
+  };
+  const onRegenerate = async ({ document: nextDocument, expectedRevision }) => {
+    setDocumentPanelStatus("正在用当前内容重新生成 Word…", "running");
+    const payload = await postJson("/api/documents", {
+      action: "regenerate",
+      run_id: runId,
+      revision: expectedRevision,
+      expected_revision: expectedRevision,
+      confirm_overwrite: true,
+      document: nextDocument,
+    });
+    if (!isCurrentDocumentRequest(sequence, runId)) {
+      const stale = new Error("Stale document regeneration.");
+      stale.name = "AbortError";
+      throw stale;
+    }
+    if (payload.document) {
+      if (payload.document.download_url) {
+        renderDocumentDownloadLink(payload.document.download_url, data.docx && data.docx.filename);
+      }
+    }
+    const rendered = payload.render && payload.render.status === "PASS";
+    setDocumentPanelStatus(
+      rendered ? "Word 已按当前内容重新生成" : "当前文本已保留，但 Word 暂未重新生成。",
+      rendered ? "success" : "error",
+    );
+    return payload;
+  };
+  state.documentEditor = module.mountDocumentEditor(content, {
+    document: documentState,
+    autoSaveMs: 800,
+    onSave,
+    onRegenerate,
+    onDownload: () => Promise.resolve(triggerDocumentDownload(runId)),
+    onConflict: documentConflictNotice,
+    onError: (error) => {
+      if (error && error.name === "AbortError") {
+        return;
+      }
+      setDocumentPanelStatus("文档操作没有完成，请稍后重试。", "error");
+    },
+    confirm: () => window.confirm("重新生成会覆盖当前可下载的 Word 文件，是否继续？"),
+  });
+  setDocumentPanelControls(true);
+  setDocumentPanelStatus("当前文档已加载", "success");
+}
+
+async function loadDocumentModule(runId, data, artifactKey) {
+  const module = typeof window !== "undefined" ? window.WorkbenchDocumentEditor : null;
+  if (!module || typeof module.mountDocumentEditor !== "function") {
+    state.documentRunId = runId;
+    showDocumentMessage("Word 文件已经生成。当前环境尚未加载文档编辑模块，可先下载文件。");
+    setDocumentPanelStatus("文档编辑模块尚未接通", "error");
+    return;
+  }
+  invalidateDocumentLoad();
+  const sequence = state.documentLoadSequence;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.documentLoadController = controller;
+  state.documentRunId = runId;
+  state.documentLoading = true;
+  showDocumentMessage("正在加载可编辑文档…");
+  setDocumentPanelStatus("正在加载", "running");
+  try {
+    const payload = await getJson(`/api/documents?run_id=${encodeURIComponent(runId)}`, {
+      signal: controller && controller.signal,
+    });
+    if (!isCurrentDocumentRequest(sequence, runId) || artifactKey !== state.documentArtifactKey) {
+      return;
+    }
+    if (payload.document && payload.document.download_url) {
+      renderDocumentDownloadLink(payload.document.download_url, data.docx && data.docx.filename);
+    }
+    mountDocumentModule(payload.document, runId, data, sequence);
+  } catch (error) {
+    if (!isCurrentDocumentRequest(sequence, runId) || error && error.name === "AbortError") {
+      return;
+    }
+    const unavailable = error && error.status === 404
+      ? "Word 可以下载，但当前可编辑文档状态尚未建立。"
+      : "文档暂时无法加载，可先下载 Word 后重试。";
+    showDocumentMessage(unavailable);
+    setDocumentPanelStatus(unavailable, "error");
+    const reloadButton = $("documentReloadButton");
+    if (reloadButton) reloadButton.hidden = false;
+  } finally {
+    if (isCurrentDocumentRequest(sequence, runId)) {
+      state.documentLoading = false;
+      state.documentLoadController = null;
+    }
+  }
+}
+
+function reloadCurrentDocument() {
+  if (state.documentConflict && state.documentEditor) {
+    if (!window.confirm("加载最新内容会替换当前未保存的编辑，是否继续？")) {
+      return;
+    }
+    state.documentEditor.setDocument(state.documentConflict.current);
+    if (state.documentConflict.current.download_url) {
+      renderDocumentDownloadLink(
+        state.documentConflict.current.download_url,
+        state.lastRunData && state.lastRunData.docx && state.lastRunData.docx.filename,
+      );
+    }
+    state.documentConflict = null;
+    const reloadButton = $("documentReloadButton");
+    if (reloadButton) reloadButton.hidden = true;
+    setDocumentPanelStatus("已加载最新内容", "success");
+    return;
+  }
+  if (state.documentRunId && state.lastRunData && state.documentArtifactKey) {
+    const reloadButton = $("documentReloadButton");
+    if (reloadButton) reloadButton.hidden = true;
+    loadDocumentModule(state.documentRunId, state.lastRunData, state.documentArtifactKey);
+  }
 }
 
 function renderWordDownloadAction(data) {
@@ -1103,125 +1548,49 @@ function renderWordDownloadAction(data) {
   if (!box) {
     return;
   }
-  clearNode(box);
   const artifact = data && data.docx;
-  if (!artifact || !artifact.path || !artifact.download_url) {
-    box.hidden = true;
+  if (!artifact || !artifact.download_url) {
+    resetDocumentPanel();
     return;
   }
-  const link = document.createElement("a");
-  link.className = "download-link";
-  link.href = artifact.download_url;
-  link.download = "";
-  link.textContent = artifact.filename
-    ? `${t("artifact.downloadWord")} (${artifact.filename})`
-    : t("artifact.downloadWord");
-  box.appendChild(link);
-  box.hidden = false;
-}
-
-function renderW1SummaryBrief(data) {
-  const box = $("w1SummaryBrief");
-  if (!box) {
-    return;
+  const openButton = $("documentOpenButton");
+  if (openButton) openButton.hidden = false;
+  const runId = documentRunIdFromData(data);
+  const artifactKey = `${runId}|${artifact.download_url}`;
+  const isNewArtifact = artifactKey !== state.documentArtifactKey;
+  renderDocumentDownloadLink(artifact.download_url, artifact.filename);
+  if (isNewArtifact) {
+    invalidateDocumentLoad();
+    destroyDocumentEditor();
+    state.documentArtifactKey = artifactKey;
+    state.documentRunId = runId;
+    state.documentCaseId = selectedCaseId();
+    state.documentPanelClosed = false;
+    if (runId) {
+      loadDocumentModule(runId, data, artifactKey);
+    } else {
+      showDocumentMessage("Word 文件已经生成，但这次运行缺少可编辑文档标识，可先下载文件。");
+      setDocumentPanelStatus("缺少文档标识", "error");
+    }
   }
-  const title = document.createElement("strong");
-  title.textContent = "W1 summary brief";
-  const body = document.createElement("span");
-  const brief = data && data.w1_summary_brief;
-  if (!brief) {
-    body.textContent = "Completed initial interview highlights will appear here after a W1 summary run.";
-  } else {
-    const parts = [];
-    if (brief.main_distress) {
-      parts.push(`Main distress: ${brief.main_distress}`);
-    }
-    if (brief.risk_highlight) {
-      parts.push(`Risk highlight: ${brief.risk_highlight}`);
-    }
-    if (brief.follow_up_priority) {
-      parts.push(`Priority follow-up: ${brief.follow_up_priority}`);
-    }
-    if (brief.biggest_gap) {
-      parts.push(`Biggest gap: ${brief.biggest_gap}`);
-    }
-    body.textContent = parts.join(" | ") || "Completed initial interview highlights will appear here after a W1 summary run.";
-  }
-  box.innerHTML = "";
-  box.append(title, body);
-}
-
-function renderW3RecordBrief(data) {
-  const box = $("w3RecordBrief");
-  if (!box) {
-    return;
-  }
-  const title = document.createElement("strong");
-  const zh = state.locale === "zh-CN";
-  title.textContent = zh ? "W3 咨询记录摘要" : "W3 record brief";
-  const body = document.createElement("span");
-  const brief = data && data.w3_record_brief;
-  if (!brief) {
-    body.textContent = zh
-      ? "运行 W3 咨询记录后，这里会显示本次记录的关键摘要。"
-      : "Session-record highlights will appear here after a W3 counseling-record run.";
-  } else {
-    const parts = [];
-    if (brief.record_format) {
-      parts.push(`${zh ? "格式" : "Format"}: ${brief.record_format}`);
-    }
-    if (brief.behavior_highlight) {
-      parts.push(`${zh ? "行为/资料" : "Behavior/data"}: ${brief.behavior_highlight}`);
-    }
-    if (brief.intervention_highlight) {
-      parts.push(`${zh ? "干预" : "Intervention"}: ${brief.intervention_highlight}`);
-    }
-    if (brief.risk_highlight) {
-      parts.push(`${zh ? "风险重点" : "Risk highlight"}: ${brief.risk_highlight}`);
-    }
-    if (brief.next_focus) {
-      parts.push(`${zh ? "下次重点" : "Next focus"}: ${brief.next_focus}`);
-    }
-    body.textContent = parts.join(" | ") || (
-      zh
-        ? "运行 W3 咨询记录后，这里会显示本次记录的关键摘要。"
-        : "Session-record highlights will appear here after a W3 counseling-record run."
-    );
-  }
-  box.innerHTML = "";
-  box.append(title, body);
+  setDocumentPanelVisibility(!state.documentPanelClosed);
 }
 
 function updateRunResult(data) {
   state.lastRunData = data || null;
-  state.runDir = data.run_dir || null;
+  state.runId = runReferenceFromData(data) || null;
   state.structuredOutput = data.structured_output || null;
+  state.pendingRun = false;
+  removePendingConversationMessage();
 
-  $("markdownPane").textContent = data.clean_output || data.raw_output || "No model output returned.";
-  $("jsonPane").textContent = pretty(data.structured_output);
-  $("checksPane").textContent = pretty({
-    structured_check: data.structured_check,
-    safety_check: data.safety_check,
-    metadata: data.metadata,
-    docx: data.docx,
-    issues: data.issues,
-  });
-  $("intentDisplay").textContent = workflowLabel(data.detected_workflow || data.workflow || "AUTO");
-  setPathDisplay("runDir", data.run_dir, false);
-  setPathDisplay(
-    "docxPath",
-    data.docx && data.docx.path ? data.docx.path : null,
-    true,
-    data.docx && data.docx.filename
-      ? `${t("artifact.downloadWord")} (${data.docx.filename})`
-      : t("artifact.downloadWord"),
-    data.docx && data.docx.download_url ? data.docx.download_url : "",
-  );
-  renderIntentSummary(data);
-  renderWorkflowModeSummary(data);
   renderWordDownloadAction(data);
-  renderW1SummaryBrief(data);
-  renderW3RecordBrief(data);
+  if (data.clean_output) {
+    appendConversationMessage("assistant", data.clean_output);
+  } else {
+    renderConversation();
+  }
+  setElementHidden("runErrorNotice", true);
+  setRetryVisibility(false);
   updateTemplateAvailability();
 }
 
@@ -1230,12 +1599,12 @@ function renderCaseUploads(uploads) {
   const list = $("caseUploadsList");
   clearNode(list);
   if (!uploads.length) {
-    summary.innerHTML = "<strong>Linked files</strong><span>No files are attached to this case yet.</span>";
-    addStackPlaceholder("caseUploadsList", "Uploaded Word templates and materials will appear here.");
+    summary.innerHTML = "<strong>关联文件</strong><span>这个个案还没有关联文件。</span>";
+    addStackPlaceholder("caseUploadsList", "上传的 Word 模板和材料会显示在这里。");
     return;
   }
 
-  summary.innerHTML = `<strong>Linked files</strong><span>This case has ${uploads.length} uploaded file(s) ready for reuse in the template workflow.</span>`;
+  summary.innerHTML = `<strong>关联文件</strong><span>这个个案有 ${uploads.length} 个上传文件，可在模板工作流中复用。</span>`;
   uploads.forEach((upload) => {
     const item = document.createElement("div");
     item.className = "stack-item";
@@ -1245,16 +1614,17 @@ function renderCaseUploads(uploads) {
     const sizeKb = Math.max(1, Math.round((upload.size_bytes || 0) / 1024));
     meta.textContent = `${formatTimestamp(upload.created_at)} 路 ${sizeKb} KB`;
     item.append(title, meta);
-    item.appendChild(createDownloadLink(upload.stored_path, "Download"));
+    const uploadLink = createDownloadLink(upload.download_url, "下载");
+    if (uploadLink) {
+      item.appendChild(uploadLink);
+    }
     item.appendChild(
-      createActionButton("Use as template", () => {
+      createActionButton("用作模板", () => {
         setSelectedTemplate(
           upload.template_ref || "",
           upload.original_name,
-          `Current template set to ${upload.original_name}.`,
+          `当前模板已设为 ${upload.original_name}。`,
         );
-        setPathDisplay("uploadedTemplatePath", upload.stored_path, false);
-        setPane("template");
       }),
     );
     list.appendChild(item);
@@ -1265,7 +1635,7 @@ function renderCaseActivity(entries) {
   const list = $("caseActivityList");
   clearNode(list);
   if (!entries.length) {
-    addStackPlaceholder("caseActivityList", "Runs, template actions, and uploads will appear here in reverse chronological order.");
+    addStackPlaceholder("caseActivityList", "运行、模板操作和上传记录会按时间倒序显示在这里。");
     return;
   }
 
@@ -1280,22 +1650,28 @@ function renderCaseActivity(entries) {
     const details = entry.details || {};
     detail.textContent =
       details.workflow
-        ? `${workflowLabel(details.workflow)} | ${details.status || "Completed"}`
+        ? `${workflowLabel(details.workflow)}｜${details.status || "已完成"}`
         : details.original_name
-          ? `File: ${details.original_name}`
-          : details.title || "Recent activity";
+          ? `文件：${details.original_name}`
+          : details.title || "最近活动";
     item.append(title, meta, detail);
-    if (details.run_dir) {
-      item.appendChild(createActionButton("Open result", () => openSavedRun(details.run_dir)));
+    const runReference = runReferenceFromData(details);
+    if (runReference) {
+      item.appendChild(createActionButton("打开结果", () => openSavedRun(runReference)));
     }
-    if (details.output_path) {
-      item.appendChild(createDownloadLink(details.output_path, "Download output"));
-    } else if (details.stored_path) {
-      item.appendChild(createDownloadLink(details.stored_path, "Download file"));
-    } else if (details.run_dir) {
-      const runDir = document.createElement("span");
-      runDir.textContent = `Run: ${details.run_dir}`;
-      item.appendChild(runDir);
+    if (details.download_url) {
+      const activityLink = createDownloadLink(details.download_url, "下载");
+      if (activityLink) {
+        item.appendChild(activityLink);
+      }
+    } else if (details.download_files && typeof details.download_files === "object") {
+      Object.entries(details.download_files).forEach(([key, url]) => {
+        const label = key === "docx" ? "下载 Word" : "下载模板结果";
+        const activityLink = createDownloadLink(url, label);
+        if (activityLink) {
+          item.appendChild(activityLink);
+        }
+      });
     }
     list.appendChild(item);
   });
@@ -1313,8 +1689,8 @@ function ensureSavedRunsSection() {
   section.className = "soft-section";
   section.innerHTML = [
     '<div class="section-title">',
-    "<strong>Saved runs</strong>",
-    "<span>Reopen prior outputs, JSON checks, and generated Word files for this case.</span>",
+    "<strong>已保存运行</strong>",
+    "<span>重新打开这个个案的历史输出和 Word 文件。</span>",
     "</div>",
     '<div id="runArtifactList" class="stack-list muted-list"></div>',
   ].join("");
@@ -1329,7 +1705,7 @@ function renderSavedRuns(runs) {
   }
   clearNode(list);
   if (!runs.length) {
-    addStackPlaceholder("runArtifactList", "Saved workflow and template runs will appear here for reopening.");
+    addStackPlaceholder("runArtifactList", "已保存的工作流和模板运行会显示在这里，方便重新打开。");
     return;
   }
 
@@ -1337,14 +1713,17 @@ function renderSavedRuns(runs) {
     const item = document.createElement("div");
     item.className = "stack-item";
     const title = document.createElement("strong");
-    title.textContent = `${workflowLabel(run.workflow)} | ${run.run_name || "saved run"}`;
+    title.textContent = `${workflowLabel(run.workflow)}｜已保存结果`;
     const meta = document.createElement("span");
     const fileCount = Array.isArray(run.available_files) ? run.available_files.length : 0;
-    meta.textContent = `${formatTimestamp(run.created_at)} | ${fileCount} artifact(s)`;
+    meta.textContent = `${formatTimestamp(run.created_at)}｜${fileCount} 个产物`;
     item.append(title, meta);
-    item.appendChild(createActionButton("Open result", () => openSavedRun(run.run_dir)));
+    const runReference = runReferenceFromData(run);
+    if (runReference) {
+      item.appendChild(createActionButton("打开结果", () => openSavedRun(runReference)));
+    }
     if (run.download_files && run.download_files.docx) {
-      item.appendChild(createDownloadLink(run.download_files.docx, "Download Word"));
+      item.appendChild(createDownloadLink(run.download_files.docx, "下载 Word"));
     }
     list.appendChild(item);
   });
@@ -1353,14 +1732,15 @@ function renderSavedRuns(runs) {
 function renderCaseDetail(payload) {
   state.caseDetail = payload;
   const caseRecord = payload.case;
+  setCaseContext(caseRecord);
   $("caseNotesInput").value = caseRecord.notes || "";
   $("caseSummary").innerHTML = "";
   const title = document.createElement("strong");
   title.textContent = caseRecord.title;
   const body = document.createElement("span");
   body.textContent = caseRecord.client_code
-    ? `Code ${caseRecord.client_code} | ${payload.uploads.length} files | ${payload.recent_runs.length} recent items`
-    : `${payload.uploads.length} files | ${payload.recent_runs.length} recent items`;
+    ? `编号 ${caseRecord.client_code}｜${payload.uploads.length} 个文件｜${payload.recent_runs.length} 条最近记录`
+    : `${payload.uploads.length} 个文件｜${payload.recent_runs.length} 条最近记录`;
   $("caseSummary").append(title, body);
   renderCaseUploads(payload.uploads || []);
   renderSavedRuns(payload.run_artifacts || []);
@@ -1370,34 +1750,54 @@ function renderCaseDetail(payload) {
 
 function clearCaseDetail() {
   state.caseDetail = null;
+  setCaseContext(null);
   $("caseNotesInput").value = "";
-  $("caseSummary").innerHTML = "<strong>Current case</strong><span>No case selected.</span>";
-  $("caseUploadsSummary").innerHTML = "<strong>Linked files</strong><span>Select a case to view its uploaded templates and source materials.</span>";
+  $("caseSummary").innerHTML = "<strong>当前个案</strong><span>尚未选择个案。</span>";
+  $("caseUploadsSummary").innerHTML = "<strong>关联文件</strong><span>选择个案后查看上传的模板和材料。</span>";
   renderCaseExportSummary(null);
   renderWorkspaceBackupSummary(null);
-  addStackPlaceholder("caseUploadsList", "Uploaded Word templates and materials will appear here.");
+  addStackPlaceholder("caseUploadsList", "上传的 Word 模板和材料会显示在这里。");
   ensureSavedRunsSection();
-  addStackPlaceholder("runArtifactList", "Saved workflow and template runs will appear here for reopening.");
-  addStackPlaceholder("caseActivityList", "Runs, template actions, and uploads will appear here in reverse chronological order.");
+  addStackPlaceholder("runArtifactList", "已保存的工作流和模板运行会显示在这里，方便重新打开。");
+  addStackPlaceholder("caseActivityList", "运行、模板操作和上传记录会按时间倒序显示在这里。");
   updateCaseActions();
 }
 
-function showRunError(message) {
-  $("checksPane").textContent = message;
-  setPane("checks");
+function showRunError(error, {
+  retry = Boolean(state.lastRequest),
+  fallback = "这次生成没有完成。请检查材料后重试，已输入的内容仍保留在输入区。",
+} = {}) {
+  const safeMessage = userFacingError(error, fallback);
+  const errorNotice = $("runErrorNotice");
+  if (errorNotice) {
+    errorNotice.textContent = safeMessage;
+    errorNotice.hidden = false;
+  }
+  setRetryVisibility(retry);
+  renderConversation();
+}
+
+function appendTemplateDownload(url, label = "下载模板结果") {
+  const box = $("templateSummary");
+  const link = createDownloadLink(url, label);
+  if (box && link) {
+    box.appendChild(link);
+  }
 }
 
 function updateTemplateResult(data) {
-  if (data.run_dir) {
-    state.runDir = data.run_dir;
-    setPathDisplay("runDir", data.run_dir, false);
+  const runReference = runReferenceFromData(data);
+  if (runReference) {
+    state.runId = runReference;
   }
-  setPathDisplay("filledTemplatePath", data.output_path, true);
-  setPathDisplay("templateDraftPath", data.draft_path, true);
-  setPathDisplay("templateMappingPath", data.mapping_path, true);
-  setPathDisplay("templateReportPath", data.report_path, true);
-  $("templatePane").textContent = formatReportSummary(data.report);
-  setPane("template");
+  setTemplateStatus(formatReportSummary(data.report), "模板处理完成");
+  const downloads = data && data.download_urls && typeof data.download_urls === "object"
+    ? data.download_urls
+    : {};
+  appendTemplateDownload(data && data.download_url, "下载模板结果");
+  if (!data?.download_url) {
+    appendTemplateDownload(downloads.filled_template || downloads.docx, "下载模板结果");
+  }
   updateTemplateAvailability();
 }
 
@@ -1410,62 +1810,99 @@ function templatePayloadBase() {
   };
 }
 
-async function runAgent() {
-  const input = $("inputText").value.trim();
+function currentRunRequest(input) {
+  return {
+    workflow: state.workflow,
+    input,
+    structured: true,
+    render_docx: $("docxToggle").checked,
+    dry_run: false,
+    output_style: $("outputStyleSelect").value,
+    custom_output_style: $("outputCustomStyle").value.trim(),
+    case_id: selectedCaseId(),
+  };
+}
+
+async function runAgent(requestOverride = null) {
+  const input = requestOverride ? String(requestOverride.input || "").trim() : $("inputText").value.trim();
   if (!input) {
-    setStatus("Missing input", "error");
-    showRunError("Enter counselor material before running a workflow.");
+    setStatus("需要输入", "error");
+    showRunError("Input is required.", { retry: false });
     return;
   }
 
-  setStatus("Running", "running");
+  const request = requestOverride || currentRunRequest(input);
+  invalidateRunRequest();
+  const requestSequence = state.runRequestSequence;
+  invalidateSavedRunLoad();
+  clearRunResultState();
+  state.lastRequest = request;
+  state.pendingRun = true;
+  setElementHidden("runErrorNotice", true);
+  setRetryVisibility(false);
+  appendConversationMessage("user", input);
+  appendConversationMessage("assistant", "正在整理你的材料", { pending: true });
+  setStatus("正在生成", "running");
   $("runButton").disabled = true;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.runRequestController = controller;
 
   try {
-    const data = await postJson("/api/run", {
-      workflow: state.workflow,
-      input,
-      structured: $("structuredToggle").checked,
-      render_docx: $("docxToggle").checked,
-      dry_run: $("dryRunToggle").checked,
-      output_style: $("outputStyleSelect").value,
-      custom_output_style: $("outputCustomStyle").value.trim(),
-      case_id: selectedCaseId(),
-    });
+    const data = await postJson("/api/run", request, { signal: controller && controller.signal });
+    if (requestSequence !== state.runRequestSequence) {
+      return;
+    }
+    if (data && data.status === "error") {
+      const responseError = new Error("The run returned an error response.");
+      responseError.code = data.code || "run_failed";
+      responseError.status = Number(data.status_code || data.http_status || 400);
+      responseError.data = data;
+      throw responseError;
+    }
     updateRunResult(data);
     if (selectedCaseId()) {
       await loadCaseDetail(selectedCaseId());
     }
-    setStatus(data.status === "success" ? "Success" : data.status || "Complete", data.status === "error" ? "error" : "success");
+    setStatus(data.status === "success" ? "已完成" : data.status || "已处理", data.status === "error" ? "error" : "success");
   } catch (error) {
-    state.runDir = null;
-    state.structuredOutput = null;
-    updateTemplateAvailability();
-    setStatus("Failed", "error");
-    showRunError(error.message);
+    if (requestSequence !== state.runRequestSequence) {
+      return;
+    }
+    clearRunResultState();
+    removePendingConversationMessage();
+    setStatus("生成失败", "error");
+    showRunError(error);
   } finally {
-    $("runButton").disabled = false;
+    if (requestSequence === state.runRequestSequence) {
+      state.runRequestController = null;
+      $("runButton").disabled = false;
+    }
   }
+}
+
+async function retryRun() {
+  if (!state.lastRequest) {
+    return;
+  }
+  $("inputText").value = state.lastRequest.input || $("inputText").value;
+  await runAgent({ ...state.lastRequest });
 }
 
 async function draftTemplate() {
   const templatePath = $("templatePath").value.trim();
   const rawInput = $("inputText").value.trim();
   if (!templatePath) {
-    $("templatePane").textContent = "Enter a Word template path or upload a .docx template first.";
-    setPane("template");
+    setTemplateStatus("请先输入或上传一个 Word 模板。", "无法起草模板");
     return;
   }
   if (!rawInput) {
-    $("templatePane").textContent = "Enter counselor material before drafting the template.";
-    setPane("template");
+    setTemplateStatus("请先在输入区填写去标识化的咨询材料。", "无法起草模板");
     return;
   }
 
   $("draftTemplateButton").disabled = true;
   $("fillTemplateButton").disabled = true;
-  $("templatePane").textContent = "Understanding the template and drafting slot content...";
-  setPane("template");
+  setTemplateStatus("正在理解模板并起草字段内容…", "正在起草模板");
 
   try {
     const data = await postJson("/api/draft-template", {
@@ -1474,7 +1911,7 @@ async function draftTemplate() {
       style: $("styleSelect").value,
       custom_style: $("customStyle").value.trim(),
       existing_content_policy: $("existingPolicy").value,
-      run_dir: state.runDir,
+      ...runLocatorPayload(state.runId),
       case_id: selectedCaseId(),
     });
     updateTemplateResult(data);
@@ -1482,8 +1919,7 @@ async function draftTemplate() {
       await loadCaseDetail(selectedCaseId());
     }
   } catch (error) {
-    $("templatePane").textContent = error.message;
-    setPane("template");
+    setTemplateStatus(safeErrorMessage(error, "模板起草没有完成，请稍后重试。"), "模板起草失败");
   } finally {
     $("draftTemplateButton").disabled = false;
     updateTemplateAvailability();
@@ -1493,36 +1929,20 @@ async function draftTemplate() {
 async function inspectTemplate() {
   const templatePath = $("templatePath").value.trim();
   if (!templatePath) {
-    $("templateSummary").innerHTML = "<strong>Template scan</strong><span>Enter a Word template path or upload a .docx file first.</span>";
-    $("templatePane").textContent = "Enter a Word template path or upload a .docx file first.";
-    setPane("template");
+    setTemplateStatus("请先输入或上传一个 Word 模板。", "无法查看字段");
     return;
   }
 
   $("inspectTemplateButton").disabled = true;
-  $("templateSummary").innerHTML = "<strong>Template scan</strong><span>Scanning template slots...</span>";
-  $("templatePane").textContent = "Scanning template slots...";
-  setPane("template");
+  setTemplateStatus("正在扫描模板字段…", "模板字段");
 
   try {
     const data = await postJson("/api/inspect-template", templatePayloadBase());
     state.templateSlots = data.slots || [];
-    $("templateSummary").innerHTML = "";
-    const title = document.createElement("strong");
-    title.textContent = "Template scan";
-    const body = document.createElement("span");
-    body.textContent = formatTemplateSummary(data);
-    $("templateSummary").append(title, body);
-    $("templatePane").textContent = formatTemplateSummary(data);
+    setTemplateStatus(formatTemplateSummary(data), "模板字段");
   } catch (error) {
     state.templateSlots = [];
-    $("templateSummary").innerHTML = "";
-    const title = document.createElement("strong");
-    title.textContent = "Template scan failed";
-    const body = document.createElement("span");
-    body.textContent = error.message;
-    $("templateSummary").append(title, body);
-    $("templatePane").textContent = error.message;
+    setTemplateStatus(safeErrorMessage(error, "模板字段扫描没有完成，请稍后重试。"), "模板字段扫描失败");
   } finally {
     $("inspectTemplateButton").disabled = false;
   }
@@ -1531,23 +1951,20 @@ async function inspectTemplate() {
 async function fillTemplateFromStructured() {
   const templatePath = $("templatePath").value.trim();
   if (!canFillFromStructured()) {
-    $("templatePane").textContent = "Run a workflow with structured output first, or use intelligent template drafting above.";
-    setPane("template");
+    setTemplateStatus("请先生成包含结构化结果的工作流，或使用上方的智能起草。", "无法填充模板");
     return;
   }
   if (!templatePath) {
-    $("templatePane").textContent = "Enter a Word template path or upload a .docx template first.";
-    setPane("template");
+    setTemplateStatus("请先输入或上传一个 Word 模板。", "无法填充模板");
     return;
   }
 
   $("fillTemplateButton").disabled = true;
-  $("templatePane").textContent = "Filling the template from structured JSON...";
-  setPane("template");
+  setTemplateStatus("正在用结构化结果填充模板…", "正在填充模板");
 
   try {
     const data = await postJson("/api/fill-template", {
-      run_dir: state.runDir,
+      ...runLocatorPayload(state.runId),
       ...templatePayloadBase(),
     });
     updateTemplateResult(data);
@@ -1555,30 +1972,47 @@ async function fillTemplateFromStructured() {
       await loadCaseDetail(selectedCaseId());
     }
   } catch (error) {
-    $("templatePane").textContent = error.message;
-    setPane("template");
+    setTemplateStatus(safeErrorMessage(error, "模板填充没有完成，请稍后重试。"), "模板填充失败");
   } finally {
     updateTemplateAvailability();
   }
 }
 
-async function openSavedRun(runDir) {
-  if (!runDir) {
+async function openSavedRun(runReference) {
+  if (!runReference) {
     return;
   }
+  invalidateRunRequest();
+  invalidateSavedRunLoad();
+  const sequence = state.savedRunLoadSequence;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.savedRunLoadController = controller;
+  clearRunResultState({ clearRequest: true });
   setStatus("Loading saved run", "running");
   try {
     const data = await postJson("/api/runs", {
       action: "detail",
-      run_dir: runDir,
-    });
+      ...runLocatorPayload(runReference),
+    }, { signal: controller && controller.signal });
+    if (sequence !== state.savedRunLoadSequence) {
+      return;
+    }
+    state.conversation = [];
+    state.lastRequest = null;
     updateRunResult(data);
-    $("auditStatus").textContent = `Loaded saved run ${data.run_name || ""}`.trim();
-    setStatus(`Loaded ${workflowLabel(data.workflow)}`, "success");
-    setPane("markdown");
+    appendConversationMessage("assistant", "这是从个案历史重新打开的结果。请继续复核下方内容。", { pending: false });
+    setWorkspaceNotice(`已重新打开${data.run_name ? `：${data.run_name}` : "保存的结果"}。`, "success");
+    setStatus("已重新打开", "success");
   } catch (error) {
-    setStatus("Failed", "error");
-    showRunError(error.message);
+    if (sequence !== state.savedRunLoadSequence || error && error.name === "AbortError") {
+      return;
+    }
+    setStatus("打开失败", "error");
+    showRunError(error, { fallback: "保存的结果暂时无法打开，请稍后重试。" });
+  } finally {
+    if (sequence === state.savedRunLoadSequence) {
+      state.savedRunLoadController = null;
+    }
   }
 }
 
@@ -1602,9 +2036,9 @@ async function submitAuthForm(event) {
     localStorage.setItem(LOGIN_USERNAME_KEY, data.user.username);
     hideLogin();
     await Promise.all([loadCases(), loadDemoCatalog(), refreshWorkspaceGovernance()]);
-    $("auditStatus").textContent = t("auth.signedInAs", { username: data.user.username });
+    setWorkspaceNotice(t("auth.signedInAs", { username: data.user.username }), "success");
   } catch (error) {
-    $("loginMessage").textContent = error.message;
+    $("loginMessage").textContent = safeErrorMessage(error, "登录没有完成，请检查账号后重试。");
   }
 }
 
@@ -1616,28 +2050,163 @@ function primeLoginForm() {
   setAuthMode("login");
 }
 
-async function logout() {
-  await postJson("/api/logout", {});
+function safeLogoutCleanup(task) {
+  try {
+    task();
+  } catch (_error) {
+    // A stale DOM node must not stop the remaining account isolation cleanup.
+  }
+}
+
+function clearLogoutLocalState() {
+  const continuationController = state.continuationController;
+  safeLogoutCleanup(() => {
+    if (continuationController && typeof continuationController.clear === "function") {
+      continuationController.clear();
+    }
+  });
+  safeLogoutCleanup(() => invalidateDocumentLoad());
+  safeLogoutCleanup(() => destroyDocumentEditor());
+
+  // Keep the state reset independent from DOM rendering or editor teardown.
   state.user = null;
+  state.workflow = "AUTO";
   state.caseId = "";
-  state.lastRunData = null;
+  state.conversation = [];
+  state.templateSlots = [];
+  state.selectedTemplateRef = "";
+  state.selectedTemplateLabel = "";
+  state.caseDetail = null;
+  state.demoCatalog = null;
   state.workspaceGovernance = null;
   state.deploymentReadiness = null;
-  $("caseSelect").innerHTML = '<option value="">No case selected</option>';
-  clearCaseDetail();
-  clearDemoCatalog();
-  renderAccountSummary(null);
-  renderWorkspaceGovernance(null);
-  renderDeploymentReadiness(null);
-  showLogin(t("auth.signedOut"));
+  state.workspacePolicy = { ...DEFAULT_WORKSPACE_POLICY };
+  state.authConfig = { signup_enabled: false, invite_required: false };
+  state.authMode = "login";
+  state.demoCredentialsVisible = null;
+  state.continuationRequestSerial = 0;
+  state.lastRunData = null;
+  state.runId = null;
+  state.structuredOutput = null;
+  state.pendingRun = false;
+  state.lastRequest = null;
+  state.documentEditor = null;
+  state.documentConflict = null;
+  state.documentLoadController = null;
+  state.documentLoading = false;
+  state.documentRunId = "";
+  state.documentCaseId = "";
+  state.documentArtifactKey = "";
+  state.documentPanelClosed = false;
+  state.documentDownloadUrl = "";
+  state.savedRunLoadController = null;
+  state.runRequestController = null;
+
+  safeLogoutCleanup(() => {
+    const caseSelect = $("caseSelect");
+    if (caseSelect) {
+      caseSelect.innerHTML = '<option value="">未选择个案</option>';
+      caseSelect.value = "";
+    }
+  });
+  safeLogoutCleanup(() => {
+    [
+      "inputText",
+      "caseTitleInput",
+      "clientCodeInput",
+      "caseNotesInput",
+      "templatePath",
+      "customStyle",
+      "outputCustomStyle",
+      "templateUpload",
+      "workspaceBackupUpload",
+      "accountCurrentPassword",
+      "accountNewPassword",
+      "accountNewPasswordConfirm",
+      "loginUsername",
+      "loginPassword",
+      "signupPasswordConfirm",
+      "signupInviteCode",
+    ].forEach((id) => {
+      const field = $(id);
+      if (field) field.value = "";
+    });
+  });
+  safeLogoutCleanup(() => {
+    if ($("styleSelect")) $("styleSelect").value = "professional_concise";
+    if ($("existingPolicy")) $("existingPolicy").value = "merge";
+    if ($("templateLlmMapToggle")) $("templateLlmMapToggle").checked = true;
+    if ($("docxToggle")) $("docxToggle").checked = false;
+    if ($("completionEnabled")) $("completionEnabled").checked = true;
+  });
+  safeLogoutCleanup(() => {
+    if ($("completionStatus")) $("completionStatus").textContent = "";
+    if ($("completionGhost")) {
+      $("completionGhost").textContent = "";
+      $("completionGhost").hidden = true;
+    }
+    if ($("undoContinuationButton")) $("undoContinuationButton").hidden = true;
+  });
+  safeLogoutCleanup(() => {
+    if (state.continuationController && typeof state.continuationController.setEnabled === "function") {
+      state.continuationController.setEnabled(true);
+    }
+  });
+  safeLogoutCleanup(() => {
+    if ($("loginCredentialHint")) $("loginCredentialHint").hidden = false;
+  });
+  safeLogoutCleanup(() => localStorage.removeItem(LOGIN_USERNAME_KEY));
+  safeLogoutCleanup(() => clearCaseDetail());
+  safeLogoutCleanup(() => clearDemoCatalog());
+  safeLogoutCleanup(() => renderAccountSummary(null));
+  safeLogoutCleanup(() => renderWorkspaceGovernance(null));
+  safeLogoutCleanup(() => renderDeploymentReadiness(null));
+  safeLogoutCleanup(() => setTemplateStatus("上传或选择 Word 模板后，可查看字段并起草内容。"));
+  safeLogoutCleanup(() => setWorkspaceNotice(""));
+  safeLogoutCleanup(() => setStatus(t("status.waiting"), "idle"));
+  safeLogoutCleanup(() => setElementHidden("runErrorNotice", true));
+  safeLogoutCleanup(() => setRetryVisibility(false));
+  safeLogoutCleanup(() => {
+    const content = $("documentPanelContent");
+    if (content) clearNode(content);
+  });
+  safeLogoutCleanup(() => setDocumentPanelStatus());
+  safeLogoutCleanup(() => setDocumentPanelControls(false));
+  safeLogoutCleanup(() => updateTemplateAvailability());
+  safeLogoutCleanup(() => {
+    const downloadBox = $("docxDownloadAction");
+    if (downloadBox) {
+      downloadBox.hidden = true;
+      clearNode(downloadBox);
+    }
+    const openButton = $("documentOpenButton");
+    if (openButton) openButton.hidden = true;
+    const reloadButton = $("documentReloadButton");
+    if (reloadButton) reloadButton.hidden = true;
+  });
+  safeLogoutCleanup(() => {
+    const documentPanel = $("documentPanel");
+    if (documentPanel) documentPanel.hidden = true;
+  });
+  safeLogoutCleanup(() => setDocumentPanelVisibility(false));
+  safeLogoutCleanup(() => renderConversation());
+}
+
+async function logout() {
+  safeLogoutCleanup(() => invalidateRunRequest());
+  safeLogoutCleanup(() => invalidateSavedRunLoad());
+  clearLogoutLocalState();
+  safeLogoutCleanup(() => showLogin(t("auth.signedOut")));
+  try {
+    await postJson("/api/logout", {});
+  } catch (error) {
+    safeLogoutCleanup(() => showLogin(safeErrorMessage(error, "退出登录请求未完成，本地工作台已清理。")));
+  }
 }
 
 async function checkSession() {
   try {
-    if (shouldShowIntro()) {
-      showIntro();
-      return;
-    }
+    const introPending = shouldShowIntro();
     const data = await getJson("/api/session");
     applyAuthConfig(data.auth_config || {});
     state.workspacePolicy = data.workspace_policy || state.workspacePolicy;
@@ -1645,10 +2214,13 @@ async function checkSession() {
     renderDeploymentReadiness(state.deploymentReadiness);
     if (data.authenticated) {
       state.user = data.user;
+      hideIntro();
       renderAccountSummary(state.user);
       hideLogin();
       await Promise.all([loadCases(), loadDemoCatalog(), refreshWorkspaceGovernance()]);
-      $("auditStatus").textContent = t("auth.signedInAs", { username: data.user.username });
+      setWorkspaceNotice(t("auth.signedInAs", { username: data.user.username }), "success");
+    } else if (introPending) {
+      showIntro();
     } else {
       renderAccountSummary(null);
       clearDemoCatalog();
@@ -1660,14 +2232,14 @@ async function checkSession() {
     clearDemoCatalog();
     renderWorkspaceGovernance(null);
     renderDeploymentReadiness(null);
-    showLogin(error.message);
+    showLogin(safeErrorMessage(error, "登录状态暂时无法确认，请稍后重试。"));
   }
 }
 
 function renderCases(cases) {
   const select = $("caseSelect");
   const current = select.value;
-  select.innerHTML = '<option value="">No case selected</option>';
+  select.innerHTML = '<option value="">未选择个案</option>';
   cases.forEach((caseItem) => {
     const option = document.createElement("option");
     option.value = String(caseItem.id);
@@ -1706,7 +2278,7 @@ async function loadCaseDetail(caseId = selectedCaseId()) {
 async function createCase() {
   const title = $("caseTitleInput").value.trim();
   if (!title) {
-    $("auditStatus").textContent = "Enter a case title first.";
+    setWorkspaceNotice("请先输入个案标题。", "error");
     return;
   }
   const data = await postJson("/api/cases", {
@@ -1720,13 +2292,13 @@ async function createCase() {
   await loadCaseDetail(state.caseId);
   $("caseTitleInput").value = "";
   $("clientCodeInput").value = "";
-  $("auditStatus").textContent = "Case created.";
+  setWorkspaceNotice("个案已创建。", "success");
 }
 
 async function saveCaseNotes() {
   const caseId = selectedCaseId();
   if (!caseId) {
-    $("auditStatus").textContent = "Select a case before saving notes.";
+    setWorkspaceNotice("请先选择个案，再保存笔记。", "error");
     return;
   }
   const payload = await postJson("/api/cases", {
@@ -1737,33 +2309,29 @@ async function saveCaseNotes() {
     notes: $("caseNotesInput").value.trim(),
   });
   await loadCaseDetail(caseId);
-  $("auditStatus").textContent = `Saved case notes for ${payload.case.title}.`;
+  setWorkspaceNotice(`已保存${payload.case.title}的个案笔记。`, "success");
 }
 
 async function exportCasePackage() {
   const caseId = selectedCaseId();
   if (!caseId) {
-    $("auditStatus").textContent = "Select a case before exporting a bundle.";
+    setWorkspaceNotice("请先选择个案，再导出个案资料。", "error");
     return;
   }
   $("exportCaseButton").disabled = true;
-  $("checksPane").textContent = "Building case bundle...";
-  setPane("checks");
+  setWorkspaceNotice("正在整理个案资料…", "running");
   try {
     const payload = await postJson("/api/cases", {
       action: "export",
       case_id: caseId,
     });
     renderCaseExportSummary(payload);
-    $("checksPane").textContent = pretty(payload.manifest || payload);
     if (selectedCaseId()) {
       await loadCaseDetail(selectedCaseId());
     }
-    $("auditStatus").textContent = "Case bundle generated.";
+    setWorkspaceNotice("个案资料已导出。", "success");
   } catch (error) {
-    $("checksPane").textContent = error.message;
-    $("auditStatus").textContent = error.message;
-    setPane("checks");
+    setWorkspaceNotice(safeErrorMessage(error, "个案资料导出没有完成，请稍后重试。"), "error");
   } finally {
     $("exportCaseButton").disabled = false;
   }
@@ -1772,7 +2340,7 @@ async function exportCasePackage() {
 async function deleteCase() {
   const caseId = selectedCaseId();
   if (!caseId) {
-    $("auditStatus").textContent = "Select a case before deleting it.";
+    setWorkspaceNotice("请先选择要删除的个案。", "error");
     return;
   }
   const caseName = selectedCaseTitle() || "this case";
@@ -1787,8 +2355,7 @@ async function deleteCase() {
   if (deleteButton) {
     deleteButton.disabled = true;
   }
-  $("checksPane").textContent = "Deleting case and linked data...";
-  setPane("checks");
+  setWorkspaceNotice("正在删除个案及其关联资料…", "running");
   try {
     const payload = await postJson("/api/cases", {
       action: "delete",
@@ -1798,11 +2365,9 @@ async function deleteCase() {
     $("caseSelect").value = "";
     state.caseId = "";
     clearCaseDetail();
-    $("checksPane").textContent = pretty(payload.summary || payload);
-    $("auditStatus").textContent = `Deleted case ${payload.deleted_case.title}.`;
+    setWorkspaceNotice(`已删除个案${payload.deleted_case.title}。`, "success");
   } catch (error) {
-    $("checksPane").textContent = error.message;
-    $("auditStatus").textContent = error.message;
+    setWorkspaceNotice(safeErrorMessage(error, "个案删除没有完成，请稍后重试。"), "error");
   } finally {
     updateCaseActions();
   }
@@ -1810,16 +2375,13 @@ async function deleteCase() {
 
 async function exportWorkspaceBackup() {
   $("exportWorkspaceButton").disabled = true;
-  $("checksPane").textContent = "Building workspace backup...";
-  setPane("checks");
+  setWorkspaceNotice("正在生成工作台备份…", "running");
   try {
     const payload = await postJson("/api/workspace", { action: "export" });
     renderWorkspaceBackupSummary(payload);
-    $("checksPane").textContent = pretty(payload.manifest || payload);
-    $("auditStatus").textContent = "Workspace backup generated.";
+    setWorkspaceNotice("工作台备份已生成。", "success");
   } catch (error) {
-    $("checksPane").textContent = error.message;
-    $("auditStatus").textContent = error.message;
+    setWorkspaceNotice(safeErrorMessage(error, "工作台备份没有生成，请稍后重试。"), "error");
   } finally {
     $("exportWorkspaceButton").disabled = false;
   }
@@ -1830,31 +2392,28 @@ async function refreshWorkspaceGovernance() {
     const payload = await postJson("/api/workspace", { action: "status" });
     renderWorkspaceGovernance(payload);
   } catch (error) {
-    $("auditStatus").textContent = error.message;
+    setWorkspaceNotice(safeErrorMessage(error, "数据状态暂时无法加载，请稍后重试。"), "error");
   }
 }
 
 async function pruneWorkspaceRetention() {
   const retentionDays = state.workspacePolicy && state.workspacePolicy.retention_days;
   if (!retentionDays) {
-    $("auditStatus").textContent = "This deployment has no retention window configured.";
+    setWorkspaceNotice("当前部署没有配置数据保留期限。", "error");
     return;
   }
   if (!window.confirm(`Prune uploads, saved runs, and audit activity older than ${retentionDays} days?`)) {
     return;
   }
   $("pruneWorkspaceButton").disabled = true;
-  $("checksPane").textContent = "Pruning expired workspace data...";
-  setPane("checks");
+  setWorkspaceNotice("正在清理过期数据…", "running");
   try {
     const payload = await postJson("/api/workspace", { action: "prune" });
     renderWorkspaceGovernance(payload);
-    $("checksPane").textContent = pretty(payload.pruned || payload);
     await loadCases();
-    $("auditStatus").textContent = "Expired workspace data pruned.";
+    setWorkspaceNotice("过期数据已清理。", "success");
   } catch (error) {
-    $("checksPane").textContent = error.message;
-    $("auditStatus").textContent = error.message;
+    setWorkspaceNotice(safeErrorMessage(error, "过期数据清理没有完成，请稍后重试。"), "error");
   } finally {
     $("pruneWorkspaceButton").disabled = false;
   }
@@ -1866,12 +2425,11 @@ async function resetWorkspace() {
   }
   const confirmText = window.prompt('Type "DELETE WORKSPACE" to continue.');
   if (confirmText !== "DELETE WORKSPACE") {
-    $("auditStatus").textContent = "Workspace reset canceled.";
+    setWorkspaceNotice("已取消清空工作台。", "idle");
     return;
   }
   $("resetWorkspaceButton").disabled = true;
-  $("checksPane").textContent = "Deleting all workspace data...";
-  setPane("checks");
+  setWorkspaceNotice("正在清空工作台数据…", "running");
   try {
     const payload = await postJson("/api/workspace", {
       action: "reset",
@@ -1880,11 +2438,9 @@ async function resetWorkspace() {
     renderWorkspaceBackupSummary(null);
     renderWorkspaceGovernance({ policy: payload.policy, summary: { counts: {}, storage: { total_bytes: 0 } } });
     await loadCases();
-    $("checksPane").textContent = pretty(payload.summary || payload);
-    $("auditStatus").textContent = "Workspace cleared.";
+    setWorkspaceNotice("工作台已清空。", "success");
   } catch (error) {
-    $("checksPane").textContent = error.message;
-    $("auditStatus").textContent = error.message;
+    setWorkspaceNotice(safeErrorMessage(error, "工作台清空没有完成，请稍后重试。"), "error");
   } finally {
     $("resetWorkspaceButton").disabled = false;
   }
@@ -1893,15 +2449,14 @@ async function resetWorkspace() {
 async function restoreWorkspaceBackup() {
   const file = $("workspaceBackupUpload").files[0];
   if (!file) {
-    $("auditStatus").textContent = "Choose a workspace backup .zip first.";
+    setWorkspaceNotice("请先选择工作台备份 .zip 文件。", "error");
     return;
   }
   if (!window.confirm("Restoring a backup will replace this account's current cases, uploads, and run history. Continue?")) {
     return;
   }
   $("restoreWorkspaceButton").disabled = true;
-  $("checksPane").textContent = "Restoring workspace backup...";
-  setPane("checks");
+  setWorkspaceNotice("正在恢复工作台备份…", "running");
   try {
     const backupBase64 = await fileToBase64(file);
     const payload = await postJson("/api/workspace", {
@@ -1910,12 +2465,10 @@ async function restoreWorkspaceBackup() {
     });
     renderWorkspaceBackupSummary(null);
     $("workspaceBackupUpload").value = "";
-    $("checksPane").textContent = pretty(payload.manifest || payload);
     await loadCases();
-    $("auditStatus").textContent = "Workspace restored from backup.";
+    setWorkspaceNotice("工作台备份已恢复。", "success");
   } catch (error) {
-    $("checksPane").textContent = error.message;
-    $("auditStatus").textContent = error.message;
+    setWorkspaceNotice(safeErrorMessage(error, "工作台备份恢复没有完成，请稍后重试。"), "error");
   } finally {
     $("restoreWorkspaceButton").disabled = false;
   }
@@ -1938,9 +2491,7 @@ async function uploadTemplate() {
   if (!file) {
     return;
   }
-  setPathDisplay("uploadedTemplatePath", null);
-  $("templatePane").textContent = "Uploading template...";
-  setPane("template");
+  setTemplateStatus("正在上传模板…", "上传模板");
   try {
     const contentBase64 = await fileToBase64(file);
     const data = await postJson("/api/upload", {
@@ -1955,26 +2506,25 @@ async function uploadTemplate() {
       "Template uploaded. You can scan slots or start intelligent drafting now.",
     );
     state.workspacePolicy = data.policy || state.workspacePolicy;
-    setPathDisplay("uploadedTemplatePath", data.upload.stored_path, false);
     if (selectedCaseId()) {
       await loadCaseDetail(selectedCaseId());
     }
     await refreshWorkspaceGovernance();
   } catch (error) {
-    $("templatePane").textContent = error.message;
+    setTemplateStatus(safeErrorMessage(error, "模板上传没有完成，请稍后重试。"), "模板上传失败");
   }
 }
 
 async function changeWorkspacePassword() {
   if (!state.user) {
-    $("auditStatus").textContent = t("password.loginFirst");
+    setWorkspaceNotice(t("password.loginFirst"), "error");
     return;
   }
   const currentPassword = $("accountCurrentPassword").value;
   const newPassword = $("accountNewPassword").value;
   const newPasswordConfirm = $("accountNewPasswordConfirm").value;
   if (!currentPassword || !newPassword || !newPasswordConfirm) {
-    $("auditStatus").textContent = t("password.fillFields");
+    setWorkspaceNotice(t("password.fillFields"), "error");
     return;
   }
   const button = $("changePasswordButton");
@@ -1991,9 +2541,9 @@ async function changeWorkspacePassword() {
     $("accountCurrentPassword").value = "";
     $("accountNewPassword").value = "";
     $("accountNewPasswordConfirm").value = "";
-    $("auditStatus").textContent = data.message || t("password.updated");
+    setWorkspaceNotice(data.message || t("password.updated"), "success");
   } catch (error) {
-    $("auditStatus").textContent = error.message;
+    setWorkspaceNotice(safeErrorMessage(error, "密码修改没有完成，请稍后重试。"), "error");
   } finally {
     button.disabled = false;
   }
@@ -2032,10 +2582,50 @@ function initializeWorkspaceBackupUi() {
   }
 }
 
-document.querySelectorAll(".tab").forEach((button) => {
-  button.addEventListener("click", () => setPane(button.dataset.tab));
-});
+function initializeContinuationUi() {
+  const input = $("inputText");
+  const ghost = $("completionGhost");
+  const status = $("completionStatus");
+  const enabled = $("completionEnabled");
+  const undoButton = $("undoContinuationButton");
+  const factory = typeof window !== "undefined" && window.WorkbenchCompletion
+    ? window.WorkbenchCompletion.createContinuationController
+    : null;
+  const request = typeof window !== "undefined" && typeof window.WorkbenchContinuationRequest === "function"
+    ? window.WorkbenchContinuationRequest
+    : requestContinuation;
+  if (!input || !factory) {
+    if (status) status.textContent = "续写服务尚未接通";
+    return;
+  }
+  state.continuationController = factory({
+    input,
+    ghost,
+    status,
+    enabled,
+    request,
+    delay: 650,
+    onChange: (event) => {
+      if (!undoButton) {
+        return;
+      }
+      if (event.type === "continuation-accepted") {
+        undoButton.hidden = false;
+      } else if (event.type === "continuation-undone" || event.type === "input") {
+        undoButton.hidden = true;
+      }
+    },
+  });
+  if (undoButton) {
+    undoButton.addEventListener("click", () => {
+      if (state.continuationController && state.continuationController.undo()) {
+        undoButton.hidden = true;
+      }
+    });
+  }
+}
 
+// Browser bootstrap
 document.querySelectorAll(".accordion-trigger").forEach((button) => {
   button.addEventListener("click", () => {
     const section = button.closest(".accordion-section");
@@ -2056,7 +2646,27 @@ document.addEventListener("pointermove", (event) => {
   document.documentElement.style.setProperty("--mouse-y", `${event.clientY}px`);
 });
 
-$("runButton").addEventListener("click", runAgent);
+$("runButton").addEventListener("click", () => runAgent());
+$("retryRunButton").addEventListener("click", retryRun);
+$("documentOpenButton").addEventListener("click", () => {
+  state.documentPanelClosed = false;
+  setDocumentPanelVisibility(Boolean(state.documentArtifactKey));
+});
+$("documentPanelCloseButton").addEventListener("click", () => {
+  state.documentPanelClosed = true;
+  setDocumentPanelVisibility(false);
+});
+$("documentReloadButton").addEventListener("click", reloadCurrentDocument);
+$("documentSaveButton").addEventListener("click", () => {
+  if (state.documentEditor) {
+    state.documentEditor.save();
+  }
+});
+$("documentRegenerateButton").addEventListener("click", () => {
+  if (state.documentEditor) {
+    state.documentEditor.regenerate();
+  }
+});
 $("sideCollapseButton").addEventListener("click", () => setSideCollapsed(true));
 $("sideExpandButton").addEventListener("click", () => setSideCollapsed(false));
 $("sideResizeHandle").addEventListener("pointerdown", beginSideResize);
@@ -2068,6 +2678,8 @@ $("replayIntroButton").addEventListener("click", (event) => {
 });
 $("localeZhButton").addEventListener("click", () => applyLocale("zh-CN"));
 $("localeEnButton").addEventListener("click", () => applyLocale("en"));
+$("workspaceLocaleZhButton").addEventListener("click", () => applyLocale("zh-CN"));
+$("workspaceLocaleEnButton").addEventListener("click", () => applyLocale("en"));
 $("authModeLogin").addEventListener("click", () => setAuthMode("login"));
 $("authModeSignup").addEventListener("click", () => setAuthMode("signup"));
 $("loginForm").addEventListener("submit", submitAuthForm);
@@ -2083,6 +2695,8 @@ $("pruneWorkspaceButton").addEventListener("click", pruneWorkspaceRetention);
 $("resetWorkspaceButton").addEventListener("click", resetWorkspace);
 $("changePasswordButton").addEventListener("click", changeWorkspacePassword);
 $("caseSelect").addEventListener("change", () => {
+  invalidateSavedRunLoad();
+  resetDocumentPanel();
   state.caseId = selectedCaseId();
   updateCaseActions();
   loadCaseDetail(state.caseId);
@@ -2103,4 +2717,6 @@ clearCaseDetail();
 clearDemoCatalog();
 renderAccountSummary(null);
 renderWorkspaceGovernance(null);
+renderConversation();
+initializeContinuationUi();
 checkSession();
