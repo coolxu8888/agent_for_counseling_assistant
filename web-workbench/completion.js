@@ -217,8 +217,9 @@
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && lastAcceptance) {
-        event.preventDefault();
-        undo();
+        if (undo()) {
+          event.preventDefault();
+        }
       }
     }
 

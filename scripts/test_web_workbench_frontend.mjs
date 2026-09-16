@@ -110,20 +110,25 @@ const bootstrapStart = source.indexOf('// Browser bootstrap');
 assert.ok(bootstrapStart > 0, "frontend function definitions must load before browser bootstrap");
 
 const elements = new Map();
-elements.set("docxPath", new ElementStub("span", { hidden: true }));
 elements.set("docxDownloadAction", new ElementStub("div", { hidden: true }));
 elements.set("messageList", new ElementStub("section"));
 elements.set("inputText", new ElementStub("textarea"));
 elements.set("retryRunButton", new ElementStub("button", { hidden: true }));
+elements.set("documentPanel", new ElementStub("aside", { hidden: true }));
+elements.set("workspace", new ElementStub("section"));
+elements.set("globalLocaleSwitch", new ElementStub("div"));
+elements.set("workspaceLocaleSwitch", new ElementStub("div"));
 const getElement = (id) => {
   if (!elements.has(id)) elements.set(id, new ElementStub());
   return elements.get(id);
 };
 const documentStub = {
   documentElement: { lang: "" },
+  body: new ElementStub("body"),
   getElementById: getElement,
   createElement: (tagName) => new ElementStub(tagName),
   querySelectorAll: () => [],
+  querySelector: (selector) => selector === ".workspace" ? getElement("workspace") : null,
   addEventListener: () => {},
 };
 const context = vm.createContext({
@@ -139,6 +144,7 @@ assert.match(indexSource, /id="messageList"/, "the workbench must render a conve
 assert.match(indexSource, /id="completionEnabled"/, "the composer must expose the continuation toggle");
 assert.match(indexSource, /id="retryRunButton"/, "failed runs must expose an explicit retry action");
 assert.match(indexSource, /id="documentPanel"/, "the workbench must include a hidden document drawer");
+assert.match(indexSource, /id="workspaceLocaleSwitch"/, "the authenticated workspace must keep language controls in the topbar");
 assert.match(indexSource, /href="\/document-editor\.css"/, "the document editor stylesheet must load in the product shell");
 assert.match(indexSource, /src="\/document-editor\.js"/, "the document editor module must load before the app bootstrap");
 assert.doesNotMatch(indexSource, /class="result-tabs"/, "engineering result tabs must not be visible in the product shell");
@@ -147,12 +153,34 @@ assert.match(source, /\$\("runButton"\)\.addEventListener\("click", \(\) => runA
 assert.match(source, /fetch\("\/api\/continue"/, "continuation must use the authenticated Web service endpoint");
 assert.match(source, /\/api\/documents\?run_id=/, "the Word drawer must load canonical current-document state");
 assert.doesNotMatch(source, /action:\s*"detail",\s*\n\s*run_dir:/, "saved-run detail requests must prefer opaque run ids");
-const visibleActionIndex = indexSource.indexOf('id="docxDownloadAction"');
-assert.ok(visibleActionIndex >= 0, "application markup must include the visible Word action container");
-assert.ok(
-  visibleActionIndex < indexSource.indexOf('id="legacyUiState"'),
-  "visible Word action container must be in the application UI, not hidden compatibility state",
-);
+assert.doesNotMatch(indexSource, /id="legacyUiState"|id="jsonPane"|id="checksPane"|id="markdownPane"|id="dryRunToggle"|id="structuredToggle"/, "engineering-only hidden compatibility state must be removed");
+assert.doesNotMatch(source, /jsonPane|checksPane|markdownPane|dryRunToggle|structuredToggle|run_dir/, "the product client must not depend on hidden diagnostic panes or filesystem run paths");
+
+const requestDefaults = vm.runInContext('currentRunRequest("材料")', context);
+assert.equal(requestDefaults.structured, true, "structured output is a product contract, not a hidden toggle");
+assert.equal(requestDefaults.dry_run, false, "the product client must not expose dry-run mode");
+assert.equal(JSON.stringify(vm.runInContext('runLocatorPayload("agent-runs/run-legacy")', context)), "{}", "filesystem run paths must never be sent to the product API");
+
+vm.runInContext('setDocumentPanelVisibility(true)', context);
+assert.equal(getElement("documentPanel").hidden, false, "opening the document drawer must reveal it");
+assert.equal(documentStub.body.classList.contains("document-modal-open"), true, "the narrow document drawer must lock background scrolling");
+vm.runInContext('setDocumentPanelVisibility(false)', context);
+assert.equal(documentStub.body.classList.contains("document-modal-open"), false, "closing the document drawer must restore background scrolling");
+vm.runInContext('showLogin();', context);
+assert.equal(getElement("globalLocaleSwitch").hidden, false, "pre-auth users must keep the language switch available");
+assert.equal(getElement("workspaceLocaleSwitch").hidden, true, "workspace language controls stay hidden behind the login surface");
+vm.runInContext('hideLogin();', context);
+assert.equal(getElement("globalLocaleSwitch").hidden, true, "the floating language switch must leave the authenticated viewport");
+assert.equal(getElement("workspaceLocaleSwitch").hidden, false, "authenticated users must get a stable topbar language switch");
+context.__customReadiness = { checks: [{ id: "operator_auth", status: "pass" }] };
+vm.runInContext('renderDeploymentReadiness(__customReadiness);', context);
+assert.equal(getElement("loginCredentialHint").hidden, true, "formal operator credentials must not show demo passwords");
+context.__demoReadiness = { checks: [{ id: "operator_auth", status: "fail" }] };
+vm.runInContext('renderDeploymentReadiness(__demoReadiness);', context);
+assert.equal(getElement("loginCredentialHint").hidden, false, "demo credentials may be shown only for the demo operator configuration");
+vm.runInContext('state.user = { username: "controlled" }; showIntro(); completeIntro();', context);
+assert.equal(getElement("introOverlay").classList.contains("hidden"), true, "continuing past the intro must hide it");
+assert.equal(getElement("loginOverlay").classList.contains("hidden"), true, "an already authenticated session must not reopen login after intro completion");
 
 let continuationCall = null;
 context.fetch = async (url, options) => {
@@ -181,19 +209,9 @@ assert.equal(
   "new workbench requests must address runs by opaque run id",
 );
 assert.equal(
-  JSON.stringify(vm.runInContext('runLocatorPayload("agent-runs/run-legacy")', context)),
-  JSON.stringify({ run_dir: "agent-runs/run-legacy" }),
-  "legacy saved records may retain the prior run directory locator",
-);
-assert.equal(
   vm.runInContext('createDownloadLink("/api/runs/run-opaque-1/artifacts/docx", "下载 Word").href', context),
   "/api/runs/run-opaque-1/artifacts/docx",
   "opaque artifact endpoints must remain direct authenticated URLs",
-);
-assert.equal(
-  vm.runInContext('createDownloadLink("agent-runs/run-legacy/output.docx", "下载 Word").href', context),
-  "/files/agent-runs%2Frun-legacy%2Foutput.docx",
-  "legacy stored paths must keep using the compatibility download endpoint",
 );
 
 const payload = {
@@ -228,13 +246,6 @@ assert.ok(
   "successful runs must render assistant output as a conversation message",
 );
 
-const modeBox = getElement("workflowModeSummary");
-assert.equal(modeBox.children.length, 2, "rendering flow must populate the workflow mode card");
-assert.match(modeBox.children[1].textContent, /首访准备/);
-assert.doesNotMatch(modeBox.children[1].textContent, /Initial interview prep/);
-
-const telemetryBox = getElement("docxPath");
-assert.equal(telemetryBox.hidden, true, "telemetry remains hidden from users and accessibility queries");
 const docxBox = getElement("docxDownloadAction");
 assert.equal(docxBox.hidden, false, "Word result actions must live in a visible region");
 assert.equal(docxBox.children.length, 1, "successful Word output must render one visible download anchor");
@@ -244,6 +255,19 @@ assert.equal(anchor.hidden, false);
 assert.equal(anchor.href, payload.docx.download_url);
 assert.match(anchor.textContent, /下载可编辑 Word 文档/);
 assert.match(anchor.textContent, /output\.docx/);
+
+context.__exportPayload = {
+  download_url: "/api/cases/12/export",
+  manifest: { artifacts: { run_count: 1, upload_count: 2, audit_log_count: 3 } },
+};
+vm.runInContext("renderCaseExportSummary(__exportPayload);", context);
+assert.equal(getElement("caseExportSummary").children.at(-1).href, context.__exportPayload.download_url, "case exports must use the server-provided download URL");
+context.__backupPayload = {
+  download_url: "/api/workspace/backup/download",
+  manifest: { counts: { cases: 1, uploads: 2, runs: 3 } },
+};
+vm.runInContext("renderWorkspaceBackupSummary(__backupPayload);", context);
+assert.equal(getElement("workspaceBackupSummary").children.at(-1).href, context.__backupPayload.download_url, "workspace backups must use the server-provided download URL");
 
 const w2Payload = {
   status: "success",
@@ -263,7 +287,6 @@ const w2Payload = {
 context.__payload = w2Payload;
 vm.runInContext('applyLocale("zh-CN"); updateRunResult(__payload);', context);
 
-assert.match(getElement("intentDisplay").textContent, /个案背景|BPS/);
 assert.equal(docxBox.hidden, false, "W2 Word output must render in the visible action region");
 assert.equal(docxBox.children.length, 1, "W2 successful Word output must render one visible download anchor");
 assert.equal(docxBox.children[0].href, w2Payload.docx.download_url);
@@ -298,15 +321,6 @@ const w3Payload = {
 context.__payload = w3Payload;
 vm.runInContext('applyLocale("zh-CN"); updateRunResult(__payload);', context);
 
-assert.match(getElement("intentDisplay").textContent, /咨询记录/);
-assert.doesNotMatch(getElement("intentDisplay").textContent, /Session note/);
-const w3Brief = getElement("w3RecordBrief");
-assert.equal(w3Brief.children.length, 2, "W3 record brief must render a visible summary card");
-assert.match(w3Brief.children[0].textContent, /W3 咨询记录摘要/);
-assert.match(w3Brief.children[1].textContent, /格式: SOAP/);
-assert.match(w3Brief.children[1].textContent, /风险重点/);
-assert.match(w3Brief.children[1].textContent, /下次重点/);
-assert.doesNotMatch(w3Brief.children[1].textContent, /Risk highlight|Next focus/);
 assert.equal(docxBox.hidden, false, "W3 Word output must render in the visible action region");
 assert.equal(docxBox.children.length, 1, "W3 successful Word output must render one visible download anchor");
 assert.equal(docxBox.children[0].href, w3Payload.docx.download_url);
@@ -334,8 +348,6 @@ const w4Payload = {
 context.__payload = w4Payload;
 vm.runInContext('applyLocale("zh-CN"); updateRunResult(__payload);', context);
 
-assert.match(getElement("intentDisplay").textContent, /个案概念化/);
-assert.doesNotMatch(getElement("intentDisplay").textContent, /Conceptualization/);
 assert.equal(docxBox.hidden, false, "W4 Word output must render in the visible action region");
 assert.equal(docxBox.children.length, 1, "W4 successful Word output must render one visible download anchor");
 assert.equal(docxBox.children[0].href, w4Payload.docx.download_url);
@@ -363,8 +375,6 @@ const w5Payload = {
 context.__payload = w5Payload;
 vm.runInContext('applyLocale("zh-CN"); updateRunResult(__payload);', context);
 
-assert.match(getElement("intentDisplay").textContent, /下次会谈计划/);
-assert.doesNotMatch(getElement("intentDisplay").textContent, /Next-session plan/);
 assert.equal(docxBox.hidden, false, "W5 Word output must render in the visible action region");
 assert.equal(docxBox.children.length, 1, "W5 successful Word output must render one visible download anchor");
 assert.equal(docxBox.children[0].href, w5Payload.docx.download_url);
@@ -392,8 +402,6 @@ const w6Payload = {
 context.__payload = w6Payload;
 vm.runInContext('applyLocale("zh-CN"); updateRunResult(__payload);', context);
 
-assert.match(getElement("intentDisplay").textContent, /\u54a8\u8be2\u8def\u7ebf\u56fe/);
-assert.doesNotMatch(getElement("intentDisplay").textContent, /Counseling roadmap/);
 assert.equal(docxBox.hidden, false, "W6 Word output must render in the visible action region");
 assert.equal(docxBox.children.length, 1, "W6 successful Word output must render one visible download anchor");
 assert.equal(docxBox.children[0].href, w6Payload.docx.download_url);
@@ -414,7 +422,7 @@ const opaqueRunPayload = {
 };
 context.__payload = opaqueRunPayload;
 vm.runInContext("updateRunResult(__payload);", context);
-assert.equal(vm.runInContext("state.runDir", context), "run-product-safe");
+assert.equal(vm.runInContext("state.runId", context), "run-product-safe");
 assert.equal(docxBox.children[0].href, opaqueRunPayload.docx.download_url);
 
 const savedRunRequests = [];
@@ -442,7 +450,7 @@ resolveFirstSavedRun({
   json: async () => ({ status: "success", run_id: "saved-one", workflow: "W1", clean_output: "stale saved output" }),
 });
 await firstSavedRunPromise;
-assert.equal(vm.runInContext("state.runDir", context), "saved-two", "a stale history response must not replace the newer run");
+assert.equal(vm.runInContext("state.runId", context), "saved-two", "a stale history response must not replace the newer run");
 assert.deepEqual(
   savedRunRequests.map(({ action, run_id, run_dir }) => ({ action, run_id, run_dir })),
   [
@@ -636,4 +644,27 @@ acceptInput.dispatch("keydown", { key: "Escape" });
 assert.equal(acceptGhost.textContent, "", "Escape dismisses a continuation candidate");
 assert.equal(accept.undo(), true, "the accepted candidate can be undone once");
 assert.equal(acceptInput.value, "已有", "undo restores the pre-accept input exactly");
+
+const nativeUndoInput = new EventTargetStub();
+const nativeUndoGhost = new EventTargetStub();
+const nativeUndoStatus = new EventTargetStub();
+const nativeUndo = createContinuationController({
+  input: nativeUndoInput,
+  ghost: nativeUndoGhost,
+  status: nativeUndoStatus,
+  delay: 0,
+  request: async () => "续写",
+});
+nativeUndoInput.value = "已有";
+nativeUndoInput.selectionStart = 2;
+nativeUndoInput.selectionEnd = 2;
+nativeUndoInput.dispatch("input");
+await new Promise((resolve) => setTimeout(resolve, 0));
+nativeUndoInput.dispatch("keydown", { key: "Tab" });
+nativeUndoInput.value += "手动";
+nativeUndoInput.selectionStart = nativeUndoInput.value.length;
+nativeUndoInput.selectionEnd = nativeUndoInput.value.length;
+const nativeUndoEvent = nativeUndoInput.dispatch("keydown", { key: "z", ctrlKey: true });
+assert.notEqual(nativeUndoEvent.defaultPrevented, true, "Ctrl+Z must stay native after manual edits invalidate continuation undo");
+assert.equal(nativeUndoInput.value, "已有续写手动", "native Ctrl+Z must not be replaced by a stale continuation undo");
 console.log("continuation interaction contract: PASS");

@@ -65,9 +65,11 @@ class WebWorkbenchTest(unittest.TestCase):
 
         self.assertIn("<title>Counselor Assistant</title>", html)
         self.assertNotIn("?/title>", html)
-        self.assertIn("&lt;&lt;</button>", html)
-        self.assertIn('id="intentSummary"', html)
+        self.assertNotIn("&lt;&lt;</button>", html)
+        self.assertNotIn('id="legacyUiState"', html)
+        self.assertNotIn('id="jsonPane"', html)
         self.assertIn('id="localeZhButton"', html)
+        self.assertIn('id="workspaceLocaleSwitch"', html)
         self.assertIn("咨询师工作台登录", html)
         self.assertIn("demo / demo123", html)
 
@@ -1166,7 +1168,7 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertIn('id="deploymentReadinessSummary"', html)
         self.assertIn('id="accountSummary"', html)
         self.assertIn('id="changePasswordButton"', html)
-        self.assertIn("Deployment readiness", html)
+        self.assertIn('id="deploymentReadinessSummary"', html)
 
     def test_handle_signup_requires_enabled_policy(self):
         with tempfile.TemporaryDirectory() as tmp:
