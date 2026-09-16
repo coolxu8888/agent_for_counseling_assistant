@@ -1226,7 +1226,11 @@ def check_document_editor_integration():
 
 
 def check_smart_continuation_integration():
-    source = _source_text("web-workbench/app.js", "web-workbench/index.html")
+    source = _source_text(
+        "web-workbench/app.js",
+        "web-workbench/index.html",
+        "web-workbench/completion.js",
+    )
     markers = ("compositionstart", "compositionend", "keydown", "Tab", "Escape")
     missing = [marker for marker in markers if marker not in source]
     if missing:
@@ -1959,6 +1963,25 @@ class ReleaseAcceptanceUtilityTest(unittest.TestCase):
                 "markers found",
                 evidence_type="static-readiness",
             )
+
+    def test_smart_continuation_readiness_includes_split_module(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            web_root = Path(tmp)
+            (web_root / "app.js").write_text("// host wiring\n", encoding="utf-8")
+            (web_root / "index.html").write_text(
+                '<script src="completion.js"></script>\n', encoding="utf-8"
+            )
+            (web_root / "completion.js").write_text(
+                "compositionstart compositionend keydown Tab Escape\n", encoding="utf-8"
+            )
+            with patch.dict(
+                check_smart_continuation_integration.__globals__,
+                {"WEB_ROOT": web_root},
+            ):
+                result = check_smart_continuation_integration()
+
+        self.assertEqual(result.status, UNVERIFIED)
+        self.assertNotIn("source markers absent", result.evidence)
 
     def test_integration_mode_excludes_target_environment(self):
         self.assertEqual(scopes_for_mode("integration"), ("baseline", "new"))
