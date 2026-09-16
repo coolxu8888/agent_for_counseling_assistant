@@ -1,6 +1,6 @@
 # Web Task A 交接
 
-更新时间：2026-09-16（审查修复 round 1）
+更新时间：2026-09-16（审查修复 round 2）
 
 ## 交付边界
 
@@ -16,6 +16,7 @@ A 本批收尾了原生 Web 主工作台的前端接线和智能续写交互；�
 
 - `290a558`：`web-workbench/index.html`、`web-workbench/app.js`、`web-workbench/styles.css`、`web-workbench/completion.js`、`scripts/test_web_workbench_frontend.mjs`、`scripts/test_web_workbench.py`。
 - `3df58db`：审查修复 round 1；覆盖登出账号隔离、200/error 运行响应、安全错误映射、运行/Word 状态隔离、pending Escape、文档 CAS `expected_revision`，并更新前端与 Python HTML 合同测试。
+- `4b1db7c`：审查修复 round 2；登出先执行可继续的本地账号隔离清理，再 best-effort 请求服务端；网络/401 失败不再阻断清理，且只显示固定安全提示。回归覆盖续写 pending、运行/模板/Word/会话/账号表单 DOM 与状态，以及清理编辑器抛错时仍继续清理。
 - 本文件随后作为 A 交接记录提交；代码提交保持 detached worktree，不 push、不部署。
 
 ## 接线与依赖
@@ -32,6 +33,7 @@ A 本批收尾了原生 Web 主工作台的前端接线和智能续写交互；�
 - `$env:PYTHONPATH='scripts'; $env:NO_PROXY='127.0.0.1,localhost,::1'; python -m unittest scripts.test_web_workbench`：115 tests，`OK`。输出中的 `Agent run failed: secret provider token` 是既有错误路径测试日志，进程退出码为 0。
 - `git diff --check`：通过；仅有 Git 的换行格式提示，无 whitespace error。
 - 审查修复 RED/GREEN：普通用户诊断 DOM RED → 移除三个摘要节点 → GREEN；文档保存 CAS RED（缺少 `expected_revision`）→ 增加顶层字段 → GREEN；登出登录字段 RED → 清理账号表单与续写 ghost/撤销 DOM → GREEN。
+- 审查修复 round 2 RED/GREEN：合成 logout 网络拒绝时旧实现直接抛出 `C:\\private\\logout-trace.json` 错误、未清理 → `4b1db7c` 将本地清理置于 best-effort 请求前，并隔离清理异常 → GREEN；合成编辑器 `destroy()` 路径错误也不阻断清理，登录提示不回显路径。
 
 ## 尚未验证项与协调任务动作
 
