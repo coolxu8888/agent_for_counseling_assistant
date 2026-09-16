@@ -1470,8 +1470,20 @@ def upload_template_ref(upload):
 
 
 def serialize_upload(upload):
-    payload = dict(upload)
+    allowed_fields = (
+        "id",
+        "case_id",
+        "original_name",
+        "content_type",
+        "size_bytes",
+        "created_at",
+    )
+    payload = {key: upload[key] for key in allowed_fields if key in upload}
+    upload_id = payload.get("id")
     payload["template_ref"] = upload_template_ref(upload)
+    payload["download_url"] = (
+        f"/api/uploads/{int(upload_id)}/download" if upload_id is not None else None
+    )
     return payload
 
 
@@ -1663,7 +1675,12 @@ def available_run_files(run_dir):
     return files
 
 
-WEB_DOWNLOAD_ARTIFACT_KEYS = ("docx", "filled_template")
+WEB_DOWNLOAD_ARTIFACT_KEYS = (
+    "docx",
+    "filled_template",
+    "case_export",
+    "workspace_backup",
+)
 
 
 def _web_run_id(value):
@@ -1684,7 +1701,25 @@ def find_web_run_record(user_id, run_id):
     return None
 
 
-def visible_run_downloads(run_dir, run_id):
+def run_artifact_path(run_dir, artifact_key, record=None):
+    run_dir = Path(run_dir).resolve()
+    if artifact_key in {"docx", "filled_template"}:
+        return run_dir / RUN_ARTIFACT_FILE_NAMES[artifact_key]
+    workflow = str((record or {}).get("workflow") or "")
+    if artifact_key == "case_export":
+        if workflow and workflow != "CASE-EXPORT":
+            return None
+        candidates = sorted(run_dir.glob("case-*-package.zip"))
+    elif artifact_key == "workspace_backup":
+        if workflow and workflow != "WORKSPACE-BACKUP":
+            return None
+        candidates = sorted(run_dir.glob("workspace-backup-*.zip"))
+    else:
+        return None
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def visible_run_downloads(run_dir, run_id, record=None):
     run_dir = Path(run_dir).resolve()
     run_id = _web_run_id(run_id)
     if not run_id:
@@ -1692,16 +1727,16 @@ def visible_run_downloads(run_dir, run_id):
     downloads = {}
     filenames = []
     for key in WEB_DOWNLOAD_ARTIFACT_KEYS:
-        filename = RUN_ARTIFACT_FILE_NAMES[key]
-        if (run_dir / filename).is_file():
-            filenames.append(filename)
+        target = run_artifact_path(run_dir, key, record=record)
+        if target and target.is_file():
+            filenames.append(target.name)
             downloads[key] = f"/api/runs/{quote(run_id, safe='')}/artifacts/{key}"
     return downloads, filenames
 
 
 def summarize_run_artifact(record):
     run_dir = Path(record["run_dir"]).resolve()
-    downloads, filenames = visible_run_downloads(run_dir, run_dir.name)
+    downloads, filenames = visible_run_downloads(run_dir, run_dir.name, record=record)
     return {
         "run_id": run_dir.name,
         "case_id": record.get("case_id"),
@@ -1905,7 +1940,19 @@ def handle_api_run(payload):
 
 def handle_render_docx(payload):
     try:
-        run_dir, structured_path = require_run_file(payload.get("run_dir"), "structured_output.json")
+        requested_run_id = _web_run_id(payload.get("run_id"))
+        if payload.get("run_id") and not requested_run_id:
+            return error_response(404, "Run not found.")
+        if requested_run_id:
+            user_id = int(payload["user_id"]) if payload.get("user_id") else None
+            run_record = find_web_run_record(user_id, requested_run_id) if user_id else None
+            if not run_record:
+                return error_response(404, "Run not found.")
+            run_dir, structured_path = require_run_file(
+                run_record["run_dir"], "structured_output.json"
+            )
+        else:
+            run_dir, structured_path = require_run_file(payload.get("run_dir"), "structured_output.json")
         require_run_dir_access(payload.get("user_id"), run_dir)
         data = json.loads(structured_path.read_text(encoding="utf-8"))
         output_path = run_dir / "output.docx"
@@ -2130,6 +2177,136 @@ def handle_draft_template(payload):
     except Exception as exc:
         print(f"Template draft failed: {exc}")
         return error_response(500, "Template draft failed.")
+
+
+def _json_response_payload(response):
+    status, _headers, body = response
+    try:
+        payload = json.loads(body.decode("utf-8"))
+    except (AttributeError, UnicodeDecodeError, json.JSONDecodeError):
+        payload = None
+    return status, payload
+
+
+def _product_run_artifact(user, run_id, artifact_key):
+    run_id = _web_run_id(run_id)
+    record = find_web_run_record(user["id"], run_id) if run_id else None
+    if not record:
+        return None
+    run_dir = Path(str(record.get("run_dir") or "")).resolve()
+    target = run_artifact_path(run_dir, artifact_key, record=record)
+    if target is None or not target.is_file():
+        return None
+    return {
+        "run_id": run_id,
+        "filename": target.name,
+        "download_url": f"/api/runs/{quote(run_id, safe='')}/artifacts/{artifact_key}",
+    }
+
+
+def _safe_archive_name(value):
+    normalized = str(value or "").replace("\\", "/").strip()
+    if (
+        not normalized
+        or normalized.startswith("/")
+        or re.match(r"^[A-Za-z]:/", normalized)
+        or any(part in {"", ".", ".."} for part in normalized.split("/"))
+    ):
+        return None
+    return normalized
+
+
+def _safe_export_manifest(manifest, artifact_key):
+    if not isinstance(manifest, dict):
+        return {}
+    if artifact_key == "case_export":
+        raw_artifacts = manifest.get("artifacts")
+        raw_artifacts = raw_artifacts if isinstance(raw_artifacts, dict) else {}
+        safe_artifacts = {
+            key: raw_artifacts[key]
+            for key in (
+                "upload_count",
+                "run_count",
+                "audit_log_count",
+                "recent_activity_count",
+            )
+            if isinstance(raw_artifacts.get(key), int)
+            and not isinstance(raw_artifacts.get(key), bool)
+        }
+        included_files = raw_artifacts.get("included_files")
+        if isinstance(included_files, list):
+            safe_artifacts["included_files"] = [
+                safe_name
+                for item in included_files
+                if (safe_name := _safe_archive_name(item))
+            ]
+        return {
+            "exported_at": str(manifest.get("exported_at") or ""),
+            "artifacts": safe_artifacts,
+        }
+    if artifact_key == "workspace_backup":
+        counts = manifest.get("counts")
+        counts = counts if isinstance(counts, dict) else {}
+        safe_counts = {
+            key: counts[key]
+            for key in ("cases", "uploads", "audit_logs", "runs", "recent_activity")
+            if isinstance(counts.get(key), int) and not isinstance(counts.get(key), bool)
+        }
+        return {
+            "version": manifest.get("version") if isinstance(manifest.get("version"), int) else None,
+            "exported_at": str(manifest.get("exported_at") or ""),
+            "counts": safe_counts,
+        }
+    return {}
+
+
+def _product_export_response(response, user, artifact_key):
+    status, payload = _json_response_payload(response)
+    if status >= 400 or not isinstance(payload, dict):
+        return response
+    run_id = payload.get("run_id") or Path(str(payload.get("run_dir") or "")).name
+    artifact = _product_run_artifact(user, run_id, artifact_key)
+    if not artifact:
+        return error_response(500, "Export is unavailable.")
+    return json_response(
+        {
+            "status": str(payload.get("status") or "success"),
+            **artifact,
+            "manifest": _safe_export_manifest(payload.get("manifest"), artifact_key),
+        },
+        status=status,
+    )
+
+
+def _product_upload_response(response):
+    status, payload = _json_response_payload(response)
+    if status >= 400 or not isinstance(payload, dict):
+        return response
+    safe = {"status": str(payload.get("status") or "success")}
+    if isinstance(payload.get("upload"), dict):
+        safe["upload"] = serialize_upload(payload["upload"])
+    if isinstance(payload.get("uploads"), list):
+        safe["uploads"] = [
+            serialize_upload(item) for item in payload["uploads"] if isinstance(item, dict)
+        ]
+    if isinstance(payload.get("policy"), dict):
+        safe["policy"] = payload["policy"]
+    return json_response(safe, status=status)
+
+
+def _product_document_artifact_response(
+    response, user, artifact_key, failure_message, requested_run_id=None
+):
+    status, payload = _json_response_payload(response)
+    if status >= 400 or not isinstance(payload, dict):
+        return error_response(status, failure_message) if status >= 400 else response
+    run_id = payload.get("run_id") or requested_run_id
+    if not run_id and payload.get("output_path"):
+        run_id = Path(str(payload["output_path"])).parent.name
+    artifact = _product_run_artifact(user, run_id, artifact_key)
+    if not artifact:
+        return error_response(500, failure_message)
+    return json_response({"status": str(payload.get("status") or "success"), **artifact}, status=status)
 
 
 def handle_login(payload, handler=None):
@@ -3331,6 +3508,75 @@ def parse_audit_log_entry(entry):
     return parsed
 
 
+PRODUCT_AUDIT_DETAIL_SCALARS = frozenset(
+    {
+        "workflow",
+        "requested_workflow",
+        "status",
+        "title",
+        "client_code",
+        "original_name",
+        "name",
+        "size_bytes",
+        "content_type",
+        "file_count",
+        "username",
+        "target_user_id",
+        "deleted_case_id",
+        "retention_days",
+        "cutoff",
+        "exported_at",
+        "structured",
+        "render_docx",
+        "dry_run",
+    }
+)
+PRODUCT_AUDIT_COUNT_FIELDS = frozenset(
+    {"cases", "uploads", "run_artifacts", "audit_logs", "runs", "recent_activity"}
+)
+
+
+def product_audit_detail(details):
+    """Return only user-facing audit facts, never raw paths or diagnostics."""
+    if not isinstance(details, dict):
+        return {}
+    safe_details = {}
+    for key in PRODUCT_AUDIT_DETAIL_SCALARS:
+        if key not in details:
+            continue
+        value = details[key]
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            safe_details[key] = value
+    counts = details.get("counts")
+    if isinstance(counts, dict):
+        safe_counts = {
+            key: counts[key]
+            for key in PRODUCT_AUDIT_COUNT_FIELDS
+            if isinstance(counts.get(key), int) and not isinstance(counts.get(key), bool)
+        }
+        if safe_counts:
+            safe_details["counts"] = safe_counts
+    return safe_details
+
+
+def product_audit_log_entry(entry):
+    parsed = parse_audit_log_entry(entry)
+    return {
+        "id": parsed.get("id"),
+        "case_id": parsed.get("case_id"),
+        "action": parsed.get("action"),
+        "details": product_audit_detail(parsed.get("details")),
+        "created_at": parsed.get("created_at"),
+    }
+
+
+def product_audit_logs(user_id, case_id=None, limit=50):
+    return [
+        product_audit_log_entry(entry)
+        for entry in STORE.list_audit_logs(user_id, limit=limit, case_id=case_id)
+    ]
+
+
 def case_export_file_name(case_record):
     slug_parts = [f"case-{case_record['id']}"]
     if case_record.get("client_code"):
@@ -3563,15 +3809,88 @@ def validated_backup_file_name(name, kind):
 
 
 def validate_workspace_backup_archive(archive, manifest, workspace):
+    if not isinstance(manifest, dict):
+        raise ValueError("Workspace backup manifest must be an object.")
     if manifest.get("version") != WORKSPACE_BACKUP_VERSION:
         raise ValueError("Unsupported workspace backup version.")
+    if not isinstance(workspace, dict):
+        raise ValueError("Workspace backup workspace must be an object.")
+
+    collections = (
+        "cases",
+        "uploads",
+        "audit_logs",
+        "run_artifacts",
+        "recent_activity",
+    )
+    for collection_name in collections:
+        if not isinstance(workspace.get(collection_name), list):
+            raise ValueError(f"Workspace backup {collection_name} must be a list.")
+
+    counts = manifest.get("counts", {})
+    if not isinstance(counts, dict):
+        raise ValueError("Workspace backup manifest counts must be an object.")
+    for key, value in counts.items():
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"Workspace backup manifest count {key} must be a non-negative integer.")
 
     archive_names = set(archive.namelist())
     expected_names = {"manifest.json", "workspace.json"}
     seen_upload_targets = set()
+    seen_upload_ids = set()
     seen_run_names = set()
+    seen_case_ids = set()
+    upload_id_map = {}
 
-    for upload in workspace.get("uploads", []):
+    def require_int(value, field, *, allow_none=False):
+        if allow_none and value is None:
+            return
+        if isinstance(value, bool) or not isinstance(value, int):
+            raise ValueError(f"Workspace backup {field} must be an integer.")
+
+    def optional_string(record, field):
+        if field in record and record[field] is not None and not isinstance(record[field], str):
+            raise ValueError(f"Workspace backup {field} must be a string.")
+
+    def required_string(value, field):
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Workspace backup {field} must be a non-empty string.")
+
+    cases = workspace["cases"]
+    for index, case_record in enumerate(cases):
+        if not isinstance(case_record, dict):
+            raise ValueError(f"Workspace backup cases[{index}] must be an object.")
+        if "id" not in case_record:
+            raise ValueError(f"Workspace backup cases[{index}] is missing id.")
+        require_int(case_record["id"], f"cases[{index}].id")
+        if case_record["id"] in seen_case_ids:
+            raise ValueError(f"Duplicate case id in workspace backup: {case_record['id']}.")
+        seen_case_ids.add(case_record["id"])
+        for field in ("title", "client_code", "notes", "created_at", "updated_at"):
+            optional_string(case_record, field)
+
+    for index, upload in enumerate(workspace["uploads"]):
+        if not isinstance(upload, dict):
+            raise ValueError(f"Workspace backup uploads[{index}] must be an object.")
+        for field in ("id", "case_id", "original_name", "archive_path"):
+            if field not in upload:
+                raise ValueError(f"Workspace backup uploads[{index}] is missing {field}.")
+        require_int(upload["id"], f"uploads[{index}].id")
+        if upload["id"] in seen_upload_ids:
+            raise ValueError(f"Duplicate upload id in workspace backup: {upload['id']}.")
+        seen_upload_ids.add(upload["id"])
+        require_int(upload["case_id"], f"uploads[{index}].case_id", allow_none=True)
+        if upload["case_id"] is not None and upload["case_id"] not in seen_case_ids:
+            raise ValueError(f"Workspace backup uploads[{index}] references an unknown case.")
+        required_string(upload["original_name"], f"uploads[{index}].original_name")
+        required_string(upload["archive_path"], f"uploads[{index}].archive_path")
+        optional_string(upload, "content_type")
+        optional_string(upload, "stored_path")
+        optional_string(upload, "created_at")
+        if "size_bytes" in upload:
+            require_int(upload["size_bytes"], f"uploads[{index}].size_bytes")
+            if upload["size_bytes"] < 0:
+                raise ValueError(f"Workspace backup uploads[{index}].size_bytes must be non-negative.")
         archive_path = str(upload.get("archive_path") or "").strip()
         if not archive_path:
             raise ValueError("Workspace backup upload is missing archive_path.")
@@ -3585,19 +3904,95 @@ def validate_workspace_backup_archive(archive, manifest, workspace):
             raise ValueError(f"Duplicate upload archive_path in workspace backup: {archive_path}.")
         seen_upload_targets.add(archive_path)
         expected_names.add(archive_path)
+        upload_id_map[upload["id"]] = upload["id"]
+        upload_id_map[str(upload["id"])] = upload["id"]
 
-    for artifact in workspace.get("run_artifacts", []):
+    for index, log in enumerate(workspace["audit_logs"]):
+        if not isinstance(log, dict):
+            raise ValueError(f"Workspace backup audit_logs[{index}] must be an object.")
+        if "case_id" in log:
+            require_int(log["case_id"], f"audit_logs[{index}].case_id", allow_none=True)
+            if log["case_id"] is not None and log["case_id"] not in seen_case_ids:
+                raise ValueError(f"Workspace backup audit_logs[{index}] references an unknown case.")
+        optional_string(log, "action")
+        optional_string(log, "created_at")
+        if "details" in log and not isinstance(log["details"], dict):
+            raise ValueError(f"Workspace backup audit_logs[{index}].details must be an object.")
+
+    current_documents = []
+    for index, artifact in enumerate(workspace["run_artifacts"]):
+        if not isinstance(artifact, dict):
+            raise ValueError(f"Workspace backup run_artifacts[{index}] must be an object.")
+        for field in ("run_dir", "run_name", "files"):
+            if field not in artifact:
+                raise ValueError(f"Workspace backup run_artifacts[{index}] is missing {field}.")
+        required_string(artifact["run_dir"], f"run_artifacts[{index}].run_dir")
+        required_string(artifact["run_name"], f"run_artifacts[{index}].run_name")
+        optional_string(artifact, "workflow")
+        optional_string(artifact, "source_action")
+        optional_string(artifact, "created_at")
+        require_int(artifact.get("case_id"), f"run_artifacts[{index}].case_id", allow_none=True)
+        if artifact.get("case_id") is not None and artifact["case_id"] not in seen_case_ids:
+            raise ValueError(f"Workspace backup run_artifacts[{index}] references an unknown case.")
         run_name = validated_backup_file_name(artifact.get("run_name"), "run")
         if run_name in seen_run_names:
             raise ValueError(f"Duplicate run_name in workspace backup: {run_name}.")
         seen_run_names.add(run_name)
-        for filename in artifact.get("files", []):
+        files = artifact["files"]
+        if not isinstance(files, list):
+            raise ValueError(f"Workspace backup run_artifacts[{index}].files must be a list.")
+        seen_filenames = set()
+        for filename in files:
+            if not isinstance(filename, str):
+                raise ValueError(f"Workspace backup run_artifacts[{index}].files must contain strings.")
             safe_filename = validated_backup_file_name(filename, "run artifact")
-            expected_names.add(f"runs/{run_name}/{safe_filename}")
+            if safe_filename in seen_filenames:
+                raise ValueError(f"Duplicate run artifact in workspace backup: {run_name}/{safe_filename}.")
+            seen_filenames.add(safe_filename)
+            archive_path = f"runs/{run_name}/{safe_filename}"
+            expected_names.add(archive_path)
+            if safe_filename == CURRENT_DOCUMENT_FILENAME:
+                current_documents.append((run_name, archive_path))
+
+    for index, entry in enumerate(workspace["recent_activity"]):
+        if not isinstance(entry, dict):
+            raise ValueError(f"Workspace backup recent_activity[{index}] must be an object.")
+        for field in ("timestamp", "action"):
+            optional_string(entry, field)
+        if "user_id" in entry:
+            require_int(entry["user_id"], f"recent_activity[{index}].user_id")
+        if "case_id" in entry:
+            require_int(entry["case_id"], f"recent_activity[{index}].case_id", allow_none=True)
+            if entry["case_id"] is not None and entry["case_id"] not in seen_case_ids:
+                raise ValueError(f"Workspace backup recent_activity[{index}] references an unknown case.")
+        if "details" in entry and not isinstance(entry["details"], dict):
+            raise ValueError(f"Workspace backup recent_activity[{index}].details must be an object.")
+
+    count_lengths = {
+        "cases": len(cases),
+        "uploads": len(workspace["uploads"]),
+        "audit_logs": len(workspace["audit_logs"]),
+        "runs": len(workspace["run_artifacts"]),
+        "recent_activity": len(workspace["recent_activity"]),
+    }
+    for key, actual_length in count_lengths.items():
+        if key in counts and counts[key] != actual_length:
+            raise ValueError(f"Workspace backup manifest count {key} does not match workspace data.")
 
     missing_names = sorted(name for name in expected_names if name not in archive_names)
     if missing_names:
         raise ValueError(f"Workspace backup is missing archive entries: {', '.join(missing_names)}")
+
+    for run_name, archive_path in current_documents:
+        try:
+            raw_document = archive.read(archive_path)
+            rewrite_restored_document(
+                raw_document,
+                run_name,
+                upload_id_map=upload_id_map,
+            )
+        except (KeyError, TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("Workspace backup current document is invalid.") from exc
 
 
 def rewrite_restored_document(raw_bytes, run_id, upload_id_map=None):
@@ -3978,6 +4373,15 @@ def handle_workspace(user, payload=None):
 
 def handle_runs(user, payload=None):
     payload = payload or {}
+    case_id = payload.get("case_id")
+    resolved_case_id = None
+    if case_id not in (None, ""):
+        try:
+            resolved_case_id = int(case_id)
+        except (TypeError, ValueError):
+            return error_response(400, "case_id must be an integer.")
+        if not STORE.get_case(user["id"], resolved_case_id):
+            return error_response(404, "Case not found.")
     action = payload.get("action") or "list"
     if action == "detail":
         run_id = _web_run_id(payload.get("run_id"))
@@ -3999,8 +4403,7 @@ def handle_runs(user, payload=None):
             return json_response({"status": "success", **product_run_payload(loaded)})
         except (FileNotFoundError, PermissionError, ValueError) as exc:
             return error_response(404, "Run not found.")
-    case_id = payload.get("case_id")
-    run_artifacts = STORE.list_run_artifacts(user["id"], case_id=int(case_id) if case_id else None)
+    run_artifacts = STORE.list_run_artifacts(user["id"], case_id=resolved_case_id)
     return json_response(
         {
             "status": "success",
@@ -4015,8 +4418,10 @@ def handle_run_artifact_download(user, run_id, artifact_key):
     if not record or artifact_key not in WEB_DOWNLOAD_ARTIFACT_KEYS:
         return error_response(404, "Artifact not found.")
     run_dir = Path(str(record.get("run_dir") or "")).resolve()
-    target = run_dir / RUN_ARTIFACT_FILE_NAMES[artifact_key]
+    target = run_artifact_path(run_dir, artifact_key, record=record)
     try:
+        if target is None:
+            raise FileNotFoundError("Artifact not found.")
         require_run_dir_access(user["id"], run_dir)
         if not target.is_file():
             raise FileNotFoundError(target)
@@ -4096,7 +4501,7 @@ def handle_cases(user, payload=None):
                 "status": "success",
                 "case": case_record,
                 "uploads": [serialize_upload(item) for item in STORE.list_uploads(user["id"], case_id=case_id)],
-                "audit_logs": STORE.list_audit_logs(user["id"], case_id=case_id),
+                "audit_logs": product_audit_logs(user["id"], case_id=case_id),
                 "recent_runs": product_recent_activity(
                     user["id"], list_recent_runs(user["id"], case_id=case_id)
                 ),
@@ -4208,16 +4613,55 @@ def handle_upload(user, payload):
 def handle_uploads(user, payload=None):
     payload = payload or {}
     case_id = payload.get("case_id")
+    resolved_case_id = None
+    if case_id not in (None, ""):
+        try:
+            resolved_case_id = int(case_id)
+        except (TypeError, ValueError):
+            return error_response(400, "case_id must be an integer.")
+        if not STORE.get_case(user["id"], resolved_case_id):
+            return error_response(404, "Case not found.")
     return json_response(
         {
             "status": "success",
-            "uploads": [serialize_upload(item) for item in STORE.list_uploads(user["id"], case_id=int(case_id) if case_id else None)],
+            "uploads": [
+                serialize_upload(item)
+                for item in STORE.list_uploads(user["id"], case_id=resolved_case_id)
+            ],
         }
     )
 
 
+def handle_upload_download(user, upload_id):
+    try:
+        normalized_id = int(upload_id)
+    except (TypeError, ValueError):
+        return error_response(404, "Upload not found.")
+    upload = STORE.get_upload(user["id"], normalized_id)
+    if not upload:
+        return error_response(404, "Upload not found.")
+    target = Path(str(upload.get("stored_path") or "")).resolve()
+    try:
+        if not is_relative_to(target, user_upload_root(user["id"])) or not target.is_file():
+            raise FileNotFoundError(target)
+    except (FileNotFoundError, PermissionError, ValueError):
+        return error_response(404, "Upload not found.")
+    return (
+        200,
+        {
+            "Content-Type": upload.get("content_type")
+            or mimetypes.guess_type(target.name)[0]
+            or "application/octet-stream",
+            "Content-Disposition": safe_content_disposition(upload.get("original_name") or target.name),
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+        },
+        target.read_bytes(),
+    )
+
+
 def handle_audit_logs(user):
-    return json_response({"status": "success", "audit_logs": STORE.list_audit_logs(user["id"])})
+    return json_response({"status": "success", "audit_logs": product_audit_logs(user["id"])})
 
 
 def list_demo_templates():
@@ -4323,6 +4767,15 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 self,
                 error
                 or handle_case_usage_export(user, int(usage_export_match.group(1)), export_format),
+            )
+            return
+        upload_download_match = re.fullmatch(r"/api/uploads/(\d+)/download", path)
+        if upload_download_match:
+            user, error = require_user(self)
+            send_response_tuple(
+                self,
+                error
+                or handle_upload_download(user, int(upload_download_match.group(1))),
             )
             return
         if path == "/api/documents":
@@ -4466,21 +4919,33 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         elif path == "/api/admin/users":
             response = handle_admin_users(user, payload)
         elif path == "/api/render-docx":
-            response = handle_render_docx(payload)
+            response = _product_document_artifact_response(
+                handle_render_docx(payload),
+                user,
+                "docx",
+                "DOCX render failed.",
+                requested_run_id=payload.get("run_id"),
+            )
         elif path == "/api/fill-template":
-            response = handle_fill_template(payload)
+            response = _product_document_artifact_response(
+                handle_fill_template(payload), user, "filled_template", "Template fill failed."
+            )
         elif path == "/api/inspect-template":
             response = handle_inspect_template(payload)
         elif path == "/api/draft-template":
-            response = handle_draft_template(payload)
+            response = _product_document_artifact_response(
+                handle_draft_template(payload), user, "filled_template", "Template draft failed."
+            )
         elif path == "/api/cases":
             response = handle_cases(user, payload)
+            if str(payload.get("action") or "").strip().lower() == "export":
+                response = _product_export_response(response, user, "case_export")
         elif path == "/api/uploads":
-            response = handle_uploads(user, payload)
+            response = _product_upload_response(handle_uploads(user, payload))
         elif path == "/api/runs":
             response = handle_runs(user, payload)
         elif path == "/api/upload":
-            response = handle_upload(user, payload)
+            response = _product_upload_response(handle_upload(user, payload))
         elif path == "/api/audit":
             response = handle_audit_logs(user)
         elif path in {"/api/demo-catalog", "/api/demo_catalog"}:
@@ -4489,6 +4954,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             response = handle_account(user, payload)
         elif path == "/api/workspace":
             response = handle_workspace(user, payload)
+            if str(payload.get("action") or "").strip().lower() == "export":
+                response = _product_export_response(response, user, "workspace_backup")
         else:
             response = error_response(404, "Endpoint not found.")
 

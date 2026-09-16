@@ -380,6 +380,326 @@ class WebServiceContractTest(unittest.TestCase):
         self.assertEqual(regen_payload["render"]["status"], "PASS")
         self.assertIn("application/vnd.openxmlformats-officedocument.wordprocessingml.document", download_headers["Content-Type"])
 
+    def test_export_and_upload_http_responses_use_owned_opaque_downloads(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_root.mkdir()
+            run_log = root / "run-log.jsonl"
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            auth = store.authenticate("demo", "demo123")
+            owner = auth["user"]
+            case_record = store.create_case(owner["id"], "Export case", client_code="E-001")
+            foreign = store.create_user("foreign.export", "foreign-pass-123")
+            foreign_case = store.create_case(foreign["id"], "Foreign export")
+            upload = store.store_upload(
+                owner["id"],
+                "template.docx",
+                "ZG9jeA==",
+                content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                case_id=case_record["id"],
+            )
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", run_log):
+                        server = web_workbench.create_server(host="127.0.0.1", port=0)
+                        thread = threading.Thread(target=server.serve_forever, daemon=True)
+                        thread.start()
+                        base_url = f"http://127.0.0.1:{server.server_address[1]}"
+                        try:
+                            uploads_status, _headers, uploads_body = self.request(
+                                base_url,
+                                "/api/uploads",
+                                method="POST",
+                                payload={"case_id": case_record["id"]},
+                                token=auth["token"],
+                            )
+                            foreign_status, _headers, foreign_body = self.request(
+                                base_url,
+                                "/api/uploads",
+                                method="POST",
+                                payload={"case_id": foreign_case["id"]},
+                                token=auth["token"],
+                            )
+                            upload_status, upload_headers, upload_body = self.request(
+                                base_url,
+                                f"/api/uploads/{upload['id']}/download",
+                                token=auth["token"],
+                            )
+                            case_status, _headers, case_body = self.request(
+                                base_url,
+                                "/api/cases",
+                                method="POST",
+                                payload={"action": "export", "case_id": case_record["id"]},
+                                token=auth["token"],
+                            )
+                            workspace_status, _headers, workspace_body = self.request(
+                                base_url,
+                                "/api/workspace",
+                                method="POST",
+                                payload={"action": "export"},
+                                token=auth["token"],
+                            )
+                        finally:
+                            server.shutdown()
+                            server.server_close()
+                            thread.join(timeout=5)
+
+        uploads = json.loads(uploads_body.decode("utf-8"))
+        foreign_payload = json.loads(foreign_body.decode("utf-8"))
+        case_export = json.loads(case_body.decode("utf-8"))
+        workspace_export = json.loads(workspace_body.decode("utf-8"))
+        for payload in (uploads, case_export, workspace_export):
+            serialized = json.dumps(payload, ensure_ascii=False)
+            self.assertNotIn("stored_path", serialized)
+            self.assertNotIn("output_path", serialized)
+            self.assertNotIn("run_dir", serialized)
+            self.assertNotIn(str(root), serialized)
+        self.assertEqual(uploads_status, 200)
+        self.assertEqual(uploads["uploads"][0]["id"], upload["id"])
+        self.assertEqual(
+            uploads["uploads"][0]["download_url"],
+            f"/api/uploads/{upload['id']}/download",
+        )
+        self.assertEqual(foreign_status, 404)
+        self.assertEqual(foreign_payload["message"], "Case not found.")
+        self.assertEqual(upload_status, 200)
+        self.assertEqual(upload_body, b"docx")
+        self.assertEqual(upload_headers["Cache-Control"], "no-store")
+        for payload, artifact_key in ((case_export, "case_export"), (workspace_export, "workspace_backup")):
+            self.assertEqual(payload["status"], "success")
+            self.assertRegex(payload["run_id"], r"^[A-Za-z0-9._-]+$")
+            self.assertEqual(
+                payload["download_url"],
+                f"/api/runs/{payload['run_id']}/artifacts/{artifact_key}",
+            )
+            self.assertTrue(payload["filename"].endswith(".zip"))
+
+    def test_render_fill_and_draft_http_responses_accept_run_id_without_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_dir = run_root / "run-product-template"
+            run_dir.mkdir(parents=True)
+            (run_dir / "structured_output.json").write_text('{"workflow":"W3"}', encoding="utf-8")
+            run_log = root / "run-log.jsonl"
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            auth = store.authenticate("demo", "demo123")
+            case_record = store.create_case(auth["user"]["id"], "Template case")
+            store.register_run_artifact(
+                auth["user"]["id"], str(run_dir), workflow="W3", case_id=case_record["id"]
+            )
+            upload = store.store_upload(
+                auth["user"]["id"], "template.docx", "ZG9jeA==", case_id=case_record["id"]
+            )
+
+            def fake_render(_data, output_path):
+                Path(output_path).write_bytes(b"rendered")
+                return {"status": "PASS", "secret_check": "diagnostic"}
+
+            def fake_fill(_template, _structured, output_path, report_path, mapping_output_path=None):
+                Path(output_path).write_bytes(b"filled")
+                Path(report_path).write_text('{"status":"PASS","path":"private"}', encoding="utf-8")
+                if mapping_output_path:
+                    Path(mapping_output_path).write_text('{"mappings":[]}', encoding="utf-8")
+                return {"status": "PASS", "issues": [{"path": "private"}]}
+
+            def fake_draft(_template, _raw_input, output_path, report_path, draft_path, **_kwargs):
+                Path(output_path).write_bytes(b"drafted")
+                Path(report_path).write_text('{"status":"PASS","path":"private"}', encoding="utf-8")
+                Path(draft_path).write_text('{"drafts":[]}', encoding="utf-8")
+                return {"status": "PASS", "issues": [{"path": "private"}]}
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", run_log):
+                        with patch.object(web_workbench, "render_docx", side_effect=fake_render):
+                            with patch.object(web_workbench, "fill_docx_template", side_effect=fake_fill):
+                                with patch.object(
+                                    web_workbench,
+                                    "fill_docx_template_from_raw",
+                                    side_effect=fake_draft,
+                                ):
+                                    server = web_workbench.create_server(host="127.0.0.1", port=0)
+                                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                                    thread.start()
+                                    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+                                    try:
+                                        render_status, _headers, render_body = self.request(
+                                            base_url,
+                                            "/api/render-docx",
+                                            method="POST",
+                                            payload={"run_id": run_dir.name},
+                                            token=auth["token"],
+                                        )
+                                        fill_status, _headers, fill_body = self.request(
+                                            base_url,
+                                            "/api/fill-template",
+                                            method="POST",
+                                            payload={
+                                                "run_id": run_dir.name,
+                                                "template_ref": f"upload:{upload['id']}",
+                                            },
+                                            token=auth["token"],
+                                        )
+                                        draft_status, _headers, draft_body = self.request(
+                                            base_url,
+                                            "/api/draft-template",
+                                            method="POST",
+                                            payload={
+                                                "run_id": run_dir.name,
+                                                "template_ref": f"upload:{upload['id']}",
+                                                "raw_input": "脱敏材料",
+                                            },
+                                            token=auth["token"],
+                                        )
+                                    finally:
+                                        server.shutdown()
+                                        server.server_close()
+                                        thread.join(timeout=5)
+
+        render = json.loads(render_body.decode("utf-8"))
+        fill = json.loads(fill_body.decode("utf-8"))
+        draft = json.loads(draft_body.decode("utf-8"))
+        for status, payload, artifact_key in (
+            (render_status, render, "docx"),
+            (fill_status, fill, "filled_template"),
+            (draft_status, draft, "filled_template"),
+        ):
+            self.assertEqual(status, 200)
+            self.assertEqual(
+                set(payload), {"status", "run_id", "filename", "download_url"}
+            )
+            self.assertEqual(payload["run_id"], run_dir.name)
+            self.assertEqual(
+                payload["download_url"],
+                f"/api/runs/{run_dir.name}/artifacts/{artifact_key}",
+            )
+            serialized = json.dumps(payload, ensure_ascii=False)
+            for forbidden in ("output_path", "check_path", "report_path", "mapping_path", "draft_path", "check", "issues", str(root)):
+                self.assertNotIn(forbidden, serialized)
+
+    def test_audit_http_responses_use_product_allowlist_without_diagnostics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            auth = store.authenticate("demo", "demo123")
+            owner = auth["user"]
+            case_record = store.create_case(owner["id"], "Audit case")
+            store.audit(
+                owner["id"],
+                case_record["id"],
+                "workflow.run",
+                {
+                    "workflow": "W3",
+                    "status": "success",
+                    "title": "Safe summary",
+                    "run_dir": str(root / "private-run"),
+                    "output_path": str(root / "private-run" / "output.docx"),
+                    "template": str(root / "private-template.docx"),
+                    "path": str(root / "private-diagnostic.json"),
+                    "routing_reasons": ["private diagnostic"],
+                    "nested": {"path": str(root / "nested-secret")},
+                },
+            )
+
+            with patch.object(web_workbench, "STORE", store):
+                server = web_workbench.create_server(host="127.0.0.1", port=0)
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                base_url = f"http://127.0.0.1:{server.server_address[1]}"
+                try:
+                    detail_status, _headers, detail_body = self.request(
+                        base_url,
+                        "/api/cases",
+                        method="POST",
+                        payload={"action": "detail", "case_id": case_record["id"]},
+                        token=auth["token"],
+                    )
+                    audit_status, _headers, audit_body = self.request(
+                        base_url,
+                        "/api/audit",
+                        method="POST",
+                        payload={},
+                        token=auth["token"],
+                    )
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=5)
+
+        detail = json.loads(detail_body.decode("utf-8"))
+        audit = json.loads(audit_body.decode("utf-8"))
+        self.assertEqual(detail_status, 200)
+        self.assertEqual(audit_status, 200)
+        self.assertEqual(
+            detail["audit_logs"][0]["details"],
+            {"workflow": "W3", "status": "success", "title": "Safe summary"},
+        )
+        self.assertEqual(audit["audit_logs"][0]["details"], detail["audit_logs"][0]["details"])
+        for payload in (detail, audit):
+            for log in payload["audit_logs"]:
+                self.assertEqual(set(log), {"id", "case_id", "action", "details", "created_at"})
+                self.assertIsInstance(log["details"], dict)
+            serialized = json.dumps(payload["audit_logs"], ensure_ascii=False)
+            for forbidden in ("run_dir", "output_path", "template", "path", "routing_reasons", "private diagnostic", str(root)):
+                self.assertNotIn(forbidden, serialized)
+
+    def test_runs_case_filter_requires_owned_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_root.mkdir()
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            auth = store.authenticate("demo", "demo123")
+            owner = auth["user"]
+            owner_case = store.create_case(owner["id"], "Owned run case")
+            foreign = store.create_user("foreign.runs", "foreign-pass-123")
+            foreign_case = store.create_case(foreign["id"], "Foreign run case")
+            run_dir = run_root / "owned-run"
+            run_dir.mkdir()
+            store.register_run_artifact(owner["id"], str(run_dir), workflow="W3", case_id=owner_case["id"])
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    server = web_workbench.create_server(host="127.0.0.1", port=0)
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+                    try:
+                        owned_status, _headers, owned_body = self.request(
+                            base_url,
+                            "/api/runs",
+                            method="POST",
+                            payload={"case_id": owner_case["id"]},
+                            token=auth["token"],
+                        )
+                        foreign_status, _headers, foreign_body = self.request(
+                            base_url,
+                            "/api/runs",
+                            method="POST",
+                            payload={"case_id": foreign_case["id"]},
+                            token=auth["token"],
+                        )
+                        missing_status, _headers, missing_body = self.request(
+                            base_url,
+                            "/api/runs",
+                            method="POST",
+                            payload={"case_id": 999999},
+                            token=auth["token"],
+                        )
+                    finally:
+                        server.shutdown()
+                        server.server_close()
+                        thread.join(timeout=5)
+
+        self.assertEqual(owned_status, 200)
+        self.assertEqual(json.loads(owned_body.decode("utf-8"))["runs"][0]["run_id"], "owned-run")
+        for status, body in ((foreign_status, foreign_body), (missing_status, missing_body)):
+            self.assertEqual(status, 404)
+            self.assertEqual(json.loads(body.decode("utf-8"))["message"], "Case not found.")
+
 
 if __name__ == "__main__":
     unittest.main()

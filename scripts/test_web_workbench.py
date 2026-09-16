@@ -1940,6 +1940,148 @@ class WebWorkbenchTest(unittest.TestCase):
                         self.assertTrue((existing_run_dir / "clean_output.md").exists())
                         self.assertEqual(len(store.list_run_artifacts(user["id"])), 1)
 
+    def test_handle_workspace_restore_invalid_case_entry_keeps_existing_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            auth = store.authenticate("demo", "demo123")
+            user = auth["user"]
+            existing_case = store.create_case(user["id"], "Keep case", client_code="KEEP-CASE")
+            existing_upload = store.store_upload(
+                user["id"], "keep.txt", base64.b64encode(b"keep").decode("ascii"), case_id=existing_case["id"]
+            )
+            run_root = root / "agent-runs"
+            existing_run_dir = run_root / "keep-run"
+            existing_run_dir.mkdir(parents=True)
+            (existing_run_dir / "clean_output.md").write_text("keep", encoding="utf-8")
+            store.register_run_artifact(
+                user["id"], str(existing_run_dir), workflow="W2", case_id=existing_case["id"]
+            )
+            run_log = root / "workbench-run-log.jsonl"
+            run_log.write_text("", encoding="utf-8")
+
+            backup_path = root / "workspace-backup.zip"
+            workspace_payload = {
+                "cases": [None],
+                "uploads": [],
+                "audit_logs": [],
+                "run_artifacts": [],
+                "recent_activity": [],
+            }
+            with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr(
+                    "manifest.json",
+                    json.dumps(
+                        {"version": 1, "counts": {"cases": 1, "uploads": 0, "runs": 0}},
+                        ensure_ascii=False,
+                    ),
+                )
+                archive.writestr("workspace.json", json.dumps(workspace_payload, ensure_ascii=False))
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", run_log):
+                        status, _headers, body = web_workbench.handle_workspace(
+                            user,
+                            {
+                                "action": "restore",
+                                "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii"),
+                            },
+                        )
+
+            payload = json.loads(body.decode("utf-8"))
+            cases = store.list_cases(user["id"])
+
+            self.assertEqual(status, 400)
+            self.assertIn("cases", payload["message"])
+            self.assertEqual(len(cases), 1)
+            self.assertEqual(cases[0]["title"], "Keep case")
+            self.assertTrue(Path(existing_upload["stored_path"]).exists())
+            self.assertTrue((existing_run_dir / "clean_output.md").exists())
+            self.assertEqual(len(store.list_run_artifacts(user["id"])), 1)
+
+    def test_handle_workspace_restore_invalid_current_document_keeps_existing_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            auth = store.authenticate("demo", "demo123")
+            user = auth["user"]
+            existing_case = store.create_case(user["id"], "Keep document case")
+            existing_upload = store.store_upload(
+                user["id"], "keep.txt", base64.b64encode(b"keep").decode("ascii"), case_id=existing_case["id"]
+            )
+            run_root = root / "agent-runs"
+            existing_run_dir = run_root / "keep-document-run"
+            existing_run_dir.mkdir(parents=True)
+            (existing_run_dir / "clean_output.md").write_text("keep", encoding="utf-8")
+            store.register_run_artifact(
+                user["id"], str(existing_run_dir), workflow="W2", case_id=existing_case["id"]
+            )
+            run_log = root / "workbench-run-log.jsonl"
+            run_log.write_text("", encoding="utf-8")
+
+            backup_path = root / "workspace-backup.zip"
+            workspace_payload = {
+                "cases": [
+                    {
+                        "id": 41,
+                        "title": "Broken document",
+                        "client_code": "BROKEN-DOC",
+                        "notes": "",
+                        "created_at": "2026-09-01T10:00:00+00:00",
+                        "updated_at": "2026-09-01T10:00:00+00:00",
+                    }
+                ],
+                "uploads": [],
+                "audit_logs": [],
+                "run_artifacts": [
+                    {
+                        "run_dir": "C:/old-runs/run-broken-document",
+                        "run_name": "run-broken-document",
+                        "case_id": 41,
+                        "workflow": "W2",
+                        "source_action": "workflow.run",
+                        "created_at": "2026-09-01T10:00:00+00:00",
+                        "files": ["current_document.json"],
+                    }
+                ],
+                "recent_activity": [],
+            }
+            with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr(
+                    "manifest.json",
+                    json.dumps(
+                        {"version": 1, "counts": {"cases": 1, "uploads": 0, "runs": 1}},
+                        ensure_ascii=False,
+                    ),
+                )
+                archive.writestr("workspace.json", json.dumps(workspace_payload, ensure_ascii=False))
+                archive.writestr("runs/run-broken-document/current_document.json", "not-json")
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", run_log):
+                        status, _headers, body = web_workbench.handle_workspace(
+                            user,
+                            {
+                                "action": "restore",
+                                "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii"),
+                            },
+                        )
+
+            payload = json.loads(body.decode("utf-8"))
+            cases = store.list_cases(user["id"])
+            runs = store.list_run_artifacts(user["id"])
+
+            self.assertEqual(status, 400)
+            self.assertIn("current document", payload["message"])
+            self.assertEqual(len(cases), 1)
+            self.assertEqual(cases[0]["title"], "Keep document case")
+            self.assertTrue(Path(existing_upload["stored_path"]).exists())
+            self.assertTrue((existing_run_dir / "clean_output.md").exists())
+            self.assertEqual(len(runs), 1)
+            self.assertEqual(Path(runs[0]["run_dir"]).name, "keep-document-run")
+
     def test_handle_workspace_status_reports_counts_storage_and_policy(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
