@@ -1,19 +1,28 @@
 # Web 发布就绪核查（2026-09-09）
 
 负责人：分工 E（本地验收与大陆部署准备）
-核查基线：应用管理的独立 worktree，`HEAD=16d476d186de1d0ce55e7232f00e6ddc08cc79e1`（detached，干净），与本地 `main` 的分工提交一致。
+初始核查基线：应用管理的独立 worktree，`HEAD=16d476d186de1d0ce55e7232f00e6ddc08cc79e1`（detached，干净），与当时本地 `main` 的分工提交一致。2026-09-16 的最新复验基线为本地 `main` 的 A/C 集成提交 `5cf0e3a`。
 范围：只核查现有 Web 基线、准备独立验收和运行/恢复方案；不部署、不购买云资源、不调用真实模型、不修改业务入口。
 
 ## 结论
 
-当前不能标记为 Web 发布就绪。
+截至 2026-09-16，Web 本地产品闭环已经集成并通过合成 HTTP 与真实浏览器引擎验收，但仍不能标记为生产发布就绪：真实模型、下载 DOCX 的 Word/LibreOffice 视觉、中国大陆目标环境、生产持久存储恢复和最终域名/HTTPS 尚未验证。
+
+最新证据：
+
+- A/C 分别通过 `5cf0e3a`、`2e8e8a7` 合入本地 `main`；跨账号绑定、产品响应路径泄漏、受控账号生命周期、当前文档服务、聊天界面与智能续写问题已完成修复和审查。
+- `python scripts/test_web_release_acceptance.py --mode integration --json` 在临时数据根目录中得到 `PASS=7, FAIL=0, ERROR=0, MISSING=0, UNVERIFIED=3`。三个 `UNVERIFIED` 都是刻意保持为非行为证据的前端静态检查，因此门禁退出 `2`；不能把源码标记扫描写成浏览器通过。
+- 同一集成主干另用 Microsoft Edge `152.0.4191.66` + Playwright 跑完合成浏览器流程：登录、建案、运行、当前文档自动打开、编辑/自动保存、重生成确认、下载、关闭/重开、刷新后会话恢复、历史重开、390×844 窄屏关闭与无横向溢出、composition 抑制、Tab/Esc、单步撤销、失败输入保留/重提，以及登出接口失败时的本地敏感状态清理均通过；页面错误和警告均为 0。
+- 该浏览器探针只使用合成模型响应和临时数据。composition 是浏览器事件合成，不等于真实中文输入法人工验证；下载文件已通过 OOXML 结构断言，但当前机器无打包或系统 LibreOffice/Word，无法完成最终版面渲染。
+
+以下为 2026-09-09 初始基线发现，保留用于追溯；其中跨账号和新增功能缺口已经在上述集成提交中关闭：
 
 - 既有本地合成主线、超时/渲染失败保留、逻辑备份恢复通过。
 - 既有桌面 API 的跨账号个案绑定仍有安全缺口：合成第二账号可以让 `/api/run` 和 `/api/upload` 接受另一个账号的 `case_id`，两个响应均为 `200`。这不是通过，已列为阻断项交给 C/协调任务。
 - 聊天式工作台、Word 当前文档编辑/自动保存/撤销重做、智能续写/中文输入法处理和运营 usage 导出在该基线尚未接通；脚本将它们标为 `MISSING`，不会用跳过或 `expectedFailure` 伪装通过。
 - 中国大陆服务器、域名、HTTPS、持久存储、监测和生产恢复均未选定或验证。现有 Render 配置只是参考，不是目标环境证据。
 
-本报告的“通过”只表示在本 worktree 的合成数据上通过；不代表真实 DeepSeek、浏览器新 UI 或目标部署通过。
+本报告的“通过”只表示对应证据层已经通过：合成 HTTP 和本地浏览器可以分别通过，但它们都不代表真实 DeepSeek 或目标部署通过。
 
 ## 验收脚本与隔离方式
 
@@ -99,7 +108,7 @@ Write-Output "release_exit=$releaseExit"
 
 真实浏览器探针应产出可复现命令、浏览器版本、页面截图或 trace、请求/响应摘要和退出码；所有证据只含合成材料。接口名称、错误码和 revision 格式以 B/C 最终合同为准，E 不在合同发布前发明第二套接口。
 
-## 权威验收场景矩阵
+## 2026-09-09 初始基线验收场景矩阵
 
 | 场景 | 权威要求 | 当前状态 | 本地证据或缺口 |
 |---|---|---|---|
@@ -120,7 +129,7 @@ Write-Output "release_exit=$releaseExit"
 | 中国大陆目标环境 | 服务器、域名、HTTPS、账号、监测和实际 Web/W1–W6 验收 | 目标环境未验：`UNVERIFIED` | 没有选定资源、域名或证书；未部署，Render 不代替目标环境。 |
 | 生产持久存储恢复 | 生产 SQLite + 运行/上传目录一致性快照，恢复后再走登录/隔离/下载/历史 | 目标环境未验：`UNVERIFIED` | 仅有本地逻辑导出恢复；生产快照、校验和独立卷恢复尚未执行。 |
 
-## 本轮实测命令与结果
+## 2026-09-09 初始基线实测命令与结果
 
 以下命令均在本 worktree 执行，普通测试没有真实模型调用。
 
@@ -135,6 +144,19 @@ Write-Output "release_exit=$releaseExit"
 | `git diff --check` | 退出 `0`。 |
 
 脚本的失败场景会故意让现有 handler 打印一行合成超时诊断；内容为 `synthetic provider timeout`，不含任何真实密钥、Authorization、个案或上传资料。
+
+## 2026-09-16 主干集成复验
+
+本轮在本地 `main` 的 `5cf0e3a` 上执行；A/C 已分别完成多轮独立审查。测试数据根目录、SQLite、上传、运行和日志全部指向系统临时目录，runner 与续写使用合成响应，未读取 `.env`、真实个案或真实模型。
+
+| 检查 | 结果 |
+|---|---|
+| `python -m unittest scripts.test_web_release_acceptance.ReleaseAcceptanceUtilityTest` | `Ran 11 tests — OK`；包括拆分后的 `completion.js` 静态准备度回归。 |
+| `python scripts/test_web_release_acceptance.py --mode integration --json` | `PASS=7, FAIL=0, ERROR=0, MISSING=0, UNVERIFIED=3`；显式传递 PowerShell `$LASTEXITCODE` 后退出 `2`，符合非行为证据不能通过门禁的约定。 |
+| Edge `152.0.4191.66` + Playwright，1440×1000 与 390×844 | 产品主流程、当前文档、历史恢复、窄屏关闭、无横向溢出、续写键盘规则、合成 composition、失败重试、失败登出本地清理全部通过；26 个 API 请求，页面错误与警告均为 0。 |
+| 下载 DOCX | HTTP 下载和 OOXML 全块文字、标题、列表、表格结构断言通过；当前环境无打包/系统 LibreOffice 或 Word，视觉渲染仍为 `UNVERIFIED`。 |
+
+浏览器行为证据与脚本中的三个静态检查分开记录。后者继续输出 `UNVERIFIED` 是门禁设计，不表示已经执行的浏览器流程失败；浏览器探针也不改变真实模型和目标环境的未验证状态。
 
 ## 中国大陆部署操作清单（不执行）
 
@@ -184,4 +206,4 @@ Write-Output "release_exit=$releaseExit"
 
 ## 集成后的下一步门槛
 
-协调任务接收 A/B/C 后，应在同一合并结果上重新运行本脚本，并另行安排一次仅使用合成材料的真实 DeepSeek 冒烟和浏览器验收。只有跨账号缺口修复、B 文档合同/HTTP 接线、A 聊天与续写交互均有实测证据，且目标资源完成独立部署/恢复验证，才可把相应门槛从 `MISSING/UNVERIFIED` 更新为通过；本报告不修改 `workflow-completion.json` 或 hosted 证据。
+A/B/C 已完成主干接收；跨账号缺口、文档合同/HTTP 接线、聊天与续写交互已有本地实测证据。下一步按顺序是：真实中文输入法与 DOCX 版面人工核验、仅使用合成材料的真实 DeepSeek 冒烟、确定中国大陆资源后完成实际部署/恢复验收。目标资源完成前不得更新 hosted 门槛；本报告不修改 `workflow-completion.json` 或旧 hosted 证据。

@@ -91,3 +91,21 @@
 真实浏览器检查使用已安装 Edge + Playwright（当前没有 Browser 插件），1440×1000，源码为 C `a490c43` 与 A 当时的工作区快照；仅模型生成/续写被替换为合成响应，登录、运行注册、文档初始化、保存、重生成和下载走实际服务。运行/自动保存/确认重生成/下载返回成功，页面无 JavaScript 异常；桌面语言控件已移至顶栏。刷新后发现介绍层未隐藏，点击跳过又显示登录层，而会话实际已登录，导致无法从历史重开；已用实际 DOM/源码确认并交 A 修复。浏览器检查整体未通过，后续窄屏、组合态和撤销步骤未执行，不能凭已走通的前半段标记全链路完成。
 
 以上均为本地合成验证，不读取真实个案、不调用真实模型、不部署、不推送。完整主干集成、真实模型冒烟、Word 排版视觉和大陆目标环境验收尚未通过；不得将 hosted 门槛改为通过。
+
+## 2026-09-16 A/C 最终接收与主干复验
+
+### 合并与审查
+
+- C 最终提交为 `18ac234`，通过 `2e8e8a7` 合入本地 `main`。最终审查确认规范化归档路径、实际字节长度/`int64`、Windows 保留名与大小写碰撞均已修复，没有剩余 Critical/Important。恢复在进入删除阶段前会预读并校验预期 ZIP 条目、CRC、路径、大小和引用；意外 I/O 或数据库错误下仍不是跨数据库/文件系统的完整事务，此残余风险不写成已消除。
+- A 最终提交为 `307f414`，通过 `5cf0e3a` 合入本地 `main`。最终审查确认刷新会话、错误/重试、继续输入、CAS、窄屏文档关闭、工程诊断隐藏、迟到结果隔离和登出失败本地清理均已修复，没有剩余 Critical/Important。
+- 合并顺序固定为 C 后 A，共享 `scripts/test_web_workbench.py` 由 Git 自动合并；未推送、未部署，也未删除任何工作区。
+
+### 主干行为证据
+
+- C 独立回归：`python -m unittest scripts.test_web_service_contract scripts.test_web_workbench` 共 170 项通过，`py_compile` 与 `git diff --check` 通过。
+- A 独立回归：`node scripts/test_web_workbench_frontend.mjs`、`node scripts/test_document_editor.mjs` 通过，`python -m unittest scripts.test_web_workbench` 共 115 项通过，`git diff --check` 通过。
+- 主干集成门禁：7 项 HTTP 行为探针 `PASS`，0 `FAIL/ERROR/MISSING`；文档编辑、智能续写和聊天界面三项静态准备度保持 `UNVERIFIED`，因此集成门禁按设计退出 `2`。
+- 随后的 Edge `152.0.4191.66` + Playwright 合成浏览器验收覆盖登录、建案、运行、当前文档编辑/保存/重生成/下载、刷新会话、历史重开、390×844 窄屏、composition/Tab/Esc/撤销、失败输入重提和失败登出本地清理，全部通过；26 个 API 请求，页面错误与警告均为 0。composition 为合成浏览器事件，不冒充真实中文输入法人工验证。
+- 下载 DOCX 的 HTTP 与 OOXML 结构已验证；尝试按文档技能渲染时，当前 Codex 依赖和系统均无 LibreOffice/Word，因此版面视觉仍未验证。没有用 XML 结构检查替代视觉通过。
+
+当前本地产品闭环已完成，不再把 A/C 描述为待合入。仍未完成的是：真实中文输入法人工检查、DOCX 最终版面视觉、真实 DeepSeek 冒烟、中国大陆目标环境部署/持久存储恢复/监测，以及已设计但未实现的个案进展时间线。`workflow-completion.json` 的 hosted 状态保持过期/待重验。
