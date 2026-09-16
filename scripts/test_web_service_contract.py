@@ -476,6 +476,100 @@ class WebServiceContractTest(unittest.TestCase):
             )
             self.assertTrue(payload["filename"].endswith(".zip"))
 
+    def test_case_export_sanitizes_client_code_and_downloads_inside_run_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_root.mkdir()
+            run_log = root / "run-log.jsonl"
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            auth = store.authenticate("demo", "demo123")
+            owner = auth["user"]
+            case_record = store.create_case(owner["id"], "Traversal export", client_code="foo/../../../outside")
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", run_log):
+                        server = web_workbench.create_server(host="127.0.0.1", port=0)
+                        thread = threading.Thread(target=server.serve_forever, daemon=True)
+                        thread.start()
+                        base_url = f"http://127.0.0.1:{server.server_address[1]}"
+                        try:
+                            export_status, _headers, export_body = self.request(
+                                base_url,
+                                "/api/cases",
+                                method="POST",
+                                payload={"action": "export", "case_id": case_record["id"]},
+                                token=auth["token"],
+                            )
+                            self.assertEqual(export_status, 200, export_body.decode("utf-8", errors="replace"))
+                            export_payload = json.loads(export_body.decode("utf-8"))
+                            download_status, _download_headers, download_body = self.request(
+                                base_url,
+                                export_payload["download_url"],
+                                token=auth["token"],
+                            )
+                        finally:
+                            server.shutdown()
+                            server.server_close()
+                            thread.join(timeout=5)
+
+            run_record = store.list_run_artifacts(owner["id"], case_id=case_record["id"])[0]
+            run_dir = Path(run_record["run_dir"]).resolve()
+            target = (run_dir / export_payload["filename"]).resolve()
+            target_exists = target.is_file()
+            target_parent = target.parent
+            run_root_resolved = run_root.resolve()
+
+        self.assertEqual(export_status, 200)
+        self.assertEqual(download_status, 200)
+        self.assertTrue(run_root_resolved in run_dir.parents)
+        self.assertEqual(target_parent, run_dir)
+        self.assertTrue(target_exists)
+        self.assertTrue(download_body.startswith(b"PK"))
+        self.assertNotIn("..", export_payload["filename"])
+        self.assertNotIn("/", export_payload["filename"])
+        self.assertNotIn("\\", export_payload["filename"])
+
+    def test_run_detail_rejects_run_bound_to_different_owned_case(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_root = root / "agent-runs"
+            run_dir = run_root / "case-b-run"
+            run_dir.mkdir(parents=True)
+            (run_dir / "clean_output.md").write_text("saved output", encoding="utf-8")
+            (run_dir / "structured_output.json").write_text('{"workflow":"W3"}', encoding="utf-8")
+            (run_dir / "structured_check.json").write_text('{"status":"PASS"}', encoding="utf-8")
+            (run_dir / "metadata.json").write_text('{"status":"success"}', encoding="utf-8")
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            auth = store.authenticate("demo", "demo123")
+            owner = auth["user"]
+            case_a = store.create_case(owner["id"], "Case A")
+            case_b = store.create_case(owner["id"], "Case B")
+            store.register_run_artifact(owner["id"], str(run_dir), workflow="W3", case_id=case_b["id"])
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    server = web_workbench.create_server(host="127.0.0.1", port=0)
+                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread.start()
+                    base_url = f"http://127.0.0.1:{server.server_address[1]}"
+                    try:
+                        status, _headers, body = self.request(
+                            base_url,
+                            "/api/runs",
+                            method="POST",
+                            payload={"action": "detail", "run_id": run_dir.name, "case_id": case_a["id"]},
+                            token=auth["token"],
+                        )
+                    finally:
+                        server.shutdown()
+                        server.server_close()
+                        thread.join(timeout=5)
+
+        self.assertEqual(status, 404, body.decode("utf-8", errors="replace"))
+        self.assertEqual(json.loads(body.decode("utf-8"))["message"], "Run not found.")
+
     def test_render_fill_and_draft_http_responses_accept_run_id_without_diagnostics(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

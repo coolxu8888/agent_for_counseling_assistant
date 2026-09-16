@@ -77,6 +77,24 @@ class FakeDocumentModule:
             pass
 
 
+def write_workspace_backup(path, workspace, files=None, manifest=None):
+    manifest = manifest or {
+        "version": 1,
+        "counts": {
+            "cases": len(workspace.get("cases", [])),
+            "uploads": len(workspace.get("uploads", [])),
+            "audit_logs": len(workspace.get("audit_logs", [])),
+            "runs": len(workspace.get("run_artifacts", [])),
+            "recent_activity": len(workspace.get("recent_activity", [])),
+        },
+    }
+    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False))
+        archive.writestr("workspace.json", json.dumps(workspace, ensure_ascii=False))
+        for name, content in (files or {}).items():
+            archive.writestr(name, content)
+
+
 class WebWorkbenchTest(unittest.TestCase):
     def test_json_response_encodes_utf8_payload(self):
         status, headers, body = web_workbench.json_response({"message": "咨询师助理"})
@@ -1648,13 +1666,330 @@ class WebWorkbenchTest(unittest.TestCase):
                 names = set(archive.namelist())
                 self.assertIn("manifest.json", names)
                 self.assertIn("workspace.json", names)
-                self.assertIn("uploads/template.docx", names)
                 self.assertIn("runs/2026-06-16-W2/clean_output.md", names)
                 manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
                 workspace = json.loads(archive.read("workspace.json").decode("utf-8"))
+                upload_archive_path = workspace["uploads"][0]["archive_path"]
+                self.assertIn(upload_archive_path, names)
+                self.assertTrue(upload_archive_path.startswith(f"uploads/{workspace['uploads'][0]['id']}-"))
             self.assertEqual(manifest["counts"]["cases"], 1)
             self.assertEqual(workspace["cases"][0]["client_code"], "WS-001")
             self.assertEqual(workspace["recent_activity"][0]["action"], "workflow.run")
+
+    def test_workspace_export_uses_unique_upload_archive_paths_for_same_names(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            auth = store.authenticate("demo", "demo123")
+            user = auth["user"]
+            first = store.store_upload(
+                user["id"], "same.docx", base64.b64encode(b"first").decode("ascii")
+            )
+            second = store.store_upload(
+                user["id"], "same.docx", base64.b64encode(b"second").decode("ascii")
+            )
+            run_root = root / "agent-runs"
+            run_root.mkdir()
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", root / "run-log.jsonl"):
+                        result = web_workbench.build_workspace_backup_bundle(user)
+
+            with zipfile.ZipFile(result["output_path"]) as archive:
+                workspace = json.loads(archive.read("workspace.json").decode("utf-8"))
+                uploads = workspace["uploads"]
+                archive_paths = [upload["archive_path"] for upload in uploads]
+                contents = [archive.read(path) for path in archive_paths]
+
+        self.assertEqual({upload["id"] for upload in uploads}, {first["id"], second["id"]})
+        self.assertEqual(len(set(archive_paths)), 2)
+        self.assertTrue(all(path.startswith("uploads/") for path in archive_paths))
+        self.assertTrue(all(f"{upload['id']}-" in upload["archive_path"] for upload in uploads))
+        self.assertEqual(set(contents), {b"first", b"second"})
+
+    def test_workspace_restore_restores_same_name_uploads_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            run_root = root / "agent-runs"
+            run_root.mkdir()
+            workspace = {
+                "cases": [{"id": 41, "title": "Two uploads", "client_code": ""}],
+                "uploads": [
+                    {"id": 9, "case_id": 41, "original_name": "same.docx", "archive_path": "uploads/9-same.docx", "size_bytes": 5},
+                    {"id": 10, "case_id": 41, "original_name": "same.docx", "archive_path": "uploads/10-same.docx", "size_bytes": 6},
+                ],
+                "audit_logs": [],
+                "run_artifacts": [],
+                "recent_activity": [],
+            }
+            backup_path = root / "same-name.zip"
+            write_workspace_backup(
+                backup_path,
+                workspace,
+                {"uploads/9-same.docx": b"first", "uploads/10-same.docx": b"second"},
+            )
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", root / "run-log.jsonl"):
+                        status, _headers, body = web_workbench.handle_workspace(
+                            user,
+                            {"action": "restore", "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii")},
+                        )
+                        restored = store.list_uploads(user["id"])
+                        restored_bytes = [Path(upload["stored_path"]).read_bytes() for upload in restored]
+
+        payload = json.loads(body.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["status"], "success")
+        self.assertEqual(len(restored), 2)
+        self.assertEqual(len({upload["stored_path"] for upload in restored}), 2)
+        self.assertEqual(set(restored_bytes), {b"first", b"second"})
+
+    def test_restore_rejects_corrupt_upload_before_deleting_existing_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            existing_case = store.create_case(user["id"], "Keep upload state")
+            existing_upload = store.store_upload(
+                user["id"], "keep.txt", base64.b64encode(b"keep").decode("ascii"), case_id=existing_case["id"]
+            )
+            run_root = root / "agent-runs"
+            run_root.mkdir()
+            run_log = root / "run-log.jsonl"
+            workspace = {
+                "cases": [{"id": 41, "title": "Broken upload", "client_code": ""}],
+                "uploads": [
+                    {
+                        "id": 9,
+                        "case_id": 41,
+                        "original_name": "broken.txt",
+                        "archive_path": "uploads/broken.txt",
+                        "size_bytes": 5,
+                    }
+                ],
+                "audit_logs": [],
+                "run_artifacts": [],
+                "recent_activity": [],
+            }
+            backup_path = root / "broken-upload.zip"
+            write_workspace_backup(backup_path, workspace, {"uploads/broken.txt": b"valid"})
+            real_read = zipfile.ZipFile.read
+
+            def corrupt_upload_read(name, pwd=None):
+                if name == "uploads/broken.txt":
+                    raise zipfile.BadZipFile("CRC failed for uploads/broken.txt")
+                return real_read(archive_for_read, name, pwd)
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", run_log):
+                        with patch.object(zipfile.ZipFile, "read", side_effect=corrupt_upload_read):
+                            archive_for_read = zipfile.ZipFile(backup_path)
+                            status, _headers, body = web_workbench.handle_workspace(
+                                user,
+                                {
+                                    "action": "restore",
+                                    "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii"),
+                                },
+                            )
+                            archive_for_read.close()
+
+            payload = json.loads(body.decode("utf-8"))
+            self.assertEqual(status, 400)
+            self.assertEqual(store.list_cases(user["id"])[0]["title"], "Keep upload state")
+            self.assertTrue(Path(existing_upload["stored_path"]).exists())
+            self.assertNotIn("broken.txt", payload["message"])
+
+    def test_restore_rejects_corrupt_run_artifact_before_deleting_existing_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            existing_case = store.create_case(user["id"], "Keep run state")
+            run_root = root / "agent-runs"
+            existing_run = run_root / "keep-run"
+            existing_run.mkdir(parents=True)
+            (existing_run / "clean_output.md").write_text("keep", encoding="utf-8")
+            store.register_run_artifact(user["id"], str(existing_run), workflow="W2", case_id=existing_case["id"])
+            run_log = root / "run-log.jsonl"
+            run_log.write_text("", encoding="utf-8")
+            workspace = {
+                "cases": [{"id": 41, "title": "Broken run", "client_code": ""}],
+                "uploads": [],
+                "audit_logs": [],
+                "run_artifacts": [
+                    {
+                        "run_dir": "C:/old-runs/broken-run",
+                        "run_name": "broken-run",
+                        "case_id": 41,
+                        "files": ["clean_output.md"],
+                    }
+                ],
+                "recent_activity": [],
+            }
+            backup_path = root / "broken-run.zip"
+            write_workspace_backup(backup_path, workspace, {"runs/broken-run/clean_output.md": b"broken"})
+            real_read = zipfile.ZipFile.read
+
+            def corrupt_run_read(name, pwd=None):
+                if name == "runs/broken-run/clean_output.md":
+                    raise zipfile.BadZipFile("CRC failed for runs/broken-run/clean_output.md")
+                return real_read(archive_for_read, name, pwd)
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", run_log):
+                        with patch.object(zipfile.ZipFile, "read", side_effect=corrupt_run_read):
+                            archive_for_read = zipfile.ZipFile(backup_path)
+                            status, _headers, body = web_workbench.handle_workspace(
+                                user,
+                                {
+                                    "action": "restore",
+                                    "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii"),
+                                },
+                            )
+                            archive_for_read.close()
+
+            payload = json.loads(body.decode("utf-8"))
+            self.assertEqual(status, 400)
+            self.assertEqual(store.list_cases(user["id"])[0]["title"], "Keep run state")
+            self.assertTrue(existing_run.exists())
+            self.assertEqual((existing_run / "clean_output.md").read_text(encoding="utf-8"), "keep")
+            self.assertNotIn("broken-run", payload["message"])
+
+    def test_restore_rejects_normalized_duplicate_zip_entries_before_deleting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            existing_case = store.create_case(user["id"], "Keep duplicate state")
+            backup_path = root / "duplicate.zip"
+            workspace = {"cases": [], "uploads": [], "audit_logs": [], "run_artifacts": [], "recent_activity": []}
+            with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr("manifest.json", json.dumps({"version": 1, "counts": {}}))
+                archive.writestr("MANIFEST.JSON", json.dumps({"version": 1, "counts": {}}))
+                archive.writestr("workspace.json", json.dumps(workspace))
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", root / "agent-runs"):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", root / "run-log.jsonl"):
+                        status, _headers, body = web_workbench.handle_workspace(
+                            user,
+                            {
+                                "action": "restore",
+                                "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii"),
+                            },
+                        )
+
+            payload = json.loads(body.decode("utf-8"))
+            self.assertEqual(status, 400)
+            self.assertEqual(store.list_cases(user["id"])[0]["id"], existing_case["id"])
+            self.assertNotIn("MANIFEST.JSON", payload["message"])
+
+    def test_restore_resource_limits_reject_before_workspace_mutation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            existing_case = store.create_case(user["id"], "Keep limit state")
+            run_root = root / "agent-runs"
+            run_root.mkdir()
+            backup_path = root / "limited.zip"
+            workspace = {"cases": [], "uploads": [], "audit_logs": [], "run_artifacts": [], "recent_activity": []}
+            write_workspace_backup(backup_path, workspace, {"unused.bin": b"unused"})
+            backup_b64 = base64.b64encode(backup_path.read_bytes()).decode("ascii")
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", root / "run-log.jsonl"):
+                        with patch.dict("os.environ", {"WORKBENCH_BACKUP_MAX_BASE64_BYTES": "8"}, clear=False):
+                            status, _headers, body = web_workbench.handle_workspace(
+                                user, {"action": "restore", "backup_base64": backup_b64}
+                            )
+
+            payload = json.loads(body.decode("utf-8"))
+            self.assertEqual(status, 400)
+            self.assertIn("resource", payload["message"])
+            self.assertEqual(store.list_cases(user["id"])[0]["id"], existing_case["id"])
+
+    def test_restore_rejects_entry_count_limit_and_keeps_existing_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            existing_case = store.create_case(user["id"], "Keep entry state")
+            backup_path = root / "entry-limit.zip"
+            workspace = {"cases": [], "uploads": [], "audit_logs": [], "run_artifacts": [], "recent_activity": []}
+            write_workspace_backup(backup_path, workspace, {"unused.bin": b"unused"})
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", root / "agent-runs"):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", root / "run-log.jsonl"):
+                        with patch.dict("os.environ", {"WORKBENCH_BACKUP_MAX_ENTRIES": "2"}, clear=False):
+                            status, _headers, body = web_workbench.handle_workspace(
+                                user,
+                                {"action": "restore", "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii")},
+                            )
+
+            payload = json.loads(body.decode("utf-8"))
+            self.assertEqual(status, 400)
+            self.assertIn("resource", payload["message"])
+            self.assertEqual(store.list_cases(user["id"])[0]["id"], existing_case["id"])
+
+    def test_restore_rejects_total_uncompressed_limit_and_keeps_existing_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            existing_case = store.create_case(user["id"], "Keep total state")
+            backup_path = root / "total-limit.zip"
+            workspace = {"cases": [], "uploads": [], "audit_logs": [], "run_artifacts": [], "recent_activity": []}
+            write_workspace_backup(backup_path, workspace)
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", root / "agent-runs"):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", root / "run-log.jsonl"):
+                        with patch.dict("os.environ", {"WORKBENCH_BACKUP_MAX_TOTAL_BYTES": "1"}, clear=False):
+                            status, _headers, body = web_workbench.handle_workspace(
+                                user,
+                                {"action": "restore", "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii")},
+                            )
+
+            payload = json.loads(body.decode("utf-8"))
+            self.assertEqual(status, 400)
+            self.assertIn("resource", payload["message"])
+            self.assertEqual(store.list_cases(user["id"])[0]["id"], existing_case["id"])
+
+    def test_restore_rejects_uncompressed_entry_limit_and_keeps_existing_workspace(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            existing_case = store.create_case(user["id"], "Keep size state")
+            backup_path = root / "size-limit.zip"
+            workspace = {
+                "cases": [{"id": 41, "title": "Large upload", "client_code": ""}],
+                "uploads": [
+                    {"id": 9, "case_id": 41, "original_name": "large.txt", "archive_path": "uploads/large.txt", "size_bytes": 2048}
+                ],
+                "audit_logs": [],
+                "run_artifacts": [],
+                "recent_activity": [],
+            }
+            write_workspace_backup(backup_path, workspace, {"uploads/large.txt": b"x" * 2048})
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", root / "agent-runs"):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", root / "run-log.jsonl"):
+                        with patch.dict("os.environ", {"WORKBENCH_BACKUP_MAX_ENTRY_BYTES": "1024"}, clear=False):
+                            status, _headers, body = web_workbench.handle_workspace(
+                                user,
+                                {"action": "restore", "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii")},
+                            )
+
+            payload = json.loads(body.decode("utf-8"))
+            self.assertEqual(status, 400)
+            self.assertIn("resource", payload["message"])
+            self.assertEqual(store.list_cases(user["id"])[0]["id"], existing_case["id"])
 
     def test_handle_workspace_restore_replaces_existing_workspace(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1745,7 +2080,15 @@ class WebWorkbenchTest(unittest.TestCase):
             with zipfile.ZipFile(backup_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr(
                     "manifest.json",
-                    json.dumps({"version": 1, "counts": {"cases": 1, "uploads": 1, "runs": 1}}, ensure_ascii=False),
+                    json.dumps(
+                        {
+                            "version": 1,
+                            "exported_at": "2026-06-07T10:00:00+00:00",
+                            "counts": {"cases": 1, "uploads": 1, "runs": 1},
+                            "private_path": "C:/private/manifest-secret",
+                        },
+                        ensure_ascii=False,
+                    ),
                 )
                 archive.writestr("workspace.json", json.dumps(workspace_payload, ensure_ascii=False))
                 archive.writestr("uploads/restored-template.docx", b"docx")
@@ -1773,6 +2116,9 @@ class WebWorkbenchTest(unittest.TestCase):
 
         self.assertEqual(status, 200)
         self.assertEqual(payload["status"], "success")
+        self.assertEqual(set(payload["manifest"]), {"version", "exported_at", "counts"})
+        self.assertNotIn("private_path", json.dumps(payload, ensure_ascii=False))
+        self.assertNotIn("manifest-secret", json.dumps(payload, ensure_ascii=False))
         self.assertEqual(len(cases), 1)
         self.assertEqual(cases[0]["title"], "Restored Case")
         self.assertEqual(cases[0]["client_code"], "RESTORE-41")
@@ -1862,7 +2208,7 @@ class WebWorkbenchTest(unittest.TestCase):
                         )
                         payload = json.loads(body.decode("utf-8"))
                         self.assertEqual(status, 400)
-                        self.assertIn("runs/run-restore/clean_output.md", payload["message"])
+                        self.assertEqual(payload["message"], "Workspace backup is missing required archive entries.")
                         self.assertEqual(store.list_cases(user["id"])[0]["title"], "Keep Me")
                         self.assertTrue(Path(existing_upload["stored_path"]).exists())
                         self.assertTrue((existing_run_dir / "clean_output.md").exists())
@@ -1935,6 +2281,7 @@ class WebWorkbenchTest(unittest.TestCase):
                         payload = json.loads(body.decode("utf-8"))
                         self.assertEqual(status, 400)
                         self.assertIn("Unsafe upload file name", payload["message"])
+                        self.assertNotIn("escape.docx", payload["message"])
                         self.assertEqual(store.list_cases(user["id"])[0]["title"], "Keep Me")
                         self.assertTrue(Path(existing_upload["stored_path"]).exists())
                         self.assertTrue((existing_run_dir / "clean_output.md").exists())
@@ -2771,6 +3118,46 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertEqual(payload["summary"]["fillable_slots"], 1)
         self.assertEqual(payload["summary"]["prefilled_slots"], 1)
         self.assertEqual(payload["slots"][0]["label"], "主要困扰")
+        self.assertNotIn("template_path", payload)
+        self.assertNotIn(str(template), json.dumps(payload, ensure_ascii=False))
+
+    def test_handle_inspect_template_hides_path_in_error_response(self):
+        secret = r"C:\private\templates\secret.docx"
+        with patch.object(
+            web_workbench,
+            "resolve_template_path",
+            side_effect=ValueError(f"private template path: {secret}"),
+        ):
+            status, _headers, body = web_workbench.handle_inspect_template(
+                {"template_path": secret}
+            )
+
+        payload = json.loads(body.decode("utf-8"))
+        self.assertEqual(status, 400)
+        self.assertEqual(payload, {"status": "error", "message": "Template inspect failed."})
+        self.assertNotIn(secret, body.decode("utf-8"))
+
+    def test_product_recent_activity_filters_nested_diagnostics(self):
+        secret = r"C:\private\runs\run-1\output.docx"
+        entries = [
+            {
+                "timestamp": "2026-09-16T04:00:00+00:00",
+                "action": "workflow.run",
+                "case_id": 7,
+                "details": {
+                    "workflow": "W3",
+                    "status": {"path": secret},
+                    "counts": {"runs": 2, "path": secret},
+                    "run_dir": secret,
+                    "nested": {"path": secret},
+                },
+            }
+        ]
+
+        safe = web_workbench.product_recent_activity(7, entries)
+
+        self.assertEqual(safe[0]["details"], {"workflow": "W3", "counts": {"runs": 2}})
+        self.assertNotIn(secret, json.dumps(safe, ensure_ascii=False))
 
 
     def test_handle_demo_catalog_returns_curated_scenarios_and_repo_templates(self):

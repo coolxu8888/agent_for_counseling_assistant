@@ -64,6 +64,11 @@ _CONTINUATION_LAST_REQUEST = {}
 _CONTINUATION_LOCK = threading.Lock()
 WORKSPACE_BACKUP_VERSION = 1
 CURRENT_DOCUMENT_FILENAME = "current_document.json"
+WORKSPACE_BACKUP_MAX_BASE64_BYTES = 32 * 1024 * 1024
+WORKSPACE_BACKUP_MAX_COMPRESSED_BYTES = 24 * 1024 * 1024
+WORKSPACE_BACKUP_MAX_ENTRIES = 2000
+WORKSPACE_BACKUP_MAX_ENTRY_BYTES = 16 * 1024 * 1024
+WORKSPACE_BACKUP_MAX_TOTAL_BYTES = 64 * 1024 * 1024
 RUN_ARTIFACT_FILE_NAMES = {
     "input": "input.json",
     "prompt_package": "prompt_package.txt",
@@ -2067,13 +2072,12 @@ def handle_inspect_template(payload):
         return json_response(
             {
                 "status": "success",
-                "template_path": path_for_ui(template_path),
                 "summary": summarize_template_slots(slots),
                 "slots": slots,
             }
         )
-    except (FileNotFoundError, PermissionError, ValueError, zipfile.BadZipFile) as exc:
-        return error_response(400, str(exc))
+    except (FileNotFoundError, PermissionError, ValueError, zipfile.BadZipFile):
+        return error_response(400, "Template inspect failed.")
     except Exception as exc:
         print(f"Template inspect failed: {exc}")
         return error_response(500, "Template inspect failed.")
@@ -2216,6 +2220,18 @@ def _safe_archive_name(value):
     return normalized
 
 
+def _safe_exported_at(value):
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if not re.fullmatch(
+        r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})",
+        value,
+    ):
+        return ""
+    return value
+
+
 def _safe_export_manifest(manifest, artifact_key):
     if not isinstance(manifest, dict):
         return {}
@@ -2241,7 +2257,7 @@ def _safe_export_manifest(manifest, artifact_key):
                 if (safe_name := _safe_archive_name(item))
             ]
         return {
-            "exported_at": str(manifest.get("exported_at") or ""),
+            "exported_at": _safe_exported_at(manifest.get("exported_at")),
             "artifacts": safe_artifacts,
         }
     if artifact_key == "workspace_backup":
@@ -2254,7 +2270,7 @@ def _safe_export_manifest(manifest, artifact_key):
         }
         return {
             "version": manifest.get("version") if isinstance(manifest.get("version"), int) else None,
-            "exported_at": str(manifest.get("exported_at") or ""),
+            "exported_at": _safe_exported_at(manifest.get("exported_at")),
             "counts": safe_counts,
         }
     return {}
@@ -3459,22 +3475,10 @@ def _activity_run_id(details):
 def product_recent_activity(user_id, entries):
     """Return case activity without local paths, routing diagnostics, or raw logs."""
     safe_entries = []
-    allowed_detail_fields = {
-        "workflow",
-        "status",
-        "title",
-        "client_code",
-        "original_name",
-        "size_bytes",
-        "content_type",
-        "file_count",
-    }
     for entry in entries or []:
         details = entry.get("details") if isinstance(entry, dict) else {}
         details = details if isinstance(details, dict) else {}
-        safe_details = {
-            key: details[key] for key in allowed_detail_fields if key in details
-        }
+        safe_details = product_audit_detail(details)
         run_id = _activity_run_id(details)
         record = find_web_run_record(user_id, run_id) if run_id else None
         if record:
@@ -3578,10 +3582,19 @@ def product_audit_logs(user_id, case_id=None, limit=50):
 
 
 def case_export_file_name(case_record):
-    slug_parts = [f"case-{case_record['id']}"]
-    if case_record.get("client_code"):
-        slug_parts.append(str(case_record["client_code"]).strip())
-    return "-".join(slug_parts) + "-package.zip"
+    return f"case-{int(case_record['id'])}-package.zip"
+
+
+def workspace_upload_archive_name(upload):
+    """Build a unique, path-safe ZIP member name for one uploaded file."""
+    upload_id = int(upload["id"])
+    raw_name = str(upload.get("original_name") or "").strip().replace("\\", "/")
+    safe_name = raw_name.rsplit("/", 1)[-1]
+    safe_name = "".join(
+        char if (char.isalnum() or char in " ._-") else "_"
+        for char in safe_name
+    ).strip(" .")
+    return f"uploads/{upload_id}-{safe_name or 'upload.bin'}"
 
 
 def add_file_to_zip(archive, source_path, archive_path):
@@ -3599,7 +3612,10 @@ def build_case_export_bundle(user, case_record):
     run_artifacts = STORE.list_run_artifacts(user["id"], case_id=case_record["id"], limit=50)
 
     export_dir = create_run_dir(run_root=RUN_ROOT, workflow_id=f"CASE-EXPORT-{case_record['id']}")
-    bundle_path = export_dir / case_export_file_name(case_record)
+    export_dir = Path(export_dir).resolve()
+    bundle_path = (export_dir / case_export_file_name(case_record)).resolve()
+    if not is_relative_to(bundle_path, export_dir):
+        raise PermissionError("Case export path is outside the approved run directory.")
     manifest = {
         "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "case": case_record,
@@ -3710,7 +3726,7 @@ def build_workspace_backup_bundle(user):
 
     with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for upload in uploads:
-            archive_path = f"uploads/{Path(upload['original_name']).name}"
+            archive_path = workspace_upload_archive_name(upload)
             if add_file_to_zip(archive, upload["stored_path"], archive_path):
                 workspace_payload["uploads"].append({**upload, "archive_path": archive_path})
 
@@ -3790,6 +3806,69 @@ def safe_rmtree(target, approved_root):
     shutil.rmtree(target)
 
 
+def workspace_backup_resource_limit(env_name, default):
+    raw_value = os.environ.get(env_name)
+    if raw_value in (None, ""):
+        return default
+    try:
+        value = int(raw_value)
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
+
+
+def validate_workspace_backup_resources(archive):
+    """Validate ZIP metadata before reading any member from a restore bundle."""
+    infos = archive.infolist()
+    if len(infos) > workspace_backup_resource_limit(
+        "WORKBENCH_BACKUP_MAX_ENTRIES", WORKSPACE_BACKUP_MAX_ENTRIES
+    ):
+        raise ValueError("Workspace backup exceeds configured resource limits.")
+
+    max_entry_bytes = workspace_backup_resource_limit(
+        "WORKBENCH_BACKUP_MAX_ENTRY_BYTES", WORKSPACE_BACKUP_MAX_ENTRY_BYTES
+    )
+    max_total_bytes = workspace_backup_resource_limit(
+        "WORKBENCH_BACKUP_MAX_TOTAL_BYTES", WORKSPACE_BACKUP_MAX_TOTAL_BYTES
+    )
+    archive_names = set()
+    normalized_names = set()
+    total_bytes = 0
+    for info in infos:
+        raw_name = info.filename
+        if (
+            not isinstance(raw_name, str)
+            or not raw_name
+            or "\x00" in raw_name
+            or raw_name.endswith("/")
+        ):
+            raise ValueError("Workspace backup contains an unsafe archive entry.")
+        normalized_name = raw_name.replace("\\", "/")
+        parts = normalized_name.split("/")
+        if (
+            normalized_name != raw_name
+            or normalized_name.startswith("/")
+            or re.match(r"^[A-Za-z]:[\\/]", normalized_name)
+            or any(not part or part in {".", ".."} for part in parts)
+        ):
+            raise ValueError("Workspace backup contains an unsafe archive entry.")
+        collision_key = normalized_name.casefold()
+        if collision_key in normalized_names:
+            raise ValueError("Workspace backup contains duplicate archive entries.")
+        normalized_names.add(collision_key)
+        try:
+            entry_size = int(info.file_size)
+        except (TypeError, ValueError, OverflowError):
+            raise ValueError("Workspace backup contains an invalid archive entry.")
+        if entry_size < 0 or entry_size > max_entry_bytes:
+            raise ValueError("Workspace backup exceeds configured resource limits.")
+        total_bytes += entry_size
+        if total_bytes > max_total_bytes:
+            raise ValueError("Workspace backup exceeds configured resource limits.")
+        archive_names.add(raw_name)
+    return archive_names
+
+
 def rewrite_path_values(value, path_map):
     if isinstance(value, dict):
         return {key: rewrite_path_values(item, path_map) for key, item in value.items()}
@@ -3803,12 +3882,17 @@ def rewrite_path_values(value, path_map):
 def validated_backup_file_name(name, kind):
     raw_name = str(name or "").strip()
     candidate = Path(raw_name).name
-    if not raw_name or candidate != raw_name or candidate in {".", ".."}:
-        raise ValueError(f"Unsafe {kind} file name in workspace backup: {raw_name or '<empty>'}.")
+    if (
+        not raw_name
+        or "\x00" in raw_name
+        or candidate != raw_name
+        or candidate in {".", ".."}
+    ):
+        raise ValueError(f"Unsafe {kind} file name in workspace backup.")
     return candidate
 
 
-def validate_workspace_backup_archive(archive, manifest, workspace):
+def validate_workspace_backup_archive(archive, manifest, workspace, *, archive_names=None):
     if not isinstance(manifest, dict):
         raise ValueError("Workspace backup manifest must be an object.")
     if manifest.get("version") != WORKSPACE_BACKUP_VERSION:
@@ -3832,9 +3916,13 @@ def validate_workspace_backup_archive(archive, manifest, workspace):
         raise ValueError("Workspace backup manifest counts must be an object.")
     for key, value in counts.items():
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-            raise ValueError(f"Workspace backup manifest count {key} must be a non-negative integer.")
+            raise ValueError("Workspace backup manifest counts are invalid.")
 
-    archive_names = set(archive.namelist())
+    archive_names = (
+        validate_workspace_backup_resources(archive)
+        if archive_names is None
+        else archive_names
+    )
     expected_names = {"manifest.json", "workspace.json"}
     seen_upload_targets = set()
     seen_upload_ids = set()
@@ -3895,13 +3983,14 @@ def validate_workspace_backup_archive(archive, manifest, workspace):
         if not archive_path:
             raise ValueError("Workspace backup upload is missing archive_path.")
         original_name = validated_backup_file_name(upload.get("original_name"), "upload")
-        expected_path = f"uploads/{original_name}"
-        if archive_path != expected_path:
+        legacy_path = f"uploads/{original_name}"
+        unique_path = f"uploads/{upload['id']}-{original_name}"
+        if archive_path not in {legacy_path, unique_path}:
             raise ValueError(
-                f"Workspace backup upload archive_path mismatch for {original_name}: expected {expected_path}."
+                "Workspace backup upload archive_path is invalid."
             )
         if archive_path in seen_upload_targets:
-            raise ValueError(f"Duplicate upload archive_path in workspace backup: {archive_path}.")
+            raise ValueError("Duplicate upload archive_path in workspace backup.")
         seen_upload_targets.add(archive_path)
         expected_names.add(archive_path)
         upload_id_map[upload["id"]] = upload["id"]
@@ -3936,7 +4025,7 @@ def validate_workspace_backup_archive(archive, manifest, workspace):
             raise ValueError(f"Workspace backup run_artifacts[{index}] references an unknown case.")
         run_name = validated_backup_file_name(artifact.get("run_name"), "run")
         if run_name in seen_run_names:
-            raise ValueError(f"Duplicate run_name in workspace backup: {run_name}.")
+            raise ValueError("Duplicate run_name in workspace backup.")
         seen_run_names.add(run_name)
         files = artifact["files"]
         if not isinstance(files, list):
@@ -3947,7 +4036,7 @@ def validate_workspace_backup_archive(archive, manifest, workspace):
                 raise ValueError(f"Workspace backup run_artifacts[{index}].files must contain strings.")
             safe_filename = validated_backup_file_name(filename, "run artifact")
             if safe_filename in seen_filenames:
-                raise ValueError(f"Duplicate run artifact in workspace backup: {run_name}/{safe_filename}.")
+                raise ValueError("Duplicate run artifact in workspace backup.")
             seen_filenames.add(safe_filename)
             archive_path = f"runs/{run_name}/{safe_filename}"
             expected_names.add(archive_path)
@@ -3981,18 +4070,23 @@ def validate_workspace_backup_archive(archive, manifest, workspace):
 
     missing_names = sorted(name for name in expected_names if name not in archive_names)
     if missing_names:
-        raise ValueError(f"Workspace backup is missing archive entries: {', '.join(missing_names)}")
+        raise ValueError("Workspace backup is missing required archive entries.")
 
-    for run_name, archive_path in current_documents:
+    current_document_paths = {archive_path for _run_name, archive_path in current_documents}
+    for archive_path in sorted(expected_names):
         try:
-            raw_document = archive.read(archive_path)
-            rewrite_restored_document(
-                raw_document,
-                run_name,
-                upload_id_map=upload_id_map,
-            )
-        except (KeyError, TypeError, ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError("Workspace backup current document is invalid.") from exc
+            raw_entry = archive.read(archive_path)
+            if archive_path in current_document_paths:
+                run_name = archive_path.split("/", 2)[1]
+                rewrite_restored_document(
+                    raw_entry,
+                    run_name,
+                    upload_id_map=upload_id_map,
+                )
+        except (KeyError, OSError, RuntimeError, TypeError, UnicodeDecodeError, ValueError, zipfile.BadZipFile) as exc:
+            if archive_path in current_document_paths:
+                raise ValueError("Workspace backup current document is invalid.") from exc
+            raise ValueError("Workspace backup is invalid.") from exc
 
 
 def rewrite_restored_document(raw_bytes, run_id, upload_id_map=None):
@@ -4210,13 +4304,23 @@ def prune_workspace_retention(user):
 
 
 def restore_workspace_backup_bundle(user, backup_path):
+    try:
+        if Path(backup_path).stat().st_size > workspace_backup_resource_limit(
+            "WORKBENCH_BACKUP_MAX_COMPRESSED_BYTES", WORKSPACE_BACKUP_MAX_COMPRESSED_BYTES
+        ):
+            raise ValueError("Workspace backup exceeds configured resource limits.")
+    except FileNotFoundError:
+        raise
     with zipfile.ZipFile(backup_path) as archive:
+        archive_names = validate_workspace_backup_resources(archive)
         try:
             manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
             workspace = json.loads(archive.read("workspace.json").decode("utf-8"))
-        except KeyError as exc:
-            raise ValueError(f"Backup bundle is missing {exc.args[0]}.")
-        validate_workspace_backup_archive(archive, manifest, workspace)
+        except (KeyError, OSError, RuntimeError, UnicodeDecodeError, ValueError, zipfile.BadZipFile) as exc:
+            raise ValueError("Workspace backup is invalid.") from exc
+        validate_workspace_backup_archive(
+            archive, manifest, workspace, archive_names=archive_names
+        )
 
         existing_run_records = STORE.list_run_artifacts(user["id"], limit=1000)
         with locked_document_runs(existing_run_records):
@@ -4254,7 +4358,7 @@ def restore_workspace_backup_bundle(user, backup_path):
             case_part = f"case-{case_id}" if case_id else "unassigned"
             target_dir = user_upload_root(user["id"]) / case_part
             target_dir.mkdir(parents=True, exist_ok=True)
-            target_path = target_dir / original_name
+            target_path = target_dir / f"{int(upload['id'])}-{original_name}"
             target_path.write_bytes(archive.read(archive_path))
             imported_upload = STORE.import_upload_record(
                 user["id"],
@@ -4317,9 +4421,10 @@ def restore_workspace_backup_bundle(user, backup_path):
             )
         rewrite_run_log_for_user(user["id"], replacement_entries=restored_activity)
 
-    STORE.import_audit_log(user["id"], None, "workspace.restore", {"counts": manifest.get("counts", {})})
+    safe_manifest = _safe_export_manifest(manifest, "workspace_backup")
+    STORE.import_audit_log(user["id"], None, "workspace.restore", {"counts": safe_manifest["counts"]})
     append_run_log("workspace.restore", user_id=user["id"], details={"status": "success"})
-    return {"manifest": manifest, "counts": manifest.get("counts", {})}
+    return {"manifest": safe_manifest, "counts": safe_manifest["counts"]}
 
 
 def handle_workspace(user, payload=None):
@@ -4340,15 +4445,31 @@ def handle_workspace(user, payload=None):
         if not backup_b64:
             return error_response(400, "backup_base64 is required.")
         try:
-            backup_bytes = base64.b64decode(backup_b64)
+            encoded_backup = backup_b64.encode("ascii")
+        except UnicodeEncodeError:
+            return error_response(400, "backup_base64 is not valid base64.")
+        if len(encoded_backup) > workspace_backup_resource_limit(
+            "WORKBENCH_BACKUP_MAX_BASE64_BYTES", WORKSPACE_BACKUP_MAX_BASE64_BYTES
+        ):
+            return error_response(400, "Workspace backup exceeds configured resource limits.")
+        try:
+            backup_bytes = base64.b64decode(encoded_backup, validate=True)
         except Exception:
             return error_response(400, "backup_base64 is not valid base64.")
+        if len(backup_bytes) > workspace_backup_resource_limit(
+            "WORKBENCH_BACKUP_MAX_COMPRESSED_BYTES", WORKSPACE_BACKUP_MAX_COMPRESSED_BYTES
+        ):
+            return error_response(400, "Workspace backup exceeds configured resource limits.")
         with tempfile.TemporaryDirectory() as tmp:
             backup_path = Path(tmp) / "workspace-backup.zip"
             backup_path.write_bytes(backup_bytes)
             try:
                 result = restore_workspace_backup_bundle(user, backup_path)
-            except (ValueError, PermissionError, FileNotFoundError, zipfile.BadZipFile) as exc:
+            except zipfile.BadZipFile:
+                return error_response(400, "Workspace backup is invalid.")
+            except (PermissionError, FileNotFoundError, OSError):
+                return error_response(400, "Workspace backup could not be restored.")
+            except ValueError as exc:
                 return error_response(400, str(exc))
         return json_response({"status": "success", **result})
     if action == "prune":
@@ -4395,6 +4516,8 @@ def handle_runs(user, payload=None):
         if not run_id and not payload.get("run_dir"):
             return error_response(400, "run_id is required.")
         if not run_record:
+            return error_response(404, "Run not found.")
+        if resolved_case_id is not None and run_record.get("case_id") != resolved_case_id:
             return error_response(404, "Run not found.")
         try:
             require_run_dir_access(user["id"], Path(run_record["run_dir"]))
