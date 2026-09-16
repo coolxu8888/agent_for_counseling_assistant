@@ -1,9 +1,11 @@
 import base64
+import os
 import sys
 import tempfile
 import unittest
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -56,6 +58,113 @@ class WorkbenchStoreTest(unittest.TestCase):
             store.create_user("Pilot.User", "safe-pass-123")
             with self.assertRaisesRegex(ValueError, "already in use"):
                 store.create_user("pilot.user", "another-pass-123")
+
+    def test_configured_default_user_can_be_bootstrapped_as_admin(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, {"WORKBENCH_USER": "operator", "WORKBENCH_PASSWORD": "operator-pass-123", "WORKBENCH_ADMIN_USER": "operator"}, clear=False):
+                store = self.make_store(tmp)
+                user = store.get_user_by_username("operator")
+
+        self.assertEqual(user["role"], "admin")
+
+    def test_invitation_is_single_use_and_bound_to_username(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.make_store(tmp)
+            admin = store.create_user("operator", "operator-pass-123", role="admin")
+
+            invitation = store.create_invitation(admin["id"], "pilot.user", expires_in_hours=24)
+            accepted = store.consume_invitation(invitation["invite_token"], "pilot.user")
+            replay = store.consume_invitation(invitation["invite_token"], "pilot.user")
+            wrong_user = store.consume_invitation(
+                store.create_invitation(admin["id"], "another.user")["invite_token"],
+                "pilot.user",
+            )
+
+        self.assertEqual(accepted["username"], "pilot.user")
+        self.assertEqual(accepted["role"], "counselor")
+        self.assertIsNone(replay)
+        self.assertIsNone(wrong_user)
+
+    def test_accept_invitation_validates_before_atomic_consumption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.make_store(tmp)
+            admin = store.create_user("operator", "operator-pass-123", role="admin")
+            invitation = store.create_invitation(admin["id"], "pilot.user", expires_in_hours=24)
+
+            with self.assertRaisesRegex(ValueError, "at least"):
+                store.accept_invitation(
+                    invitation["invite_token"], "pilot.user", "short"
+                )
+            created = store.accept_invitation(
+                invitation["invite_token"], "pilot.user", "safe-pass-123"
+            )
+            replay = store.accept_invitation(
+                invitation["invite_token"], "pilot.user", "another-pass-456"
+            )
+
+        self.assertEqual(created["username"], "pilot.user")
+        self.assertIsNone(replay)
+
+    def test_recovery_token_is_single_use_and_returns_target_user(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.make_store(tmp)
+            admin = store.create_user("operator", "operator-pass-123", role="admin")
+            target = store.create_user("pilot.user", "safe-pass-123")
+
+            recovery = store.issue_recovery_token(admin["id"], target["id"], expires_in_hours=1)
+            exchanged = store.consume_recovery_token(recovery["recovery_token"])
+            replay = store.consume_recovery_token(recovery["recovery_token"])
+
+        self.assertEqual(exchanged["user_id"], target["id"])
+        self.assertEqual(exchanged["username"], "pilot.user")
+        self.assertIsNone(replay)
+
+    def test_recover_password_validates_before_atomic_consumption(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.make_store(tmp)
+            admin = store.create_user("operator", "operator-pass-123", role="admin")
+            target = store.create_user("pilot.user", "safe-pass-123")
+            recovery = store.issue_recovery_token(admin["id"], target["id"], expires_in_hours=1)
+
+            with self.assertRaisesRegex(ValueError, "at least"):
+                store.recover_password(recovery["recovery_token"], "short")
+            recovered = store.recover_password(
+                recovery["recovery_token"], "safer-pass-456"
+            )
+            replay = store.recover_password(
+                recovery["recovery_token"], "another-pass-789"
+            )
+
+            old_auth = store.authenticate("pilot.user", "safe-pass-123")
+            new_auth = store.authenticate("pilot.user", "safer-pass-456")
+
+        self.assertEqual(recovered["username"], "pilot.user")
+        self.assertIsNone(replay)
+        self.assertIsNone(old_auth)
+        self.assertIsNotNone(new_auth)
+
+    def test_list_users_exposes_only_public_account_fields(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self.make_store(tmp)
+            store.create_user("pilot.user", "safe-pass-123")
+
+            users = store.list_users()
+
+        self.assertTrue(any(item["username"] == "pilot.user" for item in users))
+        self.assertTrue(all("password_hash" not in item and "password_salt" not in item for item in users))
+
+    def test_register_run_artifact_rejects_case_owned_by_another_user(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = self.make_store(tmp)
+            owner = store.authenticate("demo", "demo123")["user"]
+            other = store.create_user("other.user", "safe-pass-123")
+            foreign_case = store.create_case(other["id"], "Other case")
+            run_dir = root / "agent-runs" / "foreign-case"
+            run_dir.mkdir(parents=True)
+
+            with self.assertRaisesRegex(ValueError, "Case"):
+                store.register_run_artifact(owner["id"], str(run_dir), workflow="W3", case_id=foreign_case["id"])
 
     def test_create_case_list_and_update_case(self):
         with tempfile.TemporaryDirectory() as tmp:
