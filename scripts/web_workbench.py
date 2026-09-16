@@ -69,6 +69,7 @@ WORKSPACE_BACKUP_MAX_COMPRESSED_BYTES = 24 * 1024 * 1024
 WORKSPACE_BACKUP_MAX_ENTRIES = 2000
 WORKSPACE_BACKUP_MAX_ENTRY_BYTES = 16 * 1024 * 1024
 WORKSPACE_BACKUP_MAX_TOTAL_BYTES = 64 * 1024 * 1024
+WORKSPACE_BACKUP_MAX_SIGNED_SIZE = (1 << 63) - 1
 RUN_ARTIFACT_FILE_NAMES = {
     "input": "input.json",
     "prompt_package": "prompt_package.txt",
@@ -3585,16 +3586,98 @@ def case_export_file_name(case_record):
     return f"case-{int(case_record['id'])}-package.zip"
 
 
+PORTABLE_FILENAME_FORBIDDEN = frozenset('<>:"/\\|?*')
+WINDOWS_RESERVED_FILENAME_STEMS = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{index}" for index in range(1, 10)}
+    | {f"LPT{index}" for index in range(1, 10)}
+)
+
+
+def _is_windows_reserved_filename(value):
+    stem = value.split(".", 1)[0].rstrip(" .").upper()
+    return stem in WINDOWS_RESERVED_FILENAME_STEMS
+
+
+def portable_filename_component(value, *, sanitize=False, kind="file"):
+    """Return one portable filename component or reject an unsafe archive name."""
+    if not isinstance(value, str):
+        if not sanitize:
+            raise ValueError(f"Unsafe {kind} file name in workspace backup.")
+        raw_name = str(value or "")
+    else:
+        raw_name = value
+    if sanitize:
+        candidate = raw_name.replace("\\", "/").rsplit("/", 1)[-1]
+        candidate = "".join(
+            "_"
+            if ord(char) < 32 or ord(char) == 127 or char in PORTABLE_FILENAME_FORBIDDEN
+            else char
+            for char in candidate
+        ).strip(" .")
+        if not candidate:
+            candidate = "upload.bin"
+        if _is_windows_reserved_filename(candidate):
+            candidate = f"_{candidate}"
+        return candidate
+
+    candidate = raw_name
+    if (
+        not candidate
+        or candidate != candidate.strip()
+        or any(ord(char) < 32 or ord(char) == 127 for char in candidate)
+        or any(char in PORTABLE_FILENAME_FORBIDDEN for char in candidate)
+        or candidate.endswith((".", " "))
+        or _is_windows_reserved_filename(candidate)
+    ):
+        raise ValueError(f"Unsafe {kind} file name in workspace backup.")
+    return candidate
+
+
+def canonical_workspace_archive_path(value):
+    """Validate one exact, portable ZIP member path without normalizing it."""
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError("Workspace backup upload archive_path is invalid.")
+    if "\\" in value or value.startswith("/") or re.match(r"^[A-Za-z]:[\\/]", value):
+        raise ValueError("Workspace backup upload archive_path is invalid.")
+    parts = value.split("/")
+    if any(not part or part in {".", ".."} for part in parts):
+        raise ValueError("Workspace backup upload archive_path is invalid.")
+    try:
+        for part in parts:
+            portable_filename_component(part, kind="archive")
+    except ValueError as exc:
+        raise ValueError("Workspace backup upload archive_path is invalid.") from exc
+    return value
+
+
+def validated_upload_display_name(name):
+    """Return (legacy-safe component, generated-safe component) for an upload display name."""
+    if (
+        not isinstance(name, str)
+        or not name
+        or name != name.strip()
+        or "/" in name
+        or "\\" in name
+        or any(ord(char) < 32 or ord(char) == 127 for char in name)
+        or name.endswith((".", " "))
+    ):
+        raise ValueError("Unsafe upload file name in workspace backup.")
+    safe_name = portable_filename_component(name, sanitize=True, kind="upload")
+    try:
+        legacy_name = portable_filename_component(name, kind="upload")
+    except ValueError:
+        legacy_name = None
+    return legacy_name, safe_name
+
+
 def workspace_upload_archive_name(upload):
     """Build a unique, path-safe ZIP member name for one uploaded file."""
     upload_id = int(upload["id"])
-    raw_name = str(upload.get("original_name") or "").strip().replace("\\", "/")
-    safe_name = raw_name.rsplit("/", 1)[-1]
-    safe_name = "".join(
-        char if (char.isalnum() or char in " ._-") else "_"
-        for char in safe_name
-    ).strip(" .")
-    return f"uploads/{upload_id}-{safe_name or 'upload.bin'}"
+    safe_name = portable_filename_component(
+        upload.get("original_name"), sanitize=True, kind="upload"
+    )
+    return f"uploads/{upload_id}-{safe_name}"
 
 
 def add_file_to_zip(archive, source_path, archive_path):
@@ -3852,6 +3935,11 @@ def validate_workspace_backup_resources(archive):
             or any(not part or part in {".", ".."} for part in parts)
         ):
             raise ValueError("Workspace backup contains an unsafe archive entry.")
+        try:
+            for part in parts:
+                portable_filename_component(part, kind="archive")
+        except ValueError as exc:
+            raise ValueError("Workspace backup contains an unsafe archive entry.") from exc
         collision_key = normalized_name.casefold()
         if collision_key in normalized_names:
             raise ValueError("Workspace backup contains duplicate archive entries.")
@@ -3880,16 +3968,7 @@ def rewrite_path_values(value, path_map):
 
 
 def validated_backup_file_name(name, kind):
-    raw_name = str(name or "").strip()
-    candidate = Path(raw_name).name
-    if (
-        not raw_name
-        or "\x00" in raw_name
-        or candidate != raw_name
-        or candidate in {".", ".."}
-    ):
-        raise ValueError(f"Unsafe {kind} file name in workspace backup.")
-    return candidate
+    return portable_filename_component(name, kind=kind)
 
 
 def validate_workspace_backup_archive(archive, manifest, workspace, *, archive_names=None):
@@ -3929,6 +4008,10 @@ def validate_workspace_backup_archive(archive, manifest, workspace, *, archive_n
     seen_run_names = set()
     seen_case_ids = set()
     upload_id_map = {}
+    upload_archive_paths = {}
+    upload_safe_names = {}
+    upload_declared_sizes = {}
+    run_archive_paths = {}
 
     def require_int(value, field, *, allow_none=False):
         if allow_none and value is None:
@@ -3977,22 +4060,22 @@ def validate_workspace_backup_archive(archive, manifest, workspace, *, archive_n
         optional_string(upload, "created_at")
         if "size_bytes" in upload:
             require_int(upload["size_bytes"], f"uploads[{index}].size_bytes")
-            if upload["size_bytes"] < 0:
-                raise ValueError(f"Workspace backup uploads[{index}].size_bytes must be non-negative.")
-        archive_path = str(upload.get("archive_path") or "").strip()
-        if not archive_path:
-            raise ValueError("Workspace backup upload is missing archive_path.")
-        original_name = validated_backup_file_name(upload.get("original_name"), "upload")
-        legacy_path = f"uploads/{original_name}"
-        unique_path = f"uploads/{upload['id']}-{original_name}"
+            if not 0 <= upload["size_bytes"] <= WORKSPACE_BACKUP_MAX_SIGNED_SIZE:
+                raise ValueError("Workspace backup upload size is invalid.")
+            upload_declared_sizes[upload["id"]] = upload["size_bytes"]
+        archive_path = canonical_workspace_archive_path(upload.get("archive_path"))
+        legacy_name, safe_name = validated_upload_display_name(upload.get("original_name"))
+        legacy_path = f"uploads/{legacy_name}" if legacy_name else None
+        unique_path = f"uploads/{upload['id']}-{safe_name}"
         if archive_path not in {legacy_path, unique_path}:
-            raise ValueError(
-                "Workspace backup upload archive_path is invalid."
-            )
-        if archive_path in seen_upload_targets:
+            raise ValueError("Workspace backup upload archive_path is invalid.")
+        collision_key = archive_path.casefold()
+        if collision_key in seen_upload_targets:
             raise ValueError("Duplicate upload archive_path in workspace backup.")
-        seen_upload_targets.add(archive_path)
+        seen_upload_targets.add(collision_key)
         expected_names.add(archive_path)
+        upload_archive_paths[upload["id"]] = archive_path
+        upload_safe_names[upload["id"]] = safe_name
         upload_id_map[upload["id"]] = upload["id"]
         upload_id_map[str(upload["id"])] = upload["id"]
 
@@ -4040,6 +4123,7 @@ def validate_workspace_backup_archive(archive, manifest, workspace, *, archive_n
             seen_filenames.add(safe_filename)
             archive_path = f"runs/{run_name}/{safe_filename}"
             expected_names.add(archive_path)
+            run_archive_paths[(run_name, safe_filename)] = archive_path
             if safe_filename == CURRENT_DOCUMENT_FILENAME:
                 current_documents.append((run_name, archive_path))
 
@@ -4073,9 +4157,11 @@ def validate_workspace_backup_archive(archive, manifest, workspace, *, archive_n
         raise ValueError("Workspace backup is missing required archive entries.")
 
     current_document_paths = {archive_path for _run_name, archive_path in current_documents}
+    entry_bytes = {}
     for archive_path in sorted(expected_names):
         try:
             raw_entry = archive.read(archive_path)
+            entry_bytes[archive_path] = raw_entry
             if archive_path in current_document_paths:
                 run_name = archive_path.split("/", 2)[1]
                 rewrite_restored_document(
@@ -4087,6 +4173,15 @@ def validate_workspace_backup_archive(archive, manifest, workspace, *, archive_n
             if archive_path in current_document_paths:
                 raise ValueError("Workspace backup current document is invalid.") from exc
             raise ValueError("Workspace backup is invalid.") from exc
+    for upload_id, declared_size in upload_declared_sizes.items():
+        if len(entry_bytes[upload_archive_paths[upload_id]]) != declared_size:
+            raise ValueError("Workspace backup upload size is invalid.")
+    return {
+        "entries": entry_bytes,
+        "upload_archive_paths": upload_archive_paths,
+        "upload_safe_names": upload_safe_names,
+        "run_archive_paths": run_archive_paths,
+    }
 
 
 def rewrite_restored_document(raw_bytes, run_id, upload_id_map=None):
@@ -4318,9 +4413,13 @@ def restore_workspace_backup_bundle(user, backup_path):
             workspace = json.loads(archive.read("workspace.json").decode("utf-8"))
         except (KeyError, OSError, RuntimeError, UnicodeDecodeError, ValueError, zipfile.BadZipFile) as exc:
             raise ValueError("Workspace backup is invalid.") from exc
-        validate_workspace_backup_archive(
+        validated_backup = validate_workspace_backup_archive(
             archive, manifest, workspace, archive_names=archive_names
         )
+        entry_bytes = validated_backup["entries"]
+        upload_archive_paths = validated_backup["upload_archive_paths"]
+        upload_safe_names = validated_backup["upload_safe_names"]
+        run_archive_paths = validated_backup["run_archive_paths"]
 
         existing_run_records = STORE.list_run_artifacts(user["id"], limit=1000)
         with locked_document_runs(existing_run_records):
@@ -4350,23 +4449,23 @@ def restore_workspace_backup_bundle(user, backup_path):
             case_id_map[case_record.get("id")] = imported["id"]
 
         for upload in workspace.get("uploads", []):
-            archive_path = upload.get("archive_path")
-            if not archive_path:
-                continue
-            original_name = validated_backup_file_name(upload.get("original_name"), "upload")
+            upload_id = upload["id"]
+            original_name = upload["original_name"]
+            archive_path = upload_archive_paths[upload_id]
+            upload_bytes = entry_bytes[archive_path]
             case_id = case_id_map.get(upload.get("case_id"))
             case_part = f"case-{case_id}" if case_id else "unassigned"
             target_dir = user_upload_root(user["id"]) / case_part
             target_dir.mkdir(parents=True, exist_ok=True)
-            target_path = target_dir / f"{int(upload['id'])}-{original_name}"
-            target_path.write_bytes(archive.read(archive_path))
+            target_path = target_dir / f"{int(upload_id)}-{upload_safe_names[upload_id]}"
+            target_path.write_bytes(upload_bytes)
             imported_upload = STORE.import_upload_record(
                 user["id"],
                 case_id,
                 original_name,
                 str(target_path),
                 content_type=str(upload.get("content_type") or ""),
-                size_bytes=upload.get("size_bytes") or target_path.stat().st_size,
+                size_bytes=len(upload_bytes),
                 created_at=upload.get("created_at"),
             )
             path_map[upload.get("stored_path")] = imported_upload["stored_path"]
@@ -4378,10 +4477,10 @@ def restore_workspace_backup_bundle(user, backup_path):
             run_dir = create_run_dir(run_root=RUN_ROOT, workflow_id=f"RESTORE-{run_name}")
             for filename in artifact.get("files", []):
                 safe_filename = validated_backup_file_name(filename, "run artifact")
-                source_name = f"runs/{run_name}/{safe_filename}"
+                source_name = run_archive_paths[(run_name, safe_filename)]
                 target_path = run_dir / safe_filename
                 target_path.parent.mkdir(parents=True, exist_ok=True)
-                artifact_bytes = archive.read(source_name)
+                artifact_bytes = entry_bytes[source_name]
                 if safe_filename == CURRENT_DOCUMENT_FILENAME:
                     artifact_bytes = rewrite_restored_document(
                         artifact_bytes,

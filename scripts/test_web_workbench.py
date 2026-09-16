@@ -1747,6 +1747,165 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertEqual(len({upload["stored_path"] for upload in restored}), 2)
         self.assertEqual(set(restored_bytes), {b"first", b"second"})
 
+    def test_restore_rejects_noncanonical_upload_archive_path_before_deleting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            existing_case = store.create_case(user["id"], "Keep canonical state")
+            existing_upload = store.store_upload(
+                user["id"], "keep.txt", base64.b64encode(b"keep").decode("ascii"), case_id=existing_case["id"]
+            )
+            workspace = {
+                "cases": [{"id": 41, "title": "Noncanonical", "client_code": ""}],
+                "uploads": [
+                    {
+                        "id": 9,
+                        "case_id": 41,
+                        "original_name": "safe.txt",
+                        "archive_path": "uploads/9-safe.txt ",
+                        "size_bytes": 4,
+                    }
+                ],
+                "audit_logs": [],
+                "run_artifacts": [],
+                "recent_activity": [],
+            }
+            backup_path = root / "noncanonical.zip"
+            write_workspace_backup(backup_path, workspace, {"uploads/9-safe.txt": b"safe"})
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", root / "agent-runs"):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", root / "run-log.jsonl"):
+                        status, _headers, body = web_workbench.handle_workspace(
+                            user,
+                            {"action": "restore", "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii")},
+                        )
+
+            payload = json.loads(body.decode("utf-8"))
+            self.assertEqual(status, 400)
+            self.assertEqual(store.list_cases(user["id"])[0]["id"], existing_case["id"])
+            self.assertTrue(Path(existing_upload["stored_path"]).exists())
+            self.assertNotIn("safe.txt", payload["message"])
+
+    def test_restore_rejects_invalid_upload_sizes_before_deleting(self):
+        for declared_size in (2**63, -1, 3):
+            with self.subTest(declared_size=declared_size):
+                with tempfile.TemporaryDirectory() as tmp:
+                    root = Path(tmp)
+                    store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+                    user = store.authenticate("demo", "demo123")["user"]
+                    existing_case = store.create_case(user["id"], "Keep size state")
+                    existing_upload = store.store_upload(
+                        user["id"], "keep.txt", base64.b64encode(b"keep").decode("ascii"), case_id=existing_case["id"]
+                    )
+                    workspace = {
+                        "cases": [{"id": 41, "title": "Invalid size", "client_code": ""}],
+                        "uploads": [
+                            {
+                                "id": 9,
+                                "case_id": 41,
+                                "original_name": "size.txt",
+                                "archive_path": "uploads/9-size.txt",
+                                "size_bytes": declared_size,
+                            }
+                        ],
+                        "audit_logs": [],
+                        "run_artifacts": [],
+                        "recent_activity": [],
+                    }
+                    backup_path = root / "invalid-size.zip"
+                    write_workspace_backup(backup_path, workspace, {"uploads/9-size.txt": b"four"})
+                    with patch.object(web_workbench, "STORE", store):
+                        with patch.object(web_workbench, "RUN_ROOT", root / "agent-runs"):
+                            with patch.object(web_workbench, "RUN_LOG_PATH", root / "run-log.jsonl"):
+                                status, _headers, body = web_workbench.handle_workspace(
+                                    user,
+                                    {"action": "restore", "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii")},
+                                )
+
+                    payload = json.loads(body.decode("utf-8"))
+                    self.assertEqual(status, 400)
+                    self.assertEqual(store.list_cases(user["id"])[0]["id"], existing_case["id"])
+                    self.assertTrue(Path(existing_upload["stored_path"]).exists())
+                    self.assertNotIn("size.txt", payload["message"])
+
+    def test_workspace_backup_roundtrip_sanitizes_special_upload_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            upload = store.store_upload(
+                user["id"], "clinical?:note.docx", base64.b64encode(b"docx").decode("ascii")
+            )
+            run_root = root / "agent-runs"
+            run_root.mkdir()
+            run_log = root / "run-log.jsonl"
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", run_log):
+                        export_result = web_workbench.build_workspace_backup_bundle(user)
+            backup_path = root / "special-name-copy.zip"
+            backup_path.write_bytes(Path(export_result["output_path"]).read_bytes())
+
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", run_root):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", run_log):
+                        status, _headers, body = web_workbench.handle_workspace(
+                            user,
+                            {"action": "restore", "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii")},
+                        )
+                        restored = store.list_uploads(user["id"])
+                        restored_bytes = [Path(item["stored_path"]).read_bytes() for item in restored]
+
+        payload = json.loads(body.decode("utf-8"))
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["status"], "success")
+        self.assertEqual(len(restored), 1)
+        self.assertEqual(restored[0]["original_name"], "clinical?:note.docx")
+        self.assertEqual(restored_bytes, [b"docx"])
+        self.assertNotIn("?", Path(restored[0]["stored_path"]).name)
+        self.assertNotIn(":", Path(restored[0]["stored_path"]).name)
+
+    def test_restore_rejects_legacy_reserved_device_name_before_deleting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = WorkbenchStore(root / "workbench.sqlite3", root / "uploads")
+            user = store.authenticate("demo", "demo123")["user"]
+            existing_case = store.create_case(user["id"], "Keep portable state")
+            existing_upload = store.store_upload(
+                user["id"], "keep.txt", base64.b64encode(b"keep").decode("ascii"), case_id=existing_case["id"]
+            )
+            workspace = {
+                "cases": [{"id": 41, "title": "Reserved", "client_code": ""}],
+                "uploads": [
+                    {
+                        "id": 9,
+                        "case_id": 41,
+                        "original_name": "CON.txt",
+                        "archive_path": "uploads/CON.txt",
+                        "size_bytes": 4,
+                    }
+                ],
+                "audit_logs": [],
+                "run_artifacts": [],
+                "recent_activity": [],
+            }
+            backup_path = root / "reserved.zip"
+            write_workspace_backup(backup_path, workspace, {"uploads/CON.txt": b"data"})
+            with patch.object(web_workbench, "STORE", store):
+                with patch.object(web_workbench, "RUN_ROOT", root / "agent-runs"):
+                    with patch.object(web_workbench, "RUN_LOG_PATH", root / "run-log.jsonl"):
+                        status, _headers, body = web_workbench.handle_workspace(
+                            user,
+                            {"action": "restore", "backup_base64": base64.b64encode(backup_path.read_bytes()).decode("ascii")},
+                        )
+
+            payload = json.loads(body.decode("utf-8"))
+            self.assertEqual(status, 400)
+            self.assertEqual(store.list_cases(user["id"])[0]["id"], existing_case["id"])
+            self.assertTrue(Path(existing_upload["stored_path"]).exists())
+            self.assertNotIn("CON.txt", payload["message"])
+
     def test_restore_rejects_corrupt_upload_before_deleting_existing_workspace(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
