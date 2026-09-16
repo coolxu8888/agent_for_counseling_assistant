@@ -2050,20 +2050,32 @@ function primeLoginForm() {
   setAuthMode("login");
 }
 
-async function logout() {
-  invalidateRunRequest();
-  invalidateSavedRunLoad();
-  await postJson("/api/logout", {});
-  if (state.continuationController && typeof state.continuationController.clear === "function") {
-    state.continuationController.clear();
+function safeLogoutCleanup(task) {
+  try {
+    task();
+  } catch (_error) {
+    // A stale DOM node must not stop the remaining account isolation cleanup.
   }
-  clearRunResultState({ clearRequest: true });
+}
+
+function clearLogoutLocalState() {
+  const continuationController = state.continuationController;
+  safeLogoutCleanup(() => {
+    if (continuationController && typeof continuationController.clear === "function") {
+      continuationController.clear();
+    }
+  });
+  safeLogoutCleanup(() => invalidateDocumentLoad());
+  safeLogoutCleanup(() => clearRunResultState({ clearRequest: true }));
+
+  // Keep the state reset independent from DOM rendering or editor teardown.
   state.user = null;
   state.workflow = "AUTO";
   state.caseId = "";
   state.conversation = [];
   state.templateSlots = [];
-  clearSelectedTemplate();
+  state.selectedTemplateRef = "";
+  state.selectedTemplateLabel = "";
   state.caseDetail = null;
   state.demoCatalog = null;
   state.workspaceGovernance = null;
@@ -2073,57 +2085,116 @@ async function logout() {
   state.authMode = "login";
   state.demoCredentialsVisible = null;
   state.continuationRequestSerial = 0;
-  $("caseSelect").innerHTML = '<option value="">未选择个案</option>';
-  $("caseSelect").value = "";
-  [
-    "inputText",
-    "caseTitleInput",
-    "clientCodeInput",
-    "caseNotesInput",
-    "templatePath",
-    "customStyle",
-    "outputCustomStyle",
-    "templateUpload",
-    "workspaceBackupUpload",
-    "accountCurrentPassword",
-    "accountNewPassword",
-    "accountNewPasswordConfirm",
-    "loginUsername",
-    "loginPassword",
-    "signupPasswordConfirm",
-    "signupInviteCode",
-  ].forEach((id) => {
-    const field = $(id);
-    if (field) field.value = "";
+  state.lastRunData = null;
+  state.runId = null;
+  state.structuredOutput = null;
+  state.pendingRun = false;
+  state.lastRequest = null;
+  state.documentEditor = null;
+  state.documentConflict = null;
+  state.documentLoadController = null;
+  state.documentLoading = false;
+  state.documentRunId = "";
+  state.documentCaseId = "";
+  state.documentArtifactKey = "";
+  state.documentPanelClosed = false;
+  state.documentDownloadUrl = "";
+  state.savedRunLoadController = null;
+  state.runRequestController = null;
+
+  safeLogoutCleanup(() => {
+    const caseSelect = $("caseSelect");
+    if (caseSelect) {
+      caseSelect.innerHTML = '<option value="">未选择个案</option>';
+      caseSelect.value = "";
+    }
   });
-  if ($("styleSelect")) $("styleSelect").value = "professional_concise";
-  if ($("existingPolicy")) $("existingPolicy").value = "merge";
-  if ($("templateLlmMapToggle")) $("templateLlmMapToggle").checked = true;
-  if ($("docxToggle")) $("docxToggle").checked = false;
-  if ($("completionEnabled")) $("completionEnabled").checked = true;
-  if ($("completionStatus")) $("completionStatus").textContent = "";
-  if ($("completionGhost")) {
-    $("completionGhost").textContent = "";
-    $("completionGhost").hidden = true;
+  safeLogoutCleanup(() => {
+    [
+      "inputText",
+      "caseTitleInput",
+      "clientCodeInput",
+      "caseNotesInput",
+      "templatePath",
+      "customStyle",
+      "outputCustomStyle",
+      "templateUpload",
+      "workspaceBackupUpload",
+      "accountCurrentPassword",
+      "accountNewPassword",
+      "accountNewPasswordConfirm",
+      "loginUsername",
+      "loginPassword",
+      "signupPasswordConfirm",
+      "signupInviteCode",
+    ].forEach((id) => {
+      const field = $(id);
+      if (field) field.value = "";
+    });
+  });
+  safeLogoutCleanup(() => {
+    if ($("styleSelect")) $("styleSelect").value = "professional_concise";
+    if ($("existingPolicy")) $("existingPolicy").value = "merge";
+    if ($("templateLlmMapToggle")) $("templateLlmMapToggle").checked = true;
+    if ($("docxToggle")) $("docxToggle").checked = false;
+    if ($("completionEnabled")) $("completionEnabled").checked = true;
+  });
+  safeLogoutCleanup(() => {
+    if ($("completionStatus")) $("completionStatus").textContent = "";
+    if ($("completionGhost")) {
+      $("completionGhost").textContent = "";
+      $("completionGhost").hidden = true;
+    }
+    if ($("undoContinuationButton")) $("undoContinuationButton").hidden = true;
+  });
+  safeLogoutCleanup(() => {
+    if (state.continuationController && typeof state.continuationController.setEnabled === "function") {
+      state.continuationController.setEnabled(true);
+    }
+  });
+  safeLogoutCleanup(() => {
+    if ($("loginCredentialHint")) $("loginCredentialHint").hidden = false;
+  });
+  safeLogoutCleanup(() => localStorage.removeItem(LOGIN_USERNAME_KEY));
+  safeLogoutCleanup(() => clearCaseDetail());
+  safeLogoutCleanup(() => clearDemoCatalog());
+  safeLogoutCleanup(() => renderAccountSummary(null));
+  safeLogoutCleanup(() => renderWorkspaceGovernance(null));
+  safeLogoutCleanup(() => renderDeploymentReadiness(null));
+  safeLogoutCleanup(() => setTemplateStatus("上传或选择 Word 模板后，可查看字段并起草内容。"));
+  safeLogoutCleanup(() => setWorkspaceNotice(""));
+  safeLogoutCleanup(() => setStatus(t("status.waiting"), "idle"));
+  safeLogoutCleanup(() => setElementHidden("runErrorNotice", true));
+  safeLogoutCleanup(() => setRetryVisibility(false));
+  safeLogoutCleanup(() => {
+    const downloadBox = $("docxDownloadAction");
+    if (downloadBox) {
+      downloadBox.hidden = true;
+      clearNode(downloadBox);
+    }
+    const openButton = $("documentOpenButton");
+    if (openButton) openButton.hidden = true;
+    const reloadButton = $("documentReloadButton");
+    if (reloadButton) reloadButton.hidden = true;
+  });
+  safeLogoutCleanup(() => {
+    const documentPanel = $("documentPanel");
+    if (documentPanel) documentPanel.hidden = true;
+  });
+  safeLogoutCleanup(() => setDocumentPanelVisibility(false));
+  safeLogoutCleanup(() => renderConversation());
+}
+
+async function logout() {
+  safeLogoutCleanup(() => invalidateRunRequest());
+  safeLogoutCleanup(() => invalidateSavedRunLoad());
+  clearLogoutLocalState();
+  safeLogoutCleanup(() => showLogin(t("auth.signedOut")));
+  try {
+    await postJson("/api/logout", {});
+  } catch (error) {
+    safeLogoutCleanup(() => showLogin(safeErrorMessage(error, "退出登录请求未完成，本地工作台已清理。")));
   }
-  if ($("undoContinuationButton")) $("undoContinuationButton").hidden = true;
-  if (state.continuationController && typeof state.continuationController.setEnabled === "function") {
-    state.continuationController.setEnabled(true);
-  }
-  if ($("loginCredentialHint")) $("loginCredentialHint").hidden = false;
-  localStorage.removeItem(LOGIN_USERNAME_KEY);
-  clearCaseDetail();
-  clearDemoCatalog();
-  renderAccountSummary(null);
-  renderWorkspaceGovernance(null);
-  renderDeploymentReadiness(null);
-  setTemplateStatus("上传或选择 Word 模板后，可查看字段并起草内容。");
-  setWorkspaceNotice("");
-  setStatus(t("status.waiting"), "idle");
-  setElementHidden("runErrorNotice", true);
-  setRetryVisibility(false);
-  renderConversation();
-  showLogin(t("auth.signedOut"));
 }
 
 async function checkSession() {
