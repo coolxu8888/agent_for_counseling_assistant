@@ -1161,14 +1161,14 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertEqual(checks["operator_auth"]["status"], "fail")
         self.assertEqual(checks["workspace_signup"]["status"], "warn")
 
-    def test_static_index_includes_deployment_readiness_summary(self):
+    def test_static_index_hides_deployment_and_workspace_diagnostic_summaries(self):
         index_path = web_workbench.resolve_static_path("/")
         html = index_path.read_text(encoding="utf-8")
 
-        self.assertIn('id="deploymentReadinessSummary"', html)
-        self.assertIn('id="accountSummary"', html)
+        self.assertNotIn('id="deploymentReadinessSummary"', html)
+        self.assertNotIn('id="workspaceGovernanceSummary"', html)
+        self.assertNotIn('id="accountSummary"', html)
         self.assertIn('id="changePasswordButton"', html)
-        self.assertIn('id="deploymentReadinessSummary"', html)
 
     def test_handle_signup_requires_enabled_policy(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -131,11 +131,16 @@ const documentStub = {
   querySelector: (selector) => selector === ".workspace" ? getElement("workspace") : null,
   addEventListener: () => {},
 };
+const localStorageState = new Map();
 const context = vm.createContext({
   console,
   document: documentStub,
   window: { location: { search: "" }, addEventListener: () => {} },
-  localStorage: { setItem: () => {}, getItem: () => null },
+  localStorage: {
+    setItem: (key, value) => localStorageState.set(String(key), String(value)),
+    getItem: (key) => localStorageState.get(String(key)) || null,
+    removeItem: (key) => localStorageState.delete(String(key)),
+  },
 });
 vm.runInContext(source.slice(0, bootstrapStart), context, { filename: appPath });
 
@@ -154,12 +159,20 @@ assert.match(source, /fetch\("\/api\/continue"/, "continuation must use the auth
 assert.match(source, /\/api\/documents\?run_id=/, "the Word drawer must load canonical current-document state");
 assert.doesNotMatch(source, /action:\s*"detail",\s*\n\s*run_dir:/, "saved-run detail requests must prefer opaque run ids");
 assert.doesNotMatch(indexSource, /id="legacyUiState"|id="jsonPane"|id="checksPane"|id="markdownPane"|id="dryRunToggle"|id="structuredToggle"/, "engineering-only hidden compatibility state must be removed");
+assert.doesNotMatch(indexSource, /id="deploymentReadinessSummary"|id="workspaceGovernanceSummary"|id="accountSummary"/, "ordinary users must not see deployment, account, or storage diagnostic summaries");
 assert.doesNotMatch(source, /jsonPane|checksPane|markdownPane|dryRunToggle|structuredToggle|run_dir/, "the product client must not depend on hidden diagnostic panes or filesystem run paths");
+assert.doesNotMatch(source, /setWorkspaceNotice\(error\.message\)|setTemplateStatus\(error\.message\)|loginMessage"\)\.textContent = error\.message/, "unknown service errors must not be copied into ordinary-user UI");
 
 const requestDefaults = vm.runInContext('currentRunRequest("材料")', context);
 assert.equal(requestDefaults.structured, true, "structured output is a product contract, not a hidden toggle");
 assert.equal(requestDefaults.dry_run, false, "the product client must not expose dry-run mode");
 assert.equal(JSON.stringify(vm.runInContext('runLocatorPayload("agent-runs/run-legacy")', context)), "{}", "filesystem run paths must never be sent to the product API");
+context.__unsafePathError = new Error(String.raw`C:\\private\\run\\traceback`);
+assert.equal(
+  vm.runInContext('safeErrorMessage(__unsafePathError, "安全备用提示")', context),
+  "安全备用提示",
+  "unknown errors containing absolute paths must map to a safe fallback",
+);
 
 vm.runInContext('setDocumentPanelVisibility(true)', context);
 assert.equal(getElement("documentPanel").hidden, false, "opening the document drawer must reveal it");
@@ -461,10 +474,12 @@ assert.deepEqual(
 );
 
 const mountedDocuments = [];
+let mountedDocumentOptions = null;
 let resolveFirstDocument;
 let resolveSecondDocument;
 context.window.WorkbenchDocumentEditor = {
   mountDocumentEditor(_container, options) {
+    mountedDocumentOptions = options;
     mountedDocuments.push(options.document.document_id);
     return { destroy() {}, save() {}, regenerate() {}, setDocument() {} };
   },
@@ -506,6 +521,62 @@ resolveFirstDocument({
 });
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.deepEqual(mountedDocuments, ["run-two"], "a stale document response must not replace the newer run drawer");
+
+let documentSaveRequest = null;
+context.fetch = async (url, options) => {
+  documentSaveRequest = { url, request: JSON.parse(options.body) };
+  return {
+    ok: true,
+    status: 200,
+    json: async () => ({ status: "success", document: documentFixture("run-two") }),
+  };
+};
+assert.equal(typeof mountedDocumentOptions?.onSave, "function", "the document host must expose the save transport");
+await mountedDocumentOptions.onSave({ document: documentFixture("run-two"), expectedRevision: 1 });
+assert.equal(documentSaveRequest.url, "/api/documents");
+assert.equal(documentSaveRequest.request.revision, 1, "document save must preserve the CAS revision field");
+assert.equal(documentSaveRequest.request.expected_revision, 1, "document save must send expectedRevision as a top-level CAS precondition");
+
+const runErrorInput = getElement("inputText");
+runErrorInput.value = "新运行材料";
+getElement("caseSelect").value = "";
+context.__runErrorResponse = null;
+context.fetch = () => new Promise((resolve) => {
+  context.__runErrorResponse = resolve;
+});
+vm.runInContext(`
+  state.lastRunData = { status: "success", run_id: "old-run", docx: { download_url: "/old.docx" } };
+  state.runId = "old-run";
+  state.structuredOutput = { workflow: "W3" };
+  state.pendingRun = false;
+  state.documentArtifactKey = "old-run|/old.docx";
+  state.documentRunId = "old-run";
+  state.documentDownloadUrl = "/old.docx";
+  state.lastRequest = null;
+  state.conversation = [];
+`, context);
+const pendingRunPromise = vm.runInContext("runAgent()", context);
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(vm.runInContext("state.lastRunData", context), null, "a new run must isolate the previous result while pending");
+assert.equal(vm.runInContext("state.runId", context), null, "a new run must clear the previous run id while pending");
+assert.equal(vm.runInContext("state.structuredOutput", context), null, "a new run must clear the previous structured output while pending");
+assert.equal(getElement("docxDownloadAction").hidden, true, "a new run must hide the previous Word artifact while pending");
+vm.runInContext('applyLocale("en")', context);
+assert.equal(getElement("docxDownloadAction").hidden, true, "locale refresh must not reopen a previous Word artifact");
+context.__runErrorResponse({
+  ok: true,
+  status: 200,
+  json: async () => ({ status: "error", code: "run_failed", message: String.raw`C:\\private\\trace\\secret` }),
+});
+await pendingRunPromise;
+assert.equal(vm.runInContext("state.pendingRun", context), false, "a 200/error response must leave generation idle");
+assert.equal(vm.runInContext("state.lastRunData", context), null, "a 200/error response must not become a successful run result");
+assert.equal(vm.runInContext("state.runId", context), null, "a 200/error response must not restore an old run id");
+assert.equal(vm.runInContext("state.structuredOutput", context), null, "a 200/error response must not restore old structured output");
+assert.equal(getElement("retryRunButton").hidden, false, "a 200/error response must expose retry");
+assert.equal(getElement("docxDownloadAction").hidden, true, "a 200/error response must not expose an old Word artifact");
+assert.equal(getElement("inputText").value, "新运行材料", "a 200/error response must preserve the submitted material");
+assert.equal(getElement("runErrorNotice").textContent, "这次生成没有完成。请检查材料后重试，已输入的内容仍保留在输入区。", "run failures must use a stable safe message");
 
 console.log("web-workbench frontend DOM contract: PASS");
 
@@ -645,6 +716,35 @@ assert.equal(acceptGhost.textContent, "", "Escape dismisses a continuation candi
 assert.equal(accept.undo(), true, "the accepted candidate can be undone once");
 assert.equal(acceptInput.value, "已有", "undo restores the pre-accept input exactly");
 
+let resolvePendingEscape;
+let pendingEscapeAborted = false;
+const pendingEscapeInput = new EventTargetStub();
+const pendingEscapeGhost = new EventTargetStub();
+const pendingEscapeStatus = new EventTargetStub();
+const pendingEscape = createContinuationController({
+  input: pendingEscapeInput,
+  ghost: pendingEscapeGhost,
+  status: pendingEscapeStatus,
+  delay: 0,
+  request: async (_value, { signal }) => {
+    signal?.addEventListener("abort", () => {
+      pendingEscapeAborted = true;
+    });
+    return new Promise((resolve) => {
+      resolvePendingEscape = resolve;
+    });
+  },
+});
+pendingEscapeInput.value = "等待返回";
+pendingEscapeInput.dispatch("input");
+await new Promise((resolve) => setTimeout(resolve, 0));
+const pendingEscapeEvent = pendingEscapeInput.dispatch("keydown", { key: "Escape" });
+assert.equal(pendingEscapeEvent.defaultPrevented, true, "Escape must cancel a pending continuation request");
+assert.equal(pendingEscapeAborted, true, "Escape must abort an in-flight continuation request");
+resolvePendingEscape({ text: "迟到候选" });
+await new Promise((resolve) => setTimeout(resolve, 0));
+assert.equal(pendingEscapeGhost.textContent, "", "a candidate resolving after Escape must stay dismissed");
+
 const nativeUndoInput = new EventTargetStub();
 const nativeUndoGhost = new EventTargetStub();
 const nativeUndoStatus = new EventTargetStub();
@@ -667,4 +767,90 @@ nativeUndoInput.selectionEnd = nativeUndoInput.value.length;
 const nativeUndoEvent = nativeUndoInput.dispatch("keydown", { key: "z", ctrlKey: true });
 assert.notEqual(nativeUndoEvent.defaultPrevented, true, "Ctrl+Z must stay native after manual edits invalidate continuation undo");
 assert.equal(nativeUndoInput.value, "已有续写手动", "native Ctrl+Z must not be replaced by a stale continuation undo");
+
+let logoutContinuationClears = 0;
+let logoutDocumentDestroys = 0;
+context.__logoutController = { clear: () => { logoutContinuationClears += 1; } };
+context.__logoutEditor = { destroy: () => { logoutDocumentDestroys += 1; } };
+context.fetch = async () => ({
+  ok: true,
+  status: 200,
+  json: async () => ({ status: "success" }),
+});
+localStorageState.set("counselor_agent_login_username", "previous-account");
+getElement("inputText").value = "上一账号材料";
+getElement("templatePath").value = "上一账号模板";
+getElement("templateUpload").value = "C:\\private\\previous.docx";
+getElement("workspaceBackupUpload").value = "previous-backup.zip";
+getElement("caseTitleInput").value = "上一账号个案";
+getElement("clientCodeInput").value = "OLD-001";
+getElement("outputCustomStyle").value = "上一账号风格";
+getElement("customStyle").value = "上一账号模板风格";
+getElement("accountCurrentPassword").value = "old-current";
+getElement("accountNewPassword").value = "old-new";
+getElement("accountNewPasswordConfirm").value = "old-new";
+getElement("loginUsername").value = "previous-account";
+getElement("loginPassword").value = "old-login-secret";
+getElement("signupPasswordConfirm").value = "old-signup-secret";
+getElement("signupInviteCode").value = "old-invite";
+getElement("completionGhost").textContent = "上一账号候选";
+getElement("completionGhost").hidden = false;
+getElement("undoContinuationButton").hidden = false;
+getElement("runErrorNotice").hidden = false;
+getElement("retryRunButton").hidden = false;
+vm.runInContext(`
+  state.user = { username: "previous-account" };
+  state.caseId = "12";
+  state.runId = "previous-run";
+  state.structuredOutput = { workflow: "W3" };
+  state.lastRunData = { status: "success", run_id: "previous-run", docx: { download_url: "/previous.docx" } };
+  state.pendingRun = true;
+  state.lastRequest = { input: "上一账号材料" };
+  state.templateSlots = [{ name: "private" }];
+  state.selectedTemplateRef = "previous-template-ref";
+  state.selectedTemplateLabel = "上一账号模板";
+  state.caseDetail = { case: { id: 12, title: "上一账号个案" } };
+  state.workspaceGovernance = { summary: { counts: { cases: 1 } } };
+  state.workspacePolicy = { max_upload_bytes: 1, retention_days: 7, reset_enabled: true };
+  state.deploymentReadiness = { checks: [{ id: "operator_auth", status: "fail" }] };
+  state.demoCatalog = { scenarios: [{ id: "private" }] };
+  state.documentArtifactKey = "previous-run|/previous.docx";
+  state.documentRunId = "previous-run";
+  state.documentCaseId = "12";
+  state.documentDownloadUrl = "/previous.docx";
+  state.documentEditor = __logoutEditor;
+  state.continuationController = __logoutController;
+`, context);
+await vm.runInContext("logout()", context);
+assert.equal(logoutContinuationClears, 1, "logout must clear the continuation controller and its in-flight state");
+assert.equal(logoutDocumentDestroys, 1, "logout must destroy the active document editor");
+assert.equal(vm.runInContext("state.user", context), null, "logout must clear the previous account");
+assert.equal(vm.runInContext("state.runId", context), null, "logout must clear the previous run id");
+assert.equal(vm.runInContext("state.structuredOutput", context), null, "logout must clear structured output");
+assert.equal(vm.runInContext("state.lastRunData", context), null, "logout must clear the previous run result");
+assert.equal(vm.runInContext("state.pendingRun", context), false, "logout must clear pending generation state");
+assert.equal(vm.runInContext("state.lastRequest", context), null, "logout must clear the previous retry request");
+assert.equal(vm.runInContext("state.templateSlots.length", context), 0, "logout must clear template slot state");
+assert.equal(vm.runInContext("state.selectedTemplateRef", context), "", "logout must clear selected template refs");
+assert.equal(vm.runInContext("state.selectedTemplateLabel", context), "", "logout must clear selected template labels");
+assert.equal(vm.runInContext("state.documentEditor", context), null, "logout must clear document editor state");
+assert.equal(vm.runInContext("state.documentArtifactKey", context), "", "logout must clear document artifact state");
+assert.equal(getElement("inputText").value, "", "logout must clear the previous account's material input");
+assert.equal(getElement("templatePath").value, "", "logout must clear the selected template input");
+assert.equal(getElement("templateUpload").value, "", "logout must clear the selected template file");
+assert.equal(getElement("workspaceBackupUpload").value, "", "logout must clear the selected backup file");
+assert.equal(getElement("loginUsername").value, "", "logout must clear the previous account username field");
+assert.equal(getElement("loginPassword").value, "", "logout must clear the previous account password field");
+assert.equal(getElement("signupPasswordConfirm").value, "", "logout must clear the previous signup password field");
+assert.equal(getElement("signupInviteCode").value, "", "logout must clear the previous invite field");
+assert.equal(getElement("caseSelect").value, "", "logout must clear the selected case");
+assert.equal(getElement("retryRunButton").hidden, true, "logout must hide retry for the previous account");
+assert.equal(getElement("undoContinuationButton").hidden, true, "logout must hide continuation undo for the previous account");
+assert.equal(getElement("completionGhost").hidden, true, "logout must hide the previous continuation candidate");
+assert.equal(getElement("completionGhost").textContent, "", "logout must clear the previous continuation candidate");
+assert.equal(getElement("runErrorNotice").hidden, true, "logout must clear the previous run error notice");
+assert.equal(getElement("docxDownloadAction").hidden, true, "logout must hide the previous Word artifact");
+assert.equal(getElement("documentPanel").hidden, true, "logout must close the previous document panel");
+assert.equal(localStorageState.has("counselor_agent_login_username"), false, "logout must clear the remembered account username");
+assert.equal(getElement("messageList").children.some((item) => /上一账号材料/.test(item.dataset?.message || "")), false, "logout must not leave the previous account's conversation in the DOM");
 console.log("continuation interaction contract: PASS");

@@ -1,3 +1,9 @@
+const DEFAULT_WORKSPACE_POLICY = Object.freeze({
+  max_upload_bytes: 10 * 1024 * 1024,
+  retention_days: null,
+  reset_enabled: true,
+});
+
 const state = {
   workflow: "AUTO",
   runId: null,
@@ -14,7 +20,7 @@ const state = {
   caseDetail: null,
   selectedTemplateRef: "",
   selectedTemplateLabel: "",
-  workspacePolicy: { max_upload_bytes: 10 * 1024 * 1024, retention_days: null, reset_enabled: true },
+  workspacePolicy: { ...DEFAULT_WORKSPACE_POLICY },
   deploymentReadiness: null,
   conversation: [],
   pendingRun: false,
@@ -32,6 +38,8 @@ const state = {
   demoCredentialsVisible: null,
   savedRunLoadSequence: 0,
   savedRunLoadController: null,
+  runRequestSequence: 0,
+  runRequestController: null,
   continuationController: null,
   continuationRequestSerial: 0,
 };
@@ -516,8 +524,55 @@ function setCaseContext(caseRecord = null) {
     : "未选择个案";
 }
 
-function userFacingError() {
-  return "这次生成没有完成。请检查材料后重试，已输入的内容仍保留在输入区。";
+const SAFE_ERROR_MESSAGES = Object.freeze({
+  authentication_required: "登录状态已失效，请重新登录。",
+  invalid_credentials: "用户名或密码不正确。",
+  invite_invalid: "邀请码无效，请检查后重试。",
+  input_required: "请先填写去标识化材料。",
+  title_required: "请先填写个案标题。",
+  case_not_found: "未找到该个案，请刷新后重试。",
+  run_not_found: "未找到该运行记录，请刷新后重试。",
+  artifact_not_found: "未找到该文件，请刷新后重试。",
+  document_not_found: "未找到当前文档，请刷新后重试。",
+  document_revision_conflict: "文档已被更新，请加载最新内容后重试。",
+  revision_conflict: "文档已被更新，请加载最新内容后重试。",
+  backup_invalid: "工作台备份无效，请选择有效的 .zip 文件。",
+  confirmation_required: "确认信息不匹配，操作未执行。",
+});
+
+function safeErrorMessage(error, fallback = "操作没有完成，请稍后重试。") {
+  const source = error && typeof error === "object" ? error : {};
+  const code = String(source.code || (source.data && source.data.code) || "").trim().toLowerCase();
+  if (code && SAFE_ERROR_MESSAGES[code]) {
+    return SAFE_ERROR_MESSAGES[code];
+  }
+  const status = Number(source.status || (source.data && source.data.status));
+  if (status === 401) {
+    return SAFE_ERROR_MESSAGES.authentication_required;
+  }
+  if (status === 403) {
+    return "当前账号没有权限执行此操作。";
+  }
+  if (status === 404) {
+    return "请求的资源不存在或已失效。";
+  }
+  if (status === 409) {
+    return SAFE_ERROR_MESSAGES.revision_conflict;
+  }
+  if (status === 413) {
+    return "文件超过当前大小限制。";
+  }
+  if (status === 429) {
+    return "请求过于频繁，请稍后重试。";
+  }
+  if (status >= 500) {
+    return "服务暂时不可用，请稍后重试。";
+  }
+  return fallback;
+}
+
+function userFacingError(error, fallback = "这次生成没有完成。请检查材料后重试，已输入的内容仍保留在输入区。") {
+  return safeErrorMessage(error, fallback);
 }
 
 function setRetryVisibility(visible) {
@@ -1211,6 +1266,14 @@ function invalidateSavedRunLoad() {
   state.savedRunLoadController = null;
 }
 
+function invalidateRunRequest() {
+  state.runRequestSequence += 1;
+  if (state.runRequestController && typeof state.runRequestController.abort === "function") {
+    state.runRequestController.abort();
+  }
+  state.runRequestController = null;
+}
+
 function destroyDocumentEditor() {
   if (state.documentEditor && typeof state.documentEditor.destroy === "function") {
     state.documentEditor.destroy();
@@ -1252,6 +1315,18 @@ function resetDocumentPanel() {
   showDocumentMessage("生成 Word 后，可在这里复核并编辑当前文档。");
   setDocumentPanelStatus();
   setDocumentPanelVisibility(false);
+}
+
+function clearRunResultState({ clearRequest = false } = {}) {
+  state.lastRunData = null;
+  state.runId = null;
+  state.structuredOutput = null;
+  state.pendingRun = false;
+  if (clearRequest) {
+    state.lastRequest = null;
+  }
+  resetDocumentPanel();
+  updateTemplateAvailability();
 }
 
 function normalizeDocumentRunId(value) {
@@ -1337,6 +1412,7 @@ function mountDocumentModule(documentState, runId, data, sequence) {
       action: "save",
       run_id: runId,
       revision: expectedRevision,
+      expected_revision: expectedRevision,
       document: nextDocument,
     });
     if (!isCurrentDocumentRequest(sequence, runId)) {
@@ -1687,8 +1763,11 @@ function clearCaseDetail() {
   updateCaseActions();
 }
 
-function showRunError(message, { retry = Boolean(state.lastRequest) } = {}) {
-  const safeMessage = userFacingError(message);
+function showRunError(error, {
+  retry = Boolean(state.lastRequest),
+  fallback = "这次生成没有完成。请检查材料后重试，已输入的内容仍保留在输入区。",
+} = {}) {
+  const safeMessage = userFacingError(error, fallback);
   const errorNotice = $("runErrorNotice");
   if (errorNotice) {
     errorNotice.textContent = safeMessage;
@@ -1753,34 +1832,51 @@ async function runAgent(requestOverride = null) {
   }
 
   const request = requestOverride || currentRunRequest(input);
+  invalidateRunRequest();
+  const requestSequence = state.runRequestSequence;
   invalidateSavedRunLoad();
+  clearRunResultState();
   state.lastRequest = request;
   state.pendingRun = true;
-  resetDocumentPanel();
   setElementHidden("runErrorNotice", true);
   setRetryVisibility(false);
   appendConversationMessage("user", input);
   appendConversationMessage("assistant", "正在整理你的材料", { pending: true });
   setStatus("正在生成", "running");
   $("runButton").disabled = true;
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.runRequestController = controller;
 
   try {
-    const data = await postJson("/api/run", request);
+    const data = await postJson("/api/run", request, { signal: controller && controller.signal });
+    if (requestSequence !== state.runRequestSequence) {
+      return;
+    }
+    if (data && data.status === "error") {
+      const responseError = new Error("The run returned an error response.");
+      responseError.code = data.code || "run_failed";
+      responseError.status = Number(data.status_code || data.http_status || 400);
+      responseError.data = data;
+      throw responseError;
+    }
     updateRunResult(data);
     if (selectedCaseId()) {
       await loadCaseDetail(selectedCaseId());
     }
     setStatus(data.status === "success" ? "已完成" : data.status || "已处理", data.status === "error" ? "error" : "success");
   } catch (error) {
-    state.runId = null;
-    state.structuredOutput = null;
-    state.pendingRun = false;
+    if (requestSequence !== state.runRequestSequence) {
+      return;
+    }
+    clearRunResultState();
     removePendingConversationMessage();
-    updateTemplateAvailability();
     setStatus("生成失败", "error");
-    showRunError(error.message);
+    showRunError(error);
   } finally {
-    $("runButton").disabled = false;
+    if (requestSequence === state.runRequestSequence) {
+      state.runRequestController = null;
+      $("runButton").disabled = false;
+    }
   }
 }
 
@@ -1823,7 +1919,7 @@ async function draftTemplate() {
       await loadCaseDetail(selectedCaseId());
     }
   } catch (error) {
-    setTemplateStatus(error.message, "模板起草失败");
+    setTemplateStatus(safeErrorMessage(error, "模板起草没有完成，请稍后重试。"), "模板起草失败");
   } finally {
     $("draftTemplateButton").disabled = false;
     updateTemplateAvailability();
@@ -1846,7 +1942,7 @@ async function inspectTemplate() {
     setTemplateStatus(formatTemplateSummary(data), "模板字段");
   } catch (error) {
     state.templateSlots = [];
-    setTemplateStatus(error.message, "模板字段扫描失败");
+    setTemplateStatus(safeErrorMessage(error, "模板字段扫描没有完成，请稍后重试。"), "模板字段扫描失败");
   } finally {
     $("inspectTemplateButton").disabled = false;
   }
@@ -1876,7 +1972,7 @@ async function fillTemplateFromStructured() {
       await loadCaseDetail(selectedCaseId());
     }
   } catch (error) {
-    setTemplateStatus(error.message, "模板填充失败");
+    setTemplateStatus(safeErrorMessage(error, "模板填充没有完成，请稍后重试。"), "模板填充失败");
   } finally {
     updateTemplateAvailability();
   }
@@ -1886,11 +1982,12 @@ async function openSavedRun(runReference) {
   if (!runReference) {
     return;
   }
+  invalidateRunRequest();
   invalidateSavedRunLoad();
   const sequence = state.savedRunLoadSequence;
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   state.savedRunLoadController = controller;
-  resetDocumentPanel();
+  clearRunResultState({ clearRequest: true });
   setStatus("Loading saved run", "running");
   try {
     const data = await postJson("/api/runs", {
@@ -1911,7 +2008,7 @@ async function openSavedRun(runReference) {
       return;
     }
     setStatus("打开失败", "error");
-    showRunError(error.message);
+    showRunError(error, { fallback: "保存的结果暂时无法打开，请稍后重试。" });
   } finally {
     if (sequence === state.savedRunLoadSequence) {
       state.savedRunLoadController = null;
@@ -1941,7 +2038,7 @@ async function submitAuthForm(event) {
     await Promise.all([loadCases(), loadDemoCatalog(), refreshWorkspaceGovernance()]);
     setWorkspaceNotice(t("auth.signedInAs", { username: data.user.username }), "success");
   } catch (error) {
-    $("loginMessage").textContent = error.message;
+    $("loginMessage").textContent = safeErrorMessage(error, "登录没有完成，请检查账号后重试。");
   }
 }
 
@@ -1954,22 +2051,77 @@ function primeLoginForm() {
 }
 
 async function logout() {
+  invalidateRunRequest();
   invalidateSavedRunLoad();
   await postJson("/api/logout", {});
+  if (state.continuationController && typeof state.continuationController.clear === "function") {
+    state.continuationController.clear();
+  }
+  clearRunResultState({ clearRequest: true });
   state.user = null;
+  state.workflow = "AUTO";
   state.caseId = "";
-  state.lastRunData = null;
   state.conversation = [];
-  state.lastRequest = null;
+  state.templateSlots = [];
+  clearSelectedTemplate();
+  state.caseDetail = null;
+  state.demoCatalog = null;
   state.workspaceGovernance = null;
   state.deploymentReadiness = null;
+  state.workspacePolicy = { ...DEFAULT_WORKSPACE_POLICY };
+  state.authConfig = { signup_enabled: false, invite_required: false };
+  state.authMode = "login";
+  state.demoCredentialsVisible = null;
+  state.continuationRequestSerial = 0;
   $("caseSelect").innerHTML = '<option value="">未选择个案</option>';
+  $("caseSelect").value = "";
+  [
+    "inputText",
+    "caseTitleInput",
+    "clientCodeInput",
+    "caseNotesInput",
+    "templatePath",
+    "customStyle",
+    "outputCustomStyle",
+    "templateUpload",
+    "workspaceBackupUpload",
+    "accountCurrentPassword",
+    "accountNewPassword",
+    "accountNewPasswordConfirm",
+    "loginUsername",
+    "loginPassword",
+    "signupPasswordConfirm",
+    "signupInviteCode",
+  ].forEach((id) => {
+    const field = $(id);
+    if (field) field.value = "";
+  });
+  if ($("styleSelect")) $("styleSelect").value = "professional_concise";
+  if ($("existingPolicy")) $("existingPolicy").value = "merge";
+  if ($("templateLlmMapToggle")) $("templateLlmMapToggle").checked = true;
+  if ($("docxToggle")) $("docxToggle").checked = false;
+  if ($("completionEnabled")) $("completionEnabled").checked = true;
+  if ($("completionStatus")) $("completionStatus").textContent = "";
+  if ($("completionGhost")) {
+    $("completionGhost").textContent = "";
+    $("completionGhost").hidden = true;
+  }
+  if ($("undoContinuationButton")) $("undoContinuationButton").hidden = true;
+  if (state.continuationController && typeof state.continuationController.setEnabled === "function") {
+    state.continuationController.setEnabled(true);
+  }
+  if ($("loginCredentialHint")) $("loginCredentialHint").hidden = false;
+  localStorage.removeItem(LOGIN_USERNAME_KEY);
   clearCaseDetail();
   clearDemoCatalog();
   renderAccountSummary(null);
   renderWorkspaceGovernance(null);
   renderDeploymentReadiness(null);
-  resetDocumentPanel();
+  setTemplateStatus("上传或选择 Word 模板后，可查看字段并起草内容。");
+  setWorkspaceNotice("");
+  setStatus(t("status.waiting"), "idle");
+  setElementHidden("runErrorNotice", true);
+  setRetryVisibility(false);
   renderConversation();
   showLogin(t("auth.signedOut"));
 }
@@ -2002,7 +2154,7 @@ async function checkSession() {
     clearDemoCatalog();
     renderWorkspaceGovernance(null);
     renderDeploymentReadiness(null);
-    showLogin(error.message);
+    showLogin(safeErrorMessage(error, "登录状态暂时无法确认，请稍后重试。"));
   }
 }
 
@@ -2101,7 +2253,7 @@ async function exportCasePackage() {
     }
     setWorkspaceNotice("个案资料已导出。", "success");
   } catch (error) {
-    setWorkspaceNotice(error.message, "error");
+    setWorkspaceNotice(safeErrorMessage(error, "个案资料导出没有完成，请稍后重试。"), "error");
   } finally {
     $("exportCaseButton").disabled = false;
   }
@@ -2137,7 +2289,7 @@ async function deleteCase() {
     clearCaseDetail();
     setWorkspaceNotice(`已删除个案${payload.deleted_case.title}。`, "success");
   } catch (error) {
-    setWorkspaceNotice(error.message, "error");
+    setWorkspaceNotice(safeErrorMessage(error, "个案删除没有完成，请稍后重试。"), "error");
   } finally {
     updateCaseActions();
   }
@@ -2151,7 +2303,7 @@ async function exportWorkspaceBackup() {
     renderWorkspaceBackupSummary(payload);
     setWorkspaceNotice("工作台备份已生成。", "success");
   } catch (error) {
-    setWorkspaceNotice(error.message, "error");
+    setWorkspaceNotice(safeErrorMessage(error, "工作台备份没有生成，请稍后重试。"), "error");
   } finally {
     $("exportWorkspaceButton").disabled = false;
   }
@@ -2162,7 +2314,7 @@ async function refreshWorkspaceGovernance() {
     const payload = await postJson("/api/workspace", { action: "status" });
     renderWorkspaceGovernance(payload);
   } catch (error) {
-    setWorkspaceNotice(error.message, "error");
+    setWorkspaceNotice(safeErrorMessage(error, "数据状态暂时无法加载，请稍后重试。"), "error");
   }
 }
 
@@ -2183,7 +2335,7 @@ async function pruneWorkspaceRetention() {
     await loadCases();
     setWorkspaceNotice("过期数据已清理。", "success");
   } catch (error) {
-    setWorkspaceNotice(error.message, "error");
+    setWorkspaceNotice(safeErrorMessage(error, "过期数据清理没有完成，请稍后重试。"), "error");
   } finally {
     $("pruneWorkspaceButton").disabled = false;
   }
@@ -2210,7 +2362,7 @@ async function resetWorkspace() {
     await loadCases();
     setWorkspaceNotice("工作台已清空。", "success");
   } catch (error) {
-    setWorkspaceNotice(error.message, "error");
+    setWorkspaceNotice(safeErrorMessage(error, "工作台清空没有完成，请稍后重试。"), "error");
   } finally {
     $("resetWorkspaceButton").disabled = false;
   }
@@ -2238,7 +2390,7 @@ async function restoreWorkspaceBackup() {
     await loadCases();
     setWorkspaceNotice("工作台备份已恢复。", "success");
   } catch (error) {
-    setWorkspaceNotice(error.message, "error");
+    setWorkspaceNotice(safeErrorMessage(error, "工作台备份恢复没有完成，请稍后重试。"), "error");
   } finally {
     $("restoreWorkspaceButton").disabled = false;
   }
@@ -2281,7 +2433,7 @@ async function uploadTemplate() {
     }
     await refreshWorkspaceGovernance();
   } catch (error) {
-    setTemplateStatus(error.message, "模板上传失败");
+    setTemplateStatus(safeErrorMessage(error, "模板上传没有完成，请稍后重试。"), "模板上传失败");
   }
 }
 
@@ -2313,7 +2465,7 @@ async function changeWorkspacePassword() {
     $("accountNewPasswordConfirm").value = "";
     setWorkspaceNotice(data.message || t("password.updated"), "success");
   } catch (error) {
-    setWorkspaceNotice(error.message, "error");
+    setWorkspaceNotice(safeErrorMessage(error, "密码修改没有完成，请稍后重试。"), "error");
   } finally {
     button.disabled = false;
   }

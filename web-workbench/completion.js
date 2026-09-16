@@ -211,9 +211,12 @@
         accept();
         return;
       }
-      if (event.key === "Escape" && suggestion) {
-        event.preventDefault();
+      if (event.key === "Escape") {
+        const hadContinuation = Boolean(suggestion || timer !== null || controller);
         dismiss();
+        if (hadContinuation) {
+          event.preventDefault();
+        }
         return;
       }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z" && lastAcceptance) {
@@ -243,11 +246,15 @@
       dismiss,
       undo,
       setEnabled,
-      clear: dismiss,
+      clear(message = "") {
+        lastAcceptance = null;
+        dismiss(message);
+      },
       isEnabled: () => enabled,
       getSuggestion: () => suggestion,
       destroy() {
         invalidate();
+        lastAcceptance = null;
         input.removeEventListener("input", onInput);
         input.removeEventListener("compositionstart", onCompositionStart);
         input.removeEventListener("compositionend", onCompositionEnd);
