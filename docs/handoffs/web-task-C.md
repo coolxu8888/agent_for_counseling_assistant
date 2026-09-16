@@ -1,6 +1,6 @@
 # Web Task C 交接
 
-更新时间：2026-09-16
+更新时间：2026-09-16 13:11 (+08:00)
 
 ## 交付结论
 
@@ -38,13 +38,17 @@ C 已完成 Web 后端服务边界、受控账号、个案/运行所有权、文
 - `a490c43`：完成 Web 产品边界、响应白名单、opaque run_id 下载和跨账号/事务边界修复。
 - `089d108`：补齐安全 export/upload/template/document 下载响应、audit allowlist、`/api/runs` `case_id` 归属 404，以及备份恢复 schema/引用/current document 删除前预校验。
 - `d5bd625`：补齐 case export 文件名/containment、workspace upload 唯一 archive path 与同名恢复、ZIP 成员全量预读及重复/非法名/CRC/限额删除前拒绝、activity/template/restore 产品响应脱敏，以及 detail 的 case/run 一致性 404。
-- 本文件的交接提交：紧随 `d5bd625`，单独记录本次文档与验证结果。
+- `6e1728e`：补齐 workspace backup upload `archive_path` 的精确 canonical 校验与大小写/路径变体拒绝；删除前缓存并复用所有 expected ZIP 成员字节；校验 `size_bytes` 的有符号 64 位范围与实际字节数并以实际长度写入 SQLite；统一可移植文件名生成/验证/恢复，确保特殊显示名安全 round-trip，拒绝非法 legacy 设备名及安全目标路径穿越。
+- 本文件的交接提交：紧随 `6e1728e`，单独记录本轮文档与验证结果。
 
 ## 验证证据
 
 - 历史基线（本轮新增测试前）：PowerShell `$env:NO_PROXY='127.0.0.1,localhost'; $env:no_proxy='127.0.0.1,localhost'; python -m unittest test_workbench_store test_run_agent test_web_workbench test_web_service_contract test_workbench_documents test_mobile_api_contract`：247 tests，129.382s，OK。当前主机设置了 HTTP/HTTPS 代理；HTTP 合同测试必须让回环地址绕过代理，否则请求会被本地 Privoxy 截获而得到伪 500。
 - 历史基线（本轮新增测试前）：`NO_PROXY/no_proxy=127.0.0.1,localhost,::1; DEEPSEEK_API_KEY=''`，`C:/Users/win/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe -m unittest scripts.test_web_service_contract scripts.test_web_workbench`：153 tests，83.726s，OK。
-- 本轮可靠分项回归：同样的 `NO_PROXY/no_proxy` 与 Python runtime 下，`-m unittest -q scripts.test_web_service_contract`：11 tests，18.598s，OK（exit 0）；`-m unittest -q scripts.test_web_workbench`：155 tests，77.558s，OK（exit 0）。合计 166 tests；workbench 输出末尾的 `Agent run failed: secret provider token` 来自预期异常路径，进程退出码仍为 0。
+- 上一轮（`d5bd625`）可靠分项回归：同样的 `NO_PROXY/no_proxy` 与 Python runtime 下，`-m unittest -q scripts.test_web_service_contract`：11 tests，18.598s，OK（exit 0）；`-m unittest -q scripts.test_web_workbench`：155 tests，77.558s，OK（exit 0）。合计 166 tests；workbench 输出末尾的 `Agent run failed: secret provider token` 来自预期异常路径，进程退出码仍为 0。
+- C fix round 2 先行 RED：旧实现运行 4 个专项方法得到 `EEFFF`（2 errors、3 failures，含 size subtests），覆盖尾随空格 `archive_path`、超界/负值/不匹配 `size_bytes`、特殊显示名 round-trip 和 legacy 保留设备名；修复后同一命令 `-m unittest -q scripts.test_web_workbench.WebWorkbenchTest.test_restore_rejects_noncanonical_upload_archive_path_before_deleting scripts.test_web_workbench.WebWorkbenchTest.test_restore_rejects_invalid_upload_sizes_before_deleting scripts.test_web_workbench.WebWorkbenchTest.test_workspace_backup_roundtrip_sanitizes_special_upload_name scripts.test_web_workbench.WebWorkbenchTest.test_restore_rejects_legacy_reserved_device_name_before_deleting`：4 tests，5.438s，OK（exit 0）。
+- 本轮最终专项与汇总：`-m unittest -q scripts.test_web_workbench`：159 tests，84.506s，OK（exit 0）；`-m unittest -q scripts.test_web_service_contract`：11 tests，17.748s，OK（exit 0），合计 170 tests。workbench 末尾的 `Agent run failed: secret provider token` 仍来自预期异常路径，不能视为测试失败。
+- 本轮静态校验：`python -m py_compile scripts/web_workbench.py scripts/test_web_workbench.py scripts/test_web_service_contract.py` 与 `git diff --check` 均通过。
 - 文档专项（B/C concurrency、schema、lifecycle、backup/restore）：12 tests，6.285s，OK。
 - `node --test scripts/test_document_editor.mjs`：1 pass。
 - HTTP service contract：本轮 11 tests，OK；覆盖安全下载/产品响应、恶意 client code export、审计 allowlist 与 `/api/runs` case ownership 404。
