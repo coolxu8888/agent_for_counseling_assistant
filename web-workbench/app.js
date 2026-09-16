@@ -2066,7 +2066,7 @@ function clearLogoutLocalState() {
     }
   });
   safeLogoutCleanup(() => invalidateDocumentLoad());
-  safeLogoutCleanup(() => clearRunResultState({ clearRequest: true }));
+  safeLogoutCleanup(() => destroyDocumentEditor());
 
   // Keep the state reset independent from DOM rendering or editor teardown.
   state.user = null;
@@ -2166,6 +2166,13 @@ function clearLogoutLocalState() {
   safeLogoutCleanup(() => setStatus(t("status.waiting"), "idle"));
   safeLogoutCleanup(() => setElementHidden("runErrorNotice", true));
   safeLogoutCleanup(() => setRetryVisibility(false));
+  safeLogoutCleanup(() => {
+    const content = $("documentPanelContent");
+    if (content) clearNode(content);
+  });
+  safeLogoutCleanup(() => setDocumentPanelStatus());
+  safeLogoutCleanup(() => setDocumentPanelControls(false));
+  safeLogoutCleanup(() => updateTemplateAvailability());
   safeLogoutCleanup(() => {
     const downloadBox = $("docxDownloadAction");
     if (downloadBox) {
