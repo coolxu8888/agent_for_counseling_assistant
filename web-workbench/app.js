@@ -42,6 +42,16 @@ const state = {
   runRequestController: null,
   continuationController: null,
   continuationRequestSerial: 0,
+  accountGeneration: 0,
+  caseGeneration: 0,
+  caseListLoadSequence: 0,
+  caseListLoadController: null,
+  caseDetailLoadSequence: 0,
+  caseDetailLoadController: null,
+  demoLoadSequence: 0,
+  demoLoadController: null,
+  governanceLoadSequence: 0,
+  governanceLoadController: null,
 };
 
 const FALLBACK_DEMO_CATALOG = {
@@ -639,6 +649,7 @@ function syncTemplateSelectionFromInput() {
 }
 
 async function postJson(url, payload, options = {}) {
+  const requestAccountGeneration = state.accountGeneration;
   const response = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -654,7 +665,7 @@ async function postJson(url, payload, options = {}) {
   }
 
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && requestAccountGeneration === state.accountGeneration) {
       showLogin();
     }
     throw createHttpError(response, data);
@@ -674,6 +685,7 @@ function createHttpError(response, data = {}) {
 }
 
 async function getJson(url, options = {}) {
+  const requestAccountGeneration = state.accountGeneration;
   const response = await fetch(url, { signal: options.signal });
   let data = null;
   try {
@@ -682,7 +694,7 @@ async function getJson(url, options = {}) {
     data = { message: "Response was not valid JSON." };
   }
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && requestAccountGeneration === state.accountGeneration) {
       showLogin();
     }
     throw createHttpError(response, data);
@@ -857,12 +869,22 @@ function selectedCaseId() {
   return $("caseSelect").value || "";
 }
 
+function selectedCaseRecord() {
+  const caseRecord = state.caseDetail && state.caseDetail.case;
+  if (!caseRecord || String(caseRecord.id) !== String(selectedCaseId())) {
+    return null;
+  }
+  return caseRecord;
+}
+
 function selectedCaseTitle() {
-  return state.caseDetail && state.caseDetail.case ? state.caseDetail.case.title : "";
+  const caseRecord = selectedCaseRecord();
+  return caseRecord ? caseRecord.title : "";
 }
 
 function selectedClientCode() {
-  return state.caseDetail && state.caseDetail.case ? state.caseDetail.case.client_code || "" : "";
+  const caseRecord = selectedCaseRecord();
+  return caseRecord ? caseRecord.client_code || "" : "";
 }
 
 function canFillFromStructured() {
@@ -960,7 +982,7 @@ function ensureDeleteCaseButton() {
 
 function updateCaseActions() {
   const hasCase = Boolean(selectedCaseId());
-  $("saveCaseButton").disabled = !hasCase;
+  $("saveCaseButton").disabled = !selectedCaseRecord();
   $("exportCaseButton").disabled = !hasCase;
   const deleteButton = ensureDeleteCaseButton();
   if (deleteButton) {
@@ -1040,15 +1062,38 @@ function renderDemoCatalog(payload) {
 }
 
 async function loadDemoCatalog() {
+  invalidateDemoLoad();
+  const sequence = state.demoLoadSequence;
+  const accountContext = captureAccountContext();
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.demoLoadController = controller;
+  const isCurrent = () => (
+    sequence === state.demoLoadSequence
+    && isAccountContextCurrent(accountContext)
+  );
   try {
-    const payload = await postJson("/api/cases", { action: "demo_catalog" });
+    const payload = await postJson(
+      "/api/cases",
+      { action: "demo_catalog" },
+      { signal: controller && controller.signal },
+    );
+    if (!isCurrent()) {
+      return;
+    }
     if (Array.isArray(payload.scenarios) && payload.scenarios.length) {
       renderDemoCatalog(payload);
       return;
     }
     renderDemoCatalog({ ...FALLBACK_DEMO_CATALOG, templates: payload.templates || [] });
   } catch (error) {
+    if (!isCurrent() || isAbortError(error)) {
+      return;
+    }
     renderDemoCatalog(FALLBACK_DEMO_CATALOG);
+  } finally {
+    if (sequence === state.demoLoadSequence) {
+      state.demoLoadController = null;
+    }
   }
 }
 
@@ -1272,6 +1317,115 @@ function invalidateRunRequest() {
     state.runRequestController.abort();
   }
   state.runRequestController = null;
+}
+
+function invalidateTrackedLoad(sequenceKey, controllerKey) {
+  state[sequenceKey] += 1;
+  const controller = state[controllerKey];
+  if (controller && typeof controller.abort === "function") {
+    controller.abort();
+  }
+  state[controllerKey] = null;
+}
+
+function invalidateCaseListLoad() {
+  invalidateTrackedLoad("caseListLoadSequence", "caseListLoadController");
+}
+
+function invalidateCaseDetailLoad() {
+  invalidateTrackedLoad("caseDetailLoadSequence", "caseDetailLoadController");
+}
+
+function invalidateDemoLoad() {
+  invalidateTrackedLoad("demoLoadSequence", "demoLoadController");
+}
+
+function invalidateGovernanceLoad() {
+  invalidateTrackedLoad("governanceLoadSequence", "governanceLoadController");
+}
+
+function beginAccountTransition() {
+  state.accountGeneration += 1;
+  invalidateRunRequest();
+  invalidateSavedRunLoad();
+  invalidateDocumentLoad();
+  invalidateCaseListLoad();
+  invalidateCaseDetailLoad();
+  invalidateDemoLoad();
+  invalidateGovernanceLoad();
+  safeLogoutCleanup(() => {
+    if (state.continuationController) state.continuationController.clear();
+  });
+  return state.accountGeneration;
+}
+
+function accountIdentity(user = state.user) {
+  if (!user) {
+    return "";
+  }
+  return String(user.id ?? user.username ?? "");
+}
+
+function captureAccountContext() {
+  return {
+    generation: state.accountGeneration,
+    identity: accountIdentity(),
+    caseGeneration: state.caseGeneration,
+  };
+}
+
+function isAccountContextCurrent(context) {
+  return Boolean(
+    context
+    && context.generation === state.accountGeneration
+    && context.identity === accountIdentity(),
+  );
+}
+
+function isAbortError(error) {
+  return Boolean(error && error.name === "AbortError");
+}
+
+function resetCaseActions() {
+  ["runButton", "inspectTemplateButton", "draftTemplateButton"].forEach((id) => {
+    const button = $(id);
+    if (button) button.disabled = false;
+  });
+  updateCaseActions();
+  updateTemplateAvailability();
+}
+
+function resetSelectedCaseContext() {
+  state.caseGeneration += 1;
+  invalidateRunRequest();
+  invalidateSavedRunLoad();
+  invalidateCaseDetailLoad();
+  clearRunResultState({ clearRequest: true });
+  state.conversation = [];
+  state.caseId = selectedCaseId();
+  clearCaseDetail();
+  clearSelectedTemplate();
+  state.templateSlots = [];
+  $("templatePath").value = "";
+  $("templateUpload").value = "";
+  if (state.continuationController) state.continuationController.clear();
+  renderConversation();
+  setTemplateStatus("上传或选择 Word 模板后，可查看字段并起草内容。");
+  setStatus(t("status.waiting"), "idle");
+  setElementHidden("runErrorNotice", true);
+  resetCaseActions();
+}
+
+async function changeSelectedCase() {
+  resetSelectedCaseContext();
+  const accountContext = captureAccountContext();
+  try {
+    await loadCaseDetail(state.caseId);
+  } catch (error) {
+    if (isAccountContextCurrent(accountContext) && accountContext.caseGeneration === state.caseGeneration) {
+      setWorkspaceNotice(safeErrorMessage(error, "个案资料暂时无法加载，请稍后重试。"), "error");
+    }
+  }
 }
 
 function destroyDocumentEditor() {
@@ -1863,6 +2017,7 @@ async function runAgent(requestOverride = null) {
     if (selectedCaseId()) {
       await loadCaseDetail(selectedCaseId());
     }
+    if (requestSequence !== state.runRequestSequence) return;
     setStatus(data.status === "success" ? "已完成" : data.status || "已处理", data.status === "error" ? "error" : "success");
   } catch (error) {
     if (requestSequence !== state.runRequestSequence) {
@@ -1889,6 +2044,9 @@ async function retryRun() {
 }
 
 async function draftTemplate() {
+  const accountContext = captureAccountContext();
+  const operationCaseId = selectedCaseId();
+  const isCurrent = () => isAccountContextCurrent(accountContext) && accountContext.caseGeneration === state.caseGeneration && selectedCaseId() === operationCaseId;
   const templatePath = $("templatePath").value.trim();
   const rawInput = $("inputText").value.trim();
   if (!templatePath) {
@@ -1914,19 +2072,27 @@ async function draftTemplate() {
       ...runLocatorPayload(state.runId),
       case_id: selectedCaseId(),
     });
+    if (!isCurrent()) return;
     updateTemplateResult(data);
     if (selectedCaseId()) {
       await loadCaseDetail(selectedCaseId());
+      if (!isCurrent()) return;
     }
   } catch (error) {
+    if (!isCurrent()) return;
     setTemplateStatus(safeErrorMessage(error, "模板起草没有完成，请稍后重试。"), "模板起草失败");
   } finally {
-    $("draftTemplateButton").disabled = false;
-    updateTemplateAvailability();
+    if (isCurrent()) {
+      $("draftTemplateButton").disabled = false;
+      updateTemplateAvailability();
+    }
   }
 }
 
 async function inspectTemplate() {
+  const accountContext = captureAccountContext();
+  const operationCaseId = selectedCaseId();
+  const isCurrent = () => isAccountContextCurrent(accountContext) && accountContext.caseGeneration === state.caseGeneration && selectedCaseId() === operationCaseId;
   const templatePath = $("templatePath").value.trim();
   if (!templatePath) {
     setTemplateStatus("请先输入或上传一个 Word 模板。", "无法查看字段");
@@ -1938,17 +2104,24 @@ async function inspectTemplate() {
 
   try {
     const data = await postJson("/api/inspect-template", templatePayloadBase());
+    if (!isCurrent()) return;
     state.templateSlots = data.slots || [];
     setTemplateStatus(formatTemplateSummary(data), "模板字段");
   } catch (error) {
+    if (!isCurrent()) return;
     state.templateSlots = [];
     setTemplateStatus(safeErrorMessage(error, "模板字段扫描没有完成，请稍后重试。"), "模板字段扫描失败");
   } finally {
-    $("inspectTemplateButton").disabled = false;
+    if (isCurrent()) {
+      $("inspectTemplateButton").disabled = false;
+    }
   }
 }
 
 async function fillTemplateFromStructured() {
+  const accountContext = captureAccountContext();
+  const operationCaseId = selectedCaseId();
+  const isCurrent = () => isAccountContextCurrent(accountContext) && accountContext.caseGeneration === state.caseGeneration && selectedCaseId() === operationCaseId;
   const templatePath = $("templatePath").value.trim();
   if (!canFillFromStructured()) {
     setTemplateStatus("请先生成包含结构化结果的工作流，或使用上方的智能起草。", "无法填充模板");
@@ -1967,14 +2140,19 @@ async function fillTemplateFromStructured() {
       ...runLocatorPayload(state.runId),
       ...templatePayloadBase(),
     });
+    if (!isCurrent()) return;
     updateTemplateResult(data);
     if (selectedCaseId()) {
       await loadCaseDetail(selectedCaseId());
+      if (!isCurrent()) return;
     }
   } catch (error) {
+    if (!isCurrent()) return;
     setTemplateStatus(safeErrorMessage(error, "模板填充没有完成，请稍后重试。"), "模板填充失败");
   } finally {
-    updateTemplateAvailability();
+    if (isCurrent()) {
+      updateTemplateAvailability();
+    }
   }
 }
 
@@ -2018,6 +2196,7 @@ async function openSavedRun(runReference) {
 
 async function submitAuthForm(event) {
   event.preventDefault();
+  let authGeneration = beginAccountTransition();
   const signupMode = state.authMode === "signup";
   $("loginMessage").textContent = signupMode ? t("auth.pending.signup") : t("auth.pending.login");
   try {
@@ -2027,6 +2206,11 @@ async function submitAuthForm(event) {
       password_confirm: $("signupPasswordConfirm").value,
       invite_code: $("signupInviteCode").value.trim(),
     });
+    if (authGeneration !== state.accountGeneration) {
+      return;
+    }
+    clearLogoutLocalState();
+    authGeneration = state.accountGeneration;
     state.user = data.user;
     applyAuthConfig(data.auth_config || state.authConfig);
     state.workspacePolicy = data.workspace_policy || state.workspacePolicy;
@@ -2036,8 +2220,14 @@ async function submitAuthForm(event) {
     localStorage.setItem(LOGIN_USERNAME_KEY, data.user.username);
     hideLogin();
     await Promise.all([loadCases(), loadDemoCatalog(), refreshWorkspaceGovernance()]);
+    if (authGeneration !== state.accountGeneration) {
+      return;
+    }
     setWorkspaceNotice(t("auth.signedInAs", { username: data.user.username }), "success");
   } catch (error) {
+    if (authGeneration !== state.accountGeneration || isAbortError(error)) {
+      return;
+    }
     $("loginMessage").textContent = safeErrorMessage(error, "登录没有完成，请检查账号后重试。");
   }
 }
@@ -2059,13 +2249,7 @@ function safeLogoutCleanup(task) {
 }
 
 function clearLogoutLocalState() {
-  const continuationController = state.continuationController;
-  safeLogoutCleanup(() => {
-    if (continuationController && typeof continuationController.clear === "function") {
-      continuationController.clear();
-    }
-  });
-  safeLogoutCleanup(() => invalidateDocumentLoad());
+  safeLogoutCleanup(() => beginAccountTransition());
   safeLogoutCleanup(() => destroyDocumentEditor());
 
   // Keep the state reset independent from DOM rendering or editor teardown.
@@ -2101,6 +2285,10 @@ function clearLogoutLocalState() {
   state.documentDownloadUrl = "";
   state.savedRunLoadController = null;
   state.runRequestController = null;
+  state.caseListLoadController = null;
+  state.caseDetailLoadController = null;
+  state.demoLoadController = null;
+  state.governanceLoadController = null;
 
   safeLogoutCleanup(() => {
     const caseSelect = $("caseSelect");
@@ -2164,6 +2352,13 @@ function clearLogoutLocalState() {
   safeLogoutCleanup(() => setTemplateStatus("上传或选择 Word 模板后，可查看字段并起草内容。"));
   safeLogoutCleanup(() => setWorkspaceNotice(""));
   safeLogoutCleanup(() => setStatus(t("status.waiting"), "idle"));
+  safeLogoutCleanup(() => { $("runButton").disabled = false; });
+  safeLogoutCleanup(() => {
+    ["createCaseButton", "inspectTemplateButton", "draftTemplateButton", "exportWorkspaceButton", "restoreWorkspaceButton", "pruneWorkspaceButton", "resetWorkspaceButton", "changePasswordButton"].forEach((id) => {
+      const button = $(id);
+      if (button) button.disabled = false;
+    });
+  });
   safeLogoutCleanup(() => setElementHidden("runErrorNotice", true));
   safeLogoutCleanup(() => setRetryVisibility(false));
   safeLogoutCleanup(() => {
@@ -2193,21 +2388,27 @@ function clearLogoutLocalState() {
 }
 
 async function logout() {
-  safeLogoutCleanup(() => invalidateRunRequest());
-  safeLogoutCleanup(() => invalidateSavedRunLoad());
   clearLogoutLocalState();
+  const accountContext = captureAccountContext();
   safeLogoutCleanup(() => showLogin(t("auth.signedOut")));
   try {
     await postJson("/api/logout", {});
   } catch (error) {
+    if (!isAccountContextCurrent(accountContext)) return;
     safeLogoutCleanup(() => showLogin(safeErrorMessage(error, "退出登录请求未完成，本地工作台已清理。")));
   }
 }
 
 async function checkSession() {
+  let authGeneration = beginAccountTransition();
   try {
     const introPending = shouldShowIntro();
     const data = await getJson("/api/session");
+    if (authGeneration !== state.accountGeneration) {
+      return;
+    }
+    clearLogoutLocalState();
+    authGeneration = state.accountGeneration;
     applyAuthConfig(data.auth_config || {});
     state.workspacePolicy = data.workspace_policy || state.workspacePolicy;
     state.deploymentReadiness = data.deployment_readiness || null;
@@ -2216,8 +2417,12 @@ async function checkSession() {
       state.user = data.user;
       hideIntro();
       renderAccountSummary(state.user);
+      localStorage.setItem(LOGIN_USERNAME_KEY, data.user.username);
       hideLogin();
       await Promise.all([loadCases(), loadDemoCatalog(), refreshWorkspaceGovernance()]);
+      if (authGeneration !== state.accountGeneration) {
+        return;
+      }
       setWorkspaceNotice(t("auth.signedInAs", { username: data.user.username }), "success");
     } else if (introPending) {
       showIntro();
@@ -2228,10 +2433,11 @@ async function checkSession() {
       showLogin();
     }
   } catch (error) {
-    renderAccountSummary(null);
-    clearDemoCatalog();
-    renderWorkspaceGovernance(null);
-    renderDeploymentReadiness(null);
+    if (authGeneration !== state.accountGeneration || isAbortError(error)) {
+      return;
+    }
+    clearLogoutLocalState();
+    authGeneration = state.accountGeneration;
     showLogin(safeErrorMessage(error, "登录状态暂时无法确认，请稍后重试。"));
   }
 }
@@ -2250,69 +2456,148 @@ function renderCases(cases) {
     select.value = current;
   }
   state.caseId = select.value;
+  if (current !== select.value) resetSelectedCaseContext();
   updateCaseActions();
 }
 
 async function loadCases() {
-  const data = await postJson("/api/cases", {});
-  renderCases(data.cases || []);
-  if (state.caseId) {
-    await loadCaseDetail(state.caseId);
-  } else {
-    clearCaseDetail();
+  invalidateCaseListLoad();
+  const sequence = state.caseListLoadSequence;
+  const accountContext = captureAccountContext();
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.caseListLoadController = controller;
+  const isCurrent = () => (
+    sequence === state.caseListLoadSequence
+    && isAccountContextCurrent(accountContext)
+  );
+  try {
+    const data = await postJson("/api/cases", {}, { signal: controller && controller.signal });
+    if (!isCurrent()) {
+      return;
+    }
+    renderCases(data.cases || []);
+    if (state.caseId) {
+      await loadCaseDetail(state.caseId);
+    } else if (isCurrent()) {
+      clearCaseDetail();
+    }
+  } catch (error) {
+    if (!isCurrent() || isAbortError(error)) {
+      return;
+    }
+    throw error;
+  } finally {
+    if (sequence === state.caseListLoadSequence) {
+      state.caseListLoadController = null;
+    }
   }
 }
 
 async function loadCaseDetail(caseId = selectedCaseId()) {
-  if (!caseId) {
+  invalidateCaseDetailLoad();
+  const normalizedCaseId = String(caseId || "");
+  if (!normalizedCaseId) {
     clearCaseDetail();
     return;
   }
-  const data = await postJson("/api/cases", {
-    action: "detail",
-    case_id: caseId,
-  });
-  renderCaseDetail(data);
+  const sequence = state.caseDetailLoadSequence;
+  const accountContext = captureAccountContext();
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.caseDetailLoadController = controller;
+  const isCurrent = () => (
+    sequence === state.caseDetailLoadSequence
+    && isAccountContextCurrent(accountContext)
+    && String(selectedCaseId()) === normalizedCaseId
+    && String(state.caseId) === normalizedCaseId
+  );
+  try {
+    const data = await postJson(
+      "/api/cases",
+      {
+        action: "detail",
+        case_id: normalizedCaseId,
+      },
+      { signal: controller && controller.signal },
+    );
+    if (!isCurrent()) {
+      return;
+    }
+    renderCaseDetail(data);
+  } catch (error) {
+    if (!isCurrent() || isAbortError(error)) {
+      return;
+    }
+    throw error;
+  } finally {
+    if (sequence === state.caseDetailLoadSequence) {
+      state.caseDetailLoadController = null;
+    }
+  }
 }
 
 async function createCase() {
+  const accountContext = captureAccountContext();
+  const isCurrent = () => isAccountContextCurrent(accountContext);
   const title = $("caseTitleInput").value.trim();
   if (!title) {
     setWorkspaceNotice("请先输入个案标题。", "error");
     return;
   }
-  const data = await postJson("/api/cases", {
-    action: "create",
-    title,
-    client_code: $("clientCodeInput").value.trim(),
-  });
-  await loadCases();
-  $("caseSelect").value = String(data.case.id);
-  state.caseId = String(data.case.id);
-  await loadCaseDetail(state.caseId);
-  $("caseTitleInput").value = "";
-  $("clientCodeInput").value = "";
-  setWorkspaceNotice("个案已创建。", "success");
+  try {
+    const data = await postJson("/api/cases", {
+      action: "create",
+      title,
+      client_code: $("clientCodeInput").value.trim(),
+    });
+    if (!isCurrent()) return;
+    await loadCases();
+    if (!isCurrent()) return;
+    $("caseSelect").value = String(data.case.id);
+    await changeSelectedCase();
+    if (!isCurrent()) return;
+    $("caseTitleInput").value = "";
+    $("clientCodeInput").value = "";
+    setWorkspaceNotice("个案已创建。", "success");
+  } catch (error) {
+    if (isCurrent()) setWorkspaceNotice(safeErrorMessage(error, "个案创建没有完成，请稍后重试。"), "error");
+  }
 }
 
 async function saveCaseNotes() {
+  const accountContext = captureAccountContext();
+  const operationCaseId = selectedCaseId();
+  const isCurrent = () => isAccountContextCurrent(accountContext) && accountContext.caseGeneration === state.caseGeneration && selectedCaseId() === operationCaseId;
   const caseId = selectedCaseId();
   if (!caseId) {
     setWorkspaceNotice("请先选择个案，再保存笔记。", "error");
     return;
   }
-  const payload = await postJson("/api/cases", {
-    action: "update",
-    case_id: caseId,
-    title: selectedCaseTitle(),
-    client_code: selectedClientCode(),
-    notes: $("caseNotesInput").value.trim(),
-  });
-  await loadCaseDetail(caseId);
-  setWorkspaceNotice(`已保存${payload.case.title}的个案笔记。`, "success");
+  const caseRecord = selectedCaseRecord();
+  if (!caseRecord) {
+    setWorkspaceNotice("当前个案资料仍在加载，请稍后再保存。", "error");
+    return;
+  }
+  try {
+    const payload = await postJson("/api/cases", {
+      action: "update",
+      case_id: caseId,
+      title: caseRecord.title,
+      client_code: caseRecord.client_code || "",
+      notes: $("caseNotesInput").value.trim(),
+    });
+    if (!isCurrent()) return;
+    await loadCaseDetail(caseId);
+    if (!isCurrent()) return;
+    setWorkspaceNotice(`已保存${payload.case.title}的个案笔记。`, "success");
+  } catch (error) {
+    if (isCurrent()) setWorkspaceNotice(safeErrorMessage(error, "个案笔记保存没有完成，请稍后重试。"), "error");
+  }
 }
 
 async function exportCasePackage() {
+  const accountContext = captureAccountContext();
+  const operationCaseId = selectedCaseId();
+  const isCurrent = () => isAccountContextCurrent(accountContext) && accountContext.caseGeneration === state.caseGeneration && selectedCaseId() === operationCaseId;
   const caseId = selectedCaseId();
   if (!caseId) {
     setWorkspaceNotice("请先选择个案，再导出个案资料。", "error");
@@ -2325,19 +2610,27 @@ async function exportCasePackage() {
       action: "export",
       case_id: caseId,
     });
+    if (!isCurrent()) return;
     renderCaseExportSummary(payload);
     if (selectedCaseId()) {
       await loadCaseDetail(selectedCaseId());
+      if (!isCurrent()) return;
     }
     setWorkspaceNotice("个案资料已导出。", "success");
   } catch (error) {
+    if (!isCurrent()) return;
     setWorkspaceNotice(safeErrorMessage(error, "个案资料导出没有完成，请稍后重试。"), "error");
   } finally {
-    $("exportCaseButton").disabled = false;
+    if (isCurrent()) {
+      $("exportCaseButton").disabled = false;
+    }
   }
 }
 
 async function deleteCase() {
+  const accountContext = captureAccountContext();
+  const operationCaseId = selectedCaseId();
+  const isCurrent = () => isAccountContextCurrent(accountContext) && accountContext.caseGeneration === state.caseGeneration && selectedCaseId() === operationCaseId;
   const caseId = selectedCaseId();
   if (!caseId) {
     setWorkspaceNotice("请先选择要删除的个案。", "error");
@@ -2361,42 +2654,76 @@ async function deleteCase() {
       action: "delete",
       case_id: caseId,
     });
+    if (!isCurrent()) return;
     renderCases(payload.cases || []);
     $("caseSelect").value = "";
-    state.caseId = "";
-    clearCaseDetail();
+    resetSelectedCaseContext();
     setWorkspaceNotice(`已删除个案${payload.deleted_case.title}。`, "success");
   } catch (error) {
+    if (!isCurrent()) return;
     setWorkspaceNotice(safeErrorMessage(error, "个案删除没有完成，请稍后重试。"), "error");
   } finally {
-    updateCaseActions();
+    if (isCurrent()) {
+      updateCaseActions();
+    }
   }
 }
 
 async function exportWorkspaceBackup() {
+  const accountContext = captureAccountContext();
+  const isCurrent = () => isAccountContextCurrent(accountContext);
   $("exportWorkspaceButton").disabled = true;
   setWorkspaceNotice("正在生成工作台备份…", "running");
   try {
     const payload = await postJson("/api/workspace", { action: "export" });
+    if (!isCurrent()) return;
     renderWorkspaceBackupSummary(payload);
     setWorkspaceNotice("工作台备份已生成。", "success");
   } catch (error) {
+    if (!isCurrent()) return;
     setWorkspaceNotice(safeErrorMessage(error, "工作台备份没有生成，请稍后重试。"), "error");
   } finally {
-    $("exportWorkspaceButton").disabled = false;
+    if (isCurrent()) {
+      $("exportWorkspaceButton").disabled = false;
+    }
   }
 }
 
 async function refreshWorkspaceGovernance() {
+  invalidateGovernanceLoad();
+  const sequence = state.governanceLoadSequence;
+  const accountContext = captureAccountContext();
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.governanceLoadController = controller;
+  const isCurrent = () => (
+    sequence === state.governanceLoadSequence
+    && isAccountContextCurrent(accountContext)
+  );
   try {
-    const payload = await postJson("/api/workspace", { action: "status" });
+    const payload = await postJson(
+      "/api/workspace",
+      { action: "status" },
+      { signal: controller && controller.signal },
+    );
+    if (!isCurrent()) {
+      return;
+    }
     renderWorkspaceGovernance(payload);
   } catch (error) {
+    if (!isCurrent() || isAbortError(error)) {
+      return;
+    }
     setWorkspaceNotice(safeErrorMessage(error, "数据状态暂时无法加载，请稍后重试。"), "error");
+  } finally {
+    if (sequence === state.governanceLoadSequence) {
+      state.governanceLoadController = null;
+    }
   }
 }
 
 async function pruneWorkspaceRetention() {
+  const accountContext = captureAccountContext();
+  const isCurrent = () => isAccountContextCurrent(accountContext);
   const retentionDays = state.workspacePolicy && state.workspacePolicy.retention_days;
   if (!retentionDays) {
     setWorkspaceNotice("当前部署没有配置数据保留期限。", "error");
@@ -2409,17 +2736,24 @@ async function pruneWorkspaceRetention() {
   setWorkspaceNotice("正在清理过期数据…", "running");
   try {
     const payload = await postJson("/api/workspace", { action: "prune" });
+    if (!isCurrent()) return;
     renderWorkspaceGovernance(payload);
     await loadCases();
+    if (!isCurrent()) return;
     setWorkspaceNotice("过期数据已清理。", "success");
   } catch (error) {
+    if (!isCurrent()) return;
     setWorkspaceNotice(safeErrorMessage(error, "过期数据清理没有完成，请稍后重试。"), "error");
   } finally {
-    $("pruneWorkspaceButton").disabled = false;
+    if (isCurrent()) {
+      $("pruneWorkspaceButton").disabled = false;
+    }
   }
 }
 
 async function resetWorkspace() {
+  const accountContext = captureAccountContext();
+  const isCurrent = () => isAccountContextCurrent(accountContext);
   if (!window.confirm("Delete all cases, uploads, saved runs, and workspace activity for this account?")) {
     return;
   }
@@ -2435,18 +2769,25 @@ async function resetWorkspace() {
       action: "reset",
       confirm_text: confirmText,
     });
+    if (!isCurrent()) return;
     renderWorkspaceBackupSummary(null);
     renderWorkspaceGovernance({ policy: payload.policy, summary: { counts: {}, storage: { total_bytes: 0 } } });
     await loadCases();
+    if (!isCurrent()) return;
     setWorkspaceNotice("工作台已清空。", "success");
   } catch (error) {
+    if (!isCurrent()) return;
     setWorkspaceNotice(safeErrorMessage(error, "工作台清空没有完成，请稍后重试。"), "error");
   } finally {
-    $("resetWorkspaceButton").disabled = false;
+    if (isCurrent()) {
+      $("resetWorkspaceButton").disabled = false;
+    }
   }
 }
 
 async function restoreWorkspaceBackup() {
+  const accountContext = captureAccountContext();
+  const isCurrent = () => isAccountContextCurrent(accountContext);
   const file = $("workspaceBackupUpload").files[0];
   if (!file) {
     setWorkspaceNotice("请先选择工作台备份 .zip 文件。", "error");
@@ -2459,18 +2800,24 @@ async function restoreWorkspaceBackup() {
   setWorkspaceNotice("正在恢复工作台备份…", "running");
   try {
     const backupBase64 = await fileToBase64(file);
+    if (!isCurrent()) return;
     const payload = await postJson("/api/workspace", {
       action: "restore",
       backup_base64: backupBase64,
     });
+    if (!isCurrent()) return;
     renderWorkspaceBackupSummary(null);
     $("workspaceBackupUpload").value = "";
     await loadCases();
+    if (!isCurrent()) return;
     setWorkspaceNotice("工作台备份已恢复。", "success");
   } catch (error) {
+    if (!isCurrent()) return;
     setWorkspaceNotice(safeErrorMessage(error, "工作台备份恢复没有完成，请稍后重试。"), "error");
   } finally {
-    $("restoreWorkspaceButton").disabled = false;
+    if (isCurrent()) {
+      $("restoreWorkspaceButton").disabled = false;
+    }
   }
 }
 
@@ -2487,6 +2834,9 @@ function fileToBase64(file) {
 }
 
 async function uploadTemplate() {
+  const accountContext = captureAccountContext();
+  const operationCaseId = selectedCaseId();
+  const isCurrent = () => isAccountContextCurrent(accountContext) && accountContext.caseGeneration === state.caseGeneration && selectedCaseId() === operationCaseId;
   const file = $("templateUpload").files[0];
   if (!file) {
     return;
@@ -2494,12 +2844,14 @@ async function uploadTemplate() {
   setTemplateStatus("正在上传模板…", "上传模板");
   try {
     const contentBase64 = await fileToBase64(file);
+    if (!isCurrent()) return;
     const data = await postJson("/api/upload", {
       filename: file.name,
       content_type: file.type,
       content_base64: contentBase64,
       case_id: selectedCaseId(),
     });
+    if (!isCurrent()) return;
     setSelectedTemplate(
       data.upload.template_ref || "",
       data.upload.original_name || file.name,
@@ -2508,14 +2860,19 @@ async function uploadTemplate() {
     state.workspacePolicy = data.policy || state.workspacePolicy;
     if (selectedCaseId()) {
       await loadCaseDetail(selectedCaseId());
+      if (!isCurrent()) return;
     }
     await refreshWorkspaceGovernance();
+    if (!isCurrent()) return;
   } catch (error) {
+    if (!isCurrent()) return;
     setTemplateStatus(safeErrorMessage(error, "模板上传没有完成，请稍后重试。"), "模板上传失败");
   }
 }
 
 async function changeWorkspacePassword() {
+  const accountContext = captureAccountContext();
+  const isCurrent = () => isAccountContextCurrent(accountContext);
   if (!state.user) {
     setWorkspaceNotice(t("password.loginFirst"), "error");
     return;
@@ -2536,6 +2893,7 @@ async function changeWorkspacePassword() {
       new_password: newPassword,
       new_password_confirm: newPasswordConfirm,
     });
+    if (!isCurrent()) return;
     state.user = data.user || state.user;
     renderAccountSummary(state.user);
     $("accountCurrentPassword").value = "";
@@ -2543,9 +2901,12 @@ async function changeWorkspacePassword() {
     $("accountNewPasswordConfirm").value = "";
     setWorkspaceNotice(data.message || t("password.updated"), "success");
   } catch (error) {
+    if (!isCurrent()) return;
     setWorkspaceNotice(safeErrorMessage(error, "密码修改没有完成，请稍后重试。"), "error");
   } finally {
-    button.disabled = false;
+    if (isCurrent()) {
+      button.disabled = false;
+    }
   }
 }
 
@@ -2694,13 +3055,7 @@ $("refreshWorkspaceGovernanceButton").addEventListener("click", refreshWorkspace
 $("pruneWorkspaceButton").addEventListener("click", pruneWorkspaceRetention);
 $("resetWorkspaceButton").addEventListener("click", resetWorkspace);
 $("changePasswordButton").addEventListener("click", changeWorkspacePassword);
-$("caseSelect").addEventListener("change", () => {
-  invalidateSavedRunLoad();
-  resetDocumentPanel();
-  state.caseId = selectedCaseId();
-  updateCaseActions();
-  loadCaseDetail(state.caseId);
-});
+$("caseSelect").addEventListener("change", changeSelectedCase);
 $("templatePath").addEventListener("input", syncTemplateSelectionFromInput);
 $("templateUpload").addEventListener("change", uploadTemplate);
 $("inspectTemplateButton").addEventListener("click", inspectTemplate);

@@ -93,9 +93,14 @@ class ElementStub {
     return this.children[0] || null;
   }
 
+  get options() {
+    return this.tagName === "SELECT" ? this.children : undefined;
+  }
+
   set innerHTML(value) {
     this._innerHTML = value;
-    if (value === "") this.children = [];
+    this.children = [];
+    if (this.tagName === "SELECT") this.value = "";
   }
 
   get innerHTML() {
@@ -118,6 +123,7 @@ elements.set("documentPanel", new ElementStub("aside", { hidden: true }));
 elements.set("workspace", new ElementStub("section"));
 elements.set("globalLocaleSwitch", new ElementStub("div"));
 elements.set("workspaceLocaleSwitch", new ElementStub("div"));
+elements.set("caseSelect", new ElementStub("select"));
 const getElement = (id) => {
   if (!elements.has(id)) elements.set(id, new ElementStub());
   return elements.get(id);
@@ -767,6 +773,215 @@ nativeUndoInput.selectionEnd = nativeUndoInput.value.length;
 const nativeUndoEvent = nativeUndoInput.dispatch("keydown", { key: "z", ctrlKey: true });
 assert.notEqual(nativeUndoEvent.defaultPrevented, true, "Ctrl+Z must stay native after manual edits invalidate continuation undo");
 assert.equal(nativeUndoInput.value, "已有续写手动", "native Ctrl+Z must not be replaced by a stale continuation undo");
+
+const deferredResponse = () => {
+  let resolve;
+  const promise = new Promise((next) => {
+    resolve = next;
+  });
+  return { promise, resolve };
+};
+const jsonResponse = (payload, status = 200) => ({
+  ok: status >= 200 && status < 300,
+  status,
+  json: async () => payload,
+});
+const staleCaseListResponse = deferredResponse();
+const staleAccountDetailResponse = deferredResponse();
+const staleDemoResponse = deferredResponse();
+const staleGovernanceResponse = deferredResponse();
+context.fetch = async (url, options = {}) => {
+  const request = options.body ? JSON.parse(options.body) : {};
+  if (url === "/api/cases" && !request.action) return staleCaseListResponse.promise;
+  if (url === "/api/cases" && request.action === "detail") return staleAccountDetailResponse.promise;
+  if (url === "/api/cases" && request.action === "demo_catalog") return staleDemoResponse.promise;
+  if (url === "/api/workspace" && request.action === "status") return staleGovernanceResponse.promise;
+  throw new Error(`Unexpected stale account request: ${url}`);
+};
+vm.runInContext('state.user = { id: 1, username: "account-a" }; state.caseId = "1";', context);
+getElement("caseSelect").value = "1";
+const staleCaseListPromise = vm.runInContext("loadCases()", context);
+const staleAccountDetailPromise = vm.runInContext('loadCaseDetail("1")', context);
+const staleDemoPromise = vm.runInContext("loadDemoCatalog()", context);
+const staleGovernancePromise = vm.runInContext("refreshWorkspaceGovernance()", context);
+
+vm.runInContext("clearLogoutLocalState()", context);
+vm.runInContext(`
+  state.user = { id: 2, username: "account-b" };
+  renderCases([{ id: 2, title: "账号 B 个案", client_code: "B-002" }]);
+  document.getElementById("caseSelect").value = "2";
+  state.caseId = "2";
+  renderCaseDetail({
+    case: { id: 2, title: "账号 B 个案", client_code: "B-002", notes: "账号 B 笔记" },
+    uploads: [],
+    recent_runs: [],
+    run_artifacts: [],
+  });
+  renderDemoCatalog({ scenarios: [{ id: "account-b", title: "账号 B 示例", workflow: "W2", summary: "B" }], templates: [] });
+  renderWorkspaceGovernance({ policy: {}, summary: { counts: { cases: 1 }, account: "B" } });
+  hideLogin();
+`, context);
+staleCaseListResponse.resolve(jsonResponse({ cases: [{ id: 1, title: "账号 A 个案", client_code: "A-001" }] }));
+staleAccountDetailResponse.resolve(jsonResponse({
+  case: { id: 1, title: "账号 A 个案", client_code: "A-001", notes: "账号 A 私密笔记" },
+  uploads: [{ id: 1, name: "账号 A 私密上传.docx" }],
+  recent_runs: [],
+  run_artifacts: [],
+}));
+staleDemoResponse.resolve(jsonResponse({ message: "old session" }, 401));
+staleGovernanceResponse.resolve(jsonResponse({ policy: {}, summary: { counts: { cases: 99 }, account: "A" } }));
+await Promise.all([staleCaseListPromise, staleAccountDetailPromise, staleDemoPromise, staleGovernancePromise]);
+assert.equal(vm.runInContext("state.user.username", context), "account-b", "stale account loaders must not replace the active user context");
+assert.equal(vm.runInContext("state.caseDetail.case.id", context), 2, "old-account case detail must not enter the new account state");
+assert.equal(getElement("caseNotesInput").value, "账号 B 笔记", "old-account notes must not reappear after account change");
+assert.deepEqual(getElement("caseSelect").options.map((option) => option.value), ["2"], "old-account case lists must not replace the new account list");
+assert.equal(vm.runInContext("state.demoCatalog.scenarios[0].id", context), "account-b", "old-account demo results must not replace the new catalog");
+assert.equal(vm.runInContext("state.workspaceGovernance.summary.account", context), "B", "old-account governance must not replace the new account state");
+assert.equal(getElement("loginOverlay").classList.contains("hidden"), true, "a stale 401 must not reopen login over a newer account");
+
+const firstCaseDetailResponse = deferredResponse();
+const secondCaseDetailResponse = deferredResponse();
+context.fetch = async (_url, options = {}) => {
+  const request = JSON.parse(options.body);
+  if (String(request.case_id) === "1") return firstCaseDetailResponse.promise;
+  if (String(request.case_id) === "2") return secondCaseDetailResponse.promise;
+  throw new Error(`Unexpected case detail request: ${request.case_id}`);
+};
+getElement("caseSelect").value = "1";
+vm.runInContext('state.caseId = "1";', context);
+const firstCaseDetailPromise = vm.runInContext('loadCaseDetail("1")', context);
+getElement("caseSelect").value = "2";
+vm.runInContext('state.caseId = "2";', context);
+const secondCaseDetailPromise = vm.runInContext('loadCaseDetail("2")', context);
+secondCaseDetailResponse.resolve(jsonResponse({
+  case: { id: 2, title: "当前个案 B", client_code: "B", notes: "当前笔记 B" },
+  uploads: [],
+  recent_runs: [],
+  run_artifacts: [],
+}));
+await secondCaseDetailPromise;
+firstCaseDetailResponse.resolve(jsonResponse({
+  case: { id: 1, title: "迟到个案 A", client_code: "A", notes: "迟到笔记 A" },
+  uploads: [],
+  recent_runs: [],
+  run_artifacts: [],
+}));
+await firstCaseDetailPromise;
+assert.equal(vm.runInContext("state.caseDetail.case.id", context), 2, "a late detail response must not overwrite a newer case selection");
+assert.equal(getElement("caseNotesInput").value, "当前笔记 B", "late case notes must not overwrite the selected case");
+
+let mismatchedCaseUpdates = 0;
+context.fetch = async (_url, options = {}) => {
+  const request = JSON.parse(options.body);
+  if (request.action === "update") mismatchedCaseUpdates += 1;
+  return jsonResponse({
+    case: { id: 2, title: "当前个案 B", client_code: "B", notes: "输入笔记" },
+    uploads: [],
+    recent_runs: [],
+    run_artifacts: [],
+  });
+};
+getElement("caseSelect").value = "2";
+getElement("caseNotesInput").value = "输入笔记";
+vm.runInContext(`
+  state.caseId = "2";
+  state.caseDetail = { case: { id: 1, title: "旧个案 A", client_code: "A", notes: "旧笔记" } };
+`, context);
+await vm.runInContext("saveCaseNotes()", context);
+assert.equal(mismatchedCaseUpdates, 0, "saving must stop when the loaded detail does not match the selected case");
+
+const oldCaseRunResponse = deferredResponse();
+context.fetch = async (url, options = {}) => {
+  if (url === "/api/run") return oldCaseRunResponse.promise;
+  const request = JSON.parse(options.body);
+  return jsonResponse({case: {id: request.case_id, title: "selected", notes: "current"}, uploads: [], recent_runs: [], run_artifacts: []});
+};
+getElement("caseSelect").value = "1";
+getElement("inputText").value = "case one material";
+vm.runInContext('state.caseId = "1";', context);
+const oldCaseRun = vm.runInContext("runAgent()", context);
+getElement("caseSelect").value = "2";
+await vm.runInContext("changeSelectedCase()", context);
+oldCaseRunResponse.resolve(jsonResponse({status: "success", run_id: "case-one-run", clean_output: "case one result", docx: {download_url: "/old.docx"}}));
+await oldCaseRun;
+assert.equal(vm.runInContext("state.runId", context), null, "a run resolving after case change must not populate the selected case");
+assert.equal(vm.runInContext("state.lastRequest", context), null, "case change must clear retry targeting a previous case");
+assert.equal(getElement("runButton").disabled, false, "case change must allow a new run immediately");
+assert.equal(getElement("documentPanel").hidden, true, "old case Word output must stay closed");
+
+for (const [operation, invoke, response] of [
+  ["run", 'runAgent()', {status: "success", run_id: "old-run", clean_output: "old account output"}],
+  ["history", 'openSavedRun("old-run")', {status: "success", run_id: "old-run", clean_output: "old account output"}],
+]) {
+  const pending = deferredResponse();
+  context.fetch = async () => pending.promise;
+  getElement("inputText").value = "old account input";
+  getElement("caseSelect").value = "";
+  const work = vm.runInContext(invoke, context);
+  vm.runInContext('clearLogoutLocalState(); state.user = {id: 3, username: "new-account"}; hideLogin();', context);
+  pending.resolve(jsonResponse(response));
+  await work;
+  assert.equal(vm.runInContext("state.runId", context), null, `${operation} must be invalidated on every account transition`);
+  assert.equal(getElement("runButton").disabled, false, "account reset must re-enable generation");
+}
+
+const pendingLogout = deferredResponse();
+context.fetch = async () => pendingLogout.promise;
+const delayedLogout = vm.runInContext("logout()", context);
+vm.runInContext('clearLogoutLocalState(); state.user = {id: 4, username: "new-login"}; hideLogin();', context);
+pendingLogout.resolve(jsonResponse({message: "old logout failure"}, 500));
+await delayedLogout;
+assert.equal(getElement("loginOverlay").classList.contains("hidden"), true, "late logout failure must not cover a newer login");
+
+context.window.confirm = () => true;
+context.window.prompt = () => "DELETE WORKSPACE";
+for (const action of ["createCase", "deleteCase", "exportCasePackage", "exportWorkspaceBackup", "inspectTemplate", "draftTemplate", "fillTemplateFromStructured", "changeWorkspacePassword", "pruneWorkspaceRetention", "resetWorkspace"]) {
+  const pending = deferredResponse();
+  let calls = 0;
+  context.fetch = async () => {
+    calls += 1;
+    return calls === 1 ? pending.promise : jsonResponse({cases: [], case: {id: 77, title: "old"}, uploads: [], recent_runs: []});
+  };
+  vm.runInContext(`
+    state.user = {id: 1, username: "old"}; state.caseId = "77";
+    state.caseDetail = {case: {id: 77, title: "old", notes: "old"}};
+    state.runId = "old"; state.structuredOutput = {workflow: "W3"};
+    state.workspacePolicy.retention_days = 7;
+  `, context);
+  for (const [id, value] of Object.entries({caseSelect: "77", caseTitleInput: "old title", inputText: "old material", templatePath: "old template", accountCurrentPassword: "oldpass1", accountNewPassword: "newpass1", accountNewPasswordConfirm: "newpass1"})) getElement(id).value = value;
+  const operation = vm.runInContext(`${action}()`, context);
+  vm.runInContext('clearLogoutLocalState(); state.user = {id: 2, username: "new"}; hideLogin();', context);
+  pending.resolve(jsonResponse({
+    status: "success", user: {id: 1, username: "old"}, case: {id: 77, title: "old"},
+    deleted_case: {id: 77, title: "old"}, cases: [{id: 77, title: "old"}],
+    run_id: "old-run", clean_output: "old content", slots: [{name: "old slot"}],
+    download_url: "/files/old", summary: {counts: {cases: 77}},
+  }));
+  await operation;
+  assert.equal(calls, 1, `${action} must not start follow-up requests under a new account`);
+  assert.equal(vm.runInContext("state.user.username", context), "new", `${action} must not restore the old user`);
+  assert.equal(vm.runInContext("state.runId", context), null, `${action} must not restore old results`);
+  assert.equal(vm.runInContext("state.templateSlots.length", context), 0, `${action} must not restore old template data`);
+  assert.equal(getElement("caseSelect").value, "", `${action} must not restore old case selection`);
+  assert.equal(getElement("workspaceNotice").textContent, "", `${action} must not publish stale notices`);
+}
+
+const originalFileToBase64 = vm.runInContext("fileToBase64", context);
+for (const action of ["uploadTemplate", "restoreWorkspaceBackup"]) {
+  const fileRead = deferredResponse();
+  context.__readFile = () => fileRead.promise;
+  vm.runInContext('fileToBase64 = __readFile; state.user = {id: 1, username: "old"};', context);
+  getElement(action === "uploadTemplate" ? "templateUpload" : "workspaceBackupUpload").files = [{name: "synthetic.docx", type: "application/octet-stream"}];
+  let calls = 0;
+  context.fetch = async () => { calls += 1; return jsonResponse({upload: {}, cases: []}); };
+  const operation = vm.runInContext(`${action}()`, context);
+  vm.runInContext('clearLogoutLocalState(); state.user = {id: 2, username: "new"};', context);
+  fileRead.resolve("synthetic-base64");
+  await operation;
+  assert.equal(calls, 0, `${action} must not submit an old account file after a local read completes`);
+}
+context.__originalFileToBase64 = originalFileToBase64;
+vm.runInContext("fileToBase64 = __originalFileToBase64", context);
 
 let logoutContinuationClears = 0;
 let logoutDocumentDestroys = 0;
