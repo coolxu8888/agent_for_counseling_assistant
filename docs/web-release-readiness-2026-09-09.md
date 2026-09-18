@@ -1,19 +1,19 @@
 # Web 发布就绪核查（2026-09-09）
 
 负责人：分工 E（本地验收与大陆部署准备）
-初始核查基线：应用管理的独立 worktree，`HEAD=16d476d186de1d0ce55e7232f00e6ddc08cc79e1`（detached，干净），与当时本地 `main` 的分工提交一致。2026-09-16 的最新复验基线为本地 `main` 的 A/C 集成提交 `5cf0e3a`。
+初始核查基线：应用管理的独立 worktree，`HEAD=16d476d186de1d0ce55e7232f00e6ddc08cc79e1`（detached，干净），与当时本地 `main` 的分工提交一致。A/C 集成基线为 `5cf0e3a`；2026-09-19 续接基线为包含异步隔离修复的 `d606e16`。
 范围：只核查现有 Web 基线、准备独立验收和运行/恢复方案；不部署、不购买云资源、不调用真实模型、不修改业务入口。
 
 ## 结论
 
-截至 2026-09-16，Web 本地产品闭环已经集成并通过合成 HTTP 与真实浏览器引擎验收，但仍不能标记为生产发布就绪：真实模型、下载 DOCX 的 Word/LibreOffice 视觉、中国大陆目标环境、生产持久存储恢复和最终域名/HTTPS 尚未验证。
+截至 2026-09-19，Web 本地产品闭环已经集成并通过合成 HTTP 与真实浏览器引擎验收，但仍不能标记为生产发布就绪：真实模型、下载 DOCX 的 Word/LibreOffice 视觉、中国大陆目标环境、生产持久存储恢复和最终域名/HTTPS 尚未验证。
 
 最新证据：
 
 - A/C 分别通过 `5cf0e3a`、`2e8e8a7` 合入本地 `main`；跨账号绑定、产品响应路径泄漏、受控账号生命周期、当前文档服务、聊天界面与智能续写问题已完成修复和审查。
 - `python scripts/test_web_release_acceptance.py --mode integration --json` 在临时数据根目录中得到 `PASS=7, FAIL=0, ERROR=0, MISSING=0, UNVERIFIED=3`。三个 `UNVERIFIED` 都是刻意保持为非行为证据的前端静态检查，因此门禁退出 `2`；不能把源码标记扫描写成浏览器通过。
 - 同一集成主干另用 Microsoft Edge `152.0.4191.66` + Playwright 跑完合成浏览器流程：登录、建案、运行、当前文档自动打开、编辑/自动保存、重生成确认、下载、关闭/重开、刷新后会话恢复、历史重开、390×844 窄屏关闭与无横向溢出、composition 抑制、Tab/Esc、单步撤销、失败输入保留/重提，以及登出接口失败时的本地敏感状态清理均通过；页面错误和警告均为 0。
-- 该浏览器探针只使用合成模型响应和临时数据。composition 是浏览器事件合成，不等于真实中文输入法人工验证；下载文件已通过 OOXML 结构断言，但当前机器无打包或系统 LibreOffice/Word，无法完成最终版面渲染。
+- 该浏览器探针只使用合成模型响应和临时数据。composition 是浏览器事件合成，不等于真实中文输入法人工验证；下载文件已通过 OOXML 结构断言。9 月 16 日环境缺少 LibreOffice/Word；9 月 19 日已检测到系统 LibreOffice `26.8.0.3`，尚未执行最终版面渲染，不能因软件存在就标记视觉通过。
 
 以下为 2026-09-09 初始基线发现，保留用于追溯；其中跨账号和新增功能缺口已经在上述集成提交中关闭：
 
@@ -43,6 +43,28 @@ $env:DEEPSEEK_API_KEY = ''
 ```
 
 状态语义：`PASS` 是已在本地合成环境验证；`FAIL` 是已有路径实际违反验收要求；`MISSING` 是接口/模块尚未集成；`UNVERIFIED` 是已有线索但尚未完成规定的端到端或目标环境验证；`ERROR` 是验收工具本身未能完成。基线模式只对本地 `FAIL/ERROR` 返回 `1`，集成和完整模式对所有必需的非 `PASS` 返回 `2`。
+
+### 可重复的浏览器验收入口
+
+2026-09-19 增加 [`scripts/web_browser_acceptance.py`](../scripts/web_browser_acceptance.py) 与 [Playwright 行为脚本](../scripts/web_browser_acceptance.cjs)。这项工作落实前述 E 验收计划，不修改业务代码。启动器在导入服务之前设置临时 `__file__` 和合成环境，初次 SQLite 初始化即落在临时目录；模型与续写使用合成 transport，认证、个案、历史和文档 HTTP 使用实际实现。
+
+本机复现命令如下；其他机器需传入其实际 Node、Playwright 和浏览器位置，脚本不自动安装依赖：
+
+```powershell
+& 'C:/Users/win/.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe' `
+  scripts/web_browser_acceptance.py `
+  --node 'C:/Users/win/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node.exe' `
+  --playwright-module 'C:/Users/win/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright' `
+  --browser-executable 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
+```
+
+启动器自行创建仅监听本机的临时服务，结束时关闭；浏览器仅允许请求该本地服务。证据默认保存在系统临时目录的新子目录，可用 `--output-dir` 指定父目录，始终新建子目录而不覆盖旧报告。输出 `REPORT` 路径及 `VERDICT`；`report.json` 记录源码提交、浏览器版本、场景结果、脱敏 API 状态计数和截图文件名，不保存 cookie、密码、请求正文或服务端数据路径。截图与下载 DOCX 不提交到仓库。
+
+协调任务在修订提交 `4e66b3a` 上从此入口独立实跑：Edge `153.0.4234.32`，1440×1000 和 390×844，退出 `0`、`VERDICT PASS`。五组场景均通过：桌面主流程及 Word 保存/重生成/下载/历史恢复；窄屏文档布局；合成续写组合态、键盘与失败重试；页面身份与异常检查；跨账号和切案迟到响应。报告的 `console_errors=[]`，桌面和窄屏截图已查看，7 张截图与下载文件均存在。运行中两条 `synthetic provider timeout` 分别对应故意失败和实际点击“重试”的同材料重放，不是实际模型调用。
+
+报告校验强制五个场景和必需证据，主流程末尾断言失败、截图失败或进程异常均不能返回成功；报告缺字段、重复场景和非零退出码有针对性测试。浏览器 API 请求禁止自动重定向，超时清理仅针对本次启动的进程树。Windows 已实测父进程仍在运行时的后代清理；父进程提前退出、后代仍占用管道的 Windows 边界未覆盖。POSIX 清理规则目前只有模拟测试，仍需目标 Linux 环境实跑。不把 Windows 验收推定为跨平台验收。
+
+这是独立浏览器行为报告，不直接替换 `test_web_release_acceptance.py` 中的三项静态 `UNVERIFIED`，也不更新 hosted 门槛。真实系统输入法、Word/LibreOffice 最终版面、真实 DeepSeek 和目标环境仍须分别验收。
 
 ## 2026-09-10 集成验收准备补充
 
@@ -164,13 +186,27 @@ Write-Output "release_exit=$releaseExit"
 
 以下是资源确定并获得单独授权后的操作顺序；E 本轮不选择供应商、不购买资源、不配置真实域名，也不把清单写成部署证据。
 
+### 本地人工验收步骤
+
+仅使用合成账号和材料，不在当前真实数据目录中演练。浏览器自动化合成 `composition` 事件不能勾选下面的真实输入法项目。
+
+| 检查 | 操作 | 通过条件 | 当前状态 |
+|---|---|---|---|
+| 中文候选组合 | 开启续写，用系统中文输入法输入“本次记录睡眠变化”，候选框打开时停顿，再按数字或空格选词 | 候选框打开时不出现续写、不改变文字；选词后才可出现续写建议；不得提交主消息 | 待人工核验 |
+| 中文组词键冲突 | 在系统候选框打开时使用 Tab、Esc、方向键；随后退出组词再测试续写的 Tab 和 Esc | 组词期间按键由输入法处理；结束组词后 Tab 只接受一次续写，Esc 只忽略建议 | 待人工核验 |
+| 接受与撤销 | 接受一条续写后立即撤销；再接受一次、手动追加文字，再逐步撤销 | 第一次撤销完整移除接受的建议；追加文字与续写分步撤销，不丢原材料 | 待人工核验 |
+| Word 短文 | 打开从真实文档服务下载的合成文件，检查中文标题、粗斜体、列表、表格；与编辑后的当前内容比对 | 无缺字、重叠、裁切或旧稿回填；保存和备份恢复后的文件内容一致 | HTTP/OOXML 已验；版面待验 |
+| Word 多页 | 用包含长中文段落和跨页表格的合成文件核对每页 | 无文字截断、表格越界或异常空页；分页后内容完整 | 待版面核验 |
+
+记录浏览器、输入法、操作系统或 Word/LibreOffice 版本、日期与实际结果；失败必须记具体步骤，不用自动化通过代替人工结论。
+
 ### 目标事实先确认
 
 - [ ] 记录大陆区域服务器/容器、磁盘或托管卷、备份存储、域名和证书服务的具体拥有者与区域；在资源未选定前保持“待确认”。
-- [ ] 固定要发布的 Git commit 和 Python 依赖，确认单服务只启动 `counselor-agent-web`；不从旧 W1–W6 分支部署。
-- [ ] 确认 `WORKBENCH_USER`/`WORKBENCH_PASSWORD` 为受控管理员发放的非默认凭据；`WORKBENCH_ALLOW_SIGNUP=false`，若启用邀请则必须配置不可公开猜测的 `WORKBENCH_SIGNUP_INVITE_CODE`。
+- [ ] 固定要发布的 Git commit 和 Python 依赖，确认单服务只启动 `counselor-agent-web`；不从旧 W1–W6 分支部署。当前文档并发控制只覆盖单 Python 进程，首发不自行增加多 worker 或多副本。
+- [ ] 确认 `WORKBENCH_USER`/`WORKBENCH_PASSWORD` 为非默认凭据，并按服务合同配置管理员；首发保持 `WORKBENCH_ALLOW_SIGNUP=false`、`WORKBENCH_SIGNUP_INVITE_CODE` 为空。管理员创建账号或签发一次性 `invite_token` 不需要启用旧的静态邀请码注册。静态邀请码非空本身就会开启兼容注册入口，不能误当成首发必配项。
 - [ ] 通过环境变量或密钥管理器注入 `DEEPSEEK_API_KEY`、`DEEPSEEK_BASE_URL`、`DEEPSEEK_MODEL`、`DEEPSEEK_TIMEOUT_SECONDS`；不上传 `.env`，不在日志或浏览器输出密钥。
-- [ ] 明确 `workbench-data/workbench.sqlite3`、`workbench-data/uploads/`、`agent-runs/` 和 `workbench-run-log.jsonl` 的同卷/同备份组关系；运行与上传路径必须与服务实际配置一致。
+- [ ] 明确 `workbench-data/workbench.sqlite3`、`workbench-data/uploads/`、`agent-runs/` 和 `workbench-run-log.jsonl` 的同卷/同备份组关系；运行与上传路径必须与服务实际配置一致。当前生产入口从代码根目录推导这些路径，尚无可直接配置数据根目录的环境变量；目标部署必须把持久卷正确挂载到实际路径，或先另行实现并验证路径配置，不能只填写一个未被代码读取的变量。
 
 ### 服务器、反向代理与 HTTPS
 
@@ -190,7 +226,7 @@ Write-Output "release_exit=$releaseExit"
 ### 独立空目录恢复演练
 
 - [ ] 创建与生产路径完全不同的新空目录/卷，安装同一 commit 和依赖，不覆盖当前生产目录。
-- [ ] 恢复 SQLite 快照、`agent-runs/`、`uploads/` 和日志；将环境变量指向新卷，启动临时端口和临时域名。
+- [ ] 恢复 SQLite 快照、`agent-runs/`、`uploads/` 和日志；按应用实际路径挂载独立恢复卷，启动临时端口和临时域名。未实现数据根目录配置前，不使用假定存在的环境变量指向新卷。
 - [ ] 运行 `/health`，再用合成受控账号完成登录→选案→材料→AUTO→结果→Word 下载→历史重开；检查恢复后的 URL 不包含旧绝对路径。
 - [ ] 用第二个合成账号验证外账号个案、运行、上传、文档和下载均返回现有所有权错误；删除/清理演练数据后确认没有残留文件。
 - [ ] 记录恢复耗时、恢复点（RPO）、可接受中断时间（RTO）、校验和、命令输出和未恢复字段；演练不等于生产发布通过，直到目标环境证据归档。
