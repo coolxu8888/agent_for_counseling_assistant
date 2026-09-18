@@ -125,52 +125,69 @@ def source_commit() -> str:
     return commit
 
 
-def _terminate_process_tree(process: subprocess.Popen) -> None:
-    """Terminate only the process tree rooted at a process we launched."""
+def _run_taskkill(pid: int) -> None:
+    """Run taskkill with a bound so cleanup cannot wait indefinitely."""
 
-    if process.poll() is not None:
-        return
-    if os.name == "nt":
-        # /PID is the exact child we started; /T never scans unrelated
-        # browser processes and /F bounds cleanup after a timeout.
+    try:
         subprocess.run(
-            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+            ["taskkill", "/PID", str(pid), "/T", "/F"],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
+            timeout=5,
         )
-    else:
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
+def _terminate_process_tree(process: subprocess.Popen, process_group_id: Optional[int] = None) -> None:
+    """Terminate only the process tree rooted at a process we launched."""
+
+    if os.name == "nt":
+        if process.poll() is None:
+            # /PID is the exact child we started; /T never scans unrelated
+            # browser processes and /F bounds cleanup after a timeout.
+            _run_taskkill(process.pid)
         try:
-            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-        except (OSError, ProcessLookupError):
-            pass
-        try:
-            process.wait(timeout=3)
+            process.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            try:
-                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-            except (OSError, ProcessLookupError):
-                pass
+            _run_taskkill(process.pid)
+            process.wait(timeout=5)
+        return
+
+    # start_new_session=True makes the child PID its process-group ID.  Keep
+    # that ID from launch time: the parent may exit before a non-cooperative
+    # descendant does, making os.getpgid(parent_pid) unusable afterward.
+    owned_group_id = process_group_id
+    if owned_group_id is None:
+        if process.poll() is not None:
+            return
+        try:
+            owned_group_id = os.getpgid(process.pid)
+        except (OSError, ProcessLookupError):
+            return
+
+    try:
+        os.killpg(owned_group_id, signal.SIGTERM)
+    except (OSError, ProcessLookupError):
+        pass
+    try:
+        process.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        pass
+
+    # Always escalate the owned group after the bounded grace period.  This
+    # remains safe if the group already exited (ESRCH) and covers descendants
+    # that ignored SIGTERM after the parent disappeared.
+    try:
+        os.killpg(owned_group_id, signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        pass
     try:
         process.wait(timeout=5)
     except subprocess.TimeoutExpired:
-        # A known PID is still the only target.  This fallback is bounded and
-        # does not enumerate or kill any other user process.
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                check=False,
-            )
-        else:
-            try:
-                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
-            except (OSError, ProcessLookupError):
-                pass
-        process.wait(timeout=5)
+        pass
 
 
 def run_process_with_timeout(
@@ -195,10 +212,11 @@ def run_process_with_timeout(
     else:
         kwargs["start_new_session"] = True
     process = subprocess.Popen(list(command), **kwargs)
+    owned_group_id = process.pid if os.name != "nt" else None
     try:
         stdout, stderr = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        _terminate_process_tree(process)
+        _terminate_process_tree(process, process_group_id=owned_group_id)
         # Drain pipes after the tree has been reaped.  Preserve the standard
         # TimeoutExpired contract for the caller.
         process.communicate(timeout=5)
