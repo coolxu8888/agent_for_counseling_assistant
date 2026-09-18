@@ -20,6 +20,7 @@ const result = {
   console_errors: [],
   api_status_summary: [],
   screenshots: [],
+  screenshot_failures: [],
   edited_docx: null,
   provider_error_events: [],
 };
@@ -60,7 +61,7 @@ function endpointOf(url) {
 }
 
 function installObservers(page) {
-  const observer = {consoleErrors: [], requests: [], responses: [], screenshots: [], expectedHttpFailures: 0};
+  const observer = {consoleErrors: [], requests: [], responses: [], screenshots: [], screenshotFailures: [], expectedHttpFailures: []};
   page.on("pageerror", error => observer.consoleErrors.push(String(error.message || error)));
   page.on("console", message => {
     if (message.type() === "error") observer.consoleErrors.push(message.text());
@@ -93,13 +94,31 @@ async function capture(page, observer, name) {
     result.screenshots.push(filename);
     return filename;
   } catch (_error) {
+    observer.screenshotFailures.push(filename);
+    result.screenshot_failures.push(filename);
     return null;
   }
 }
 
 function mergeObserver(observer) {
-  const expectedNetworkErrors = observer.expectedHttpFailures;
-  let remainingExpectedNetworkErrors = expectedNetworkErrors;
+  const expectedCounts = new Map();
+  for (const endpoint of observer.expectedHttpFailures) {
+    expectedCounts.set(endpoint, (expectedCounts.get(endpoint) || 0) + 1);
+  }
+  const actualFailureCounts = new Map();
+  for (const response of observer.responses) {
+    if (response.status >= 500 && response.status <= 599) {
+      actualFailureCounts.set(response.endpoint, (actualFailureCounts.get(response.endpoint) || 0) + 1);
+    }
+  }
+  const onlyExpectedFailures = [...actualFailureCounts.entries()].every(([endpoint, count]) => {
+    return expectedCounts.get(endpoint) === count;
+  }) && [...expectedCounts.entries()].every(([endpoint, count]) => {
+    return actualFailureCounts.get(endpoint) === count;
+  });
+  let remainingExpectedNetworkErrors = onlyExpectedFailures
+    ? [...expectedCounts.values()].reduce((total, count) => total + count, 0)
+    : 0;
   observer.unexpectedConsoleErrors = observer.consoleErrors.filter(message => {
     const isGenericNetworkError = message === "Failed to load resource: the server responded with a status of 500 (Internal Server Error)";
     if (isGenericNetworkError && remainingExpectedNetworkErrors > 0) {
@@ -125,6 +144,22 @@ function mergeObserver(observer) {
       counts.set(key, row);
     }
   }
+}
+
+function buildMainFlowScenarios({desktopDone, mobileDone, continuationDone, failure, unexpectedConsoleErrors, screenshotFailures, screenshots}) {
+  const failureDetail = failure || "A dependent step was not reached.";
+  const failed = Boolean(failure);
+  return [
+    scenario("desktop-main-flow", failed ? "FAIL" : desktopDone ? "PASS" : "FAIL", failed || !desktopDone ? failureDetail : null, screenshots),
+    scenario("mobile-document-layout", failed ? "FAIL" : mobileDone ? "PASS" : "FAIL", failed || !mobileDone ? failureDetail : null, screenshots),
+    scenario("synthetic-continuation-and-failure-retry", failed ? "FAIL" : continuationDone ? "PASS" : "FAIL", failed || !continuationDone ? failureDetail : null, screenshots),
+    scenario(
+      "identity-and-console-health",
+      failed || unexpectedConsoleErrors.length || screenshotFailures.length ? "FAIL" : "PASS",
+      failed || unexpectedConsoleErrors.length || screenshotFailures.length ? "Console, screenshot, or flow errors were observed." : null,
+      screenshots,
+    ),
+  ];
 }
 
 function scenario(name, status, detail, screenshots = []) {
@@ -250,13 +285,19 @@ async function runMainBrowserFlow(browser) {
 
     await page.locator("#completionEnabled").uncheck();
     const failedInput = "[QA_FAIL] 合成失败材料，请保留以便重试。";
-    observer.expectedHttpFailures += 1;
+    observer.expectedHttpFailures.push("/api/run");
     await input.fill(failedInput);
     const failedResponse = page.waitForResponse(response => response.url().endsWith("/api/run"));
     await page.locator("#runButton").click();
     assert.equal((await failedResponse).status(), 500);
     result.provider_error_events.push("synthetic provider timeout");
     await page.locator("#retryRunButton").waitFor({state: "visible"});
+    assert.equal(await input.inputValue(), failedInput);
+    observer.expectedHttpFailures.push("/api/run");
+    const retryResponse = page.waitForResponse(response => response.url().endsWith("/api/run"));
+    await page.locator("#retryRunButton").click();
+    assert.equal((await retryResponse).status(), 500);
+    result.provider_error_events.push("synthetic provider timeout");
     assert.equal(await input.inputValue(), failedInput);
     await input.fill("已修正合成材料，请整理本次会谈记录。");
     const retried = page.waitForResponse(response => response.url().endsWith("/api/run"));
@@ -269,7 +310,7 @@ async function runMainBrowserFlow(browser) {
       contentType: "application/json",
       body: JSON.stringify({status: "error", message: "synthetic logout failure"}),
     }));
-    observer.expectedHttpFailures += 1;
+    observer.expectedHttpFailures.push("/api/logout");
     await input.fill("退出前的合成敏感材料");
     await page.locator("#templatePath").evaluate(element => {
       element.value = "upload:synthetic-private-template";
@@ -292,14 +333,15 @@ async function runMainBrowserFlow(browser) {
     await context.close();
   }
 
-  const failureDetail = failure || "A dependent step was not reached.";
-  const scenarios = [
-    scenario("desktop-main-flow", desktopDone ? "PASS" : "FAIL", desktopDone ? null : failureDetail, screenshots),
-    scenario("mobile-document-layout", mobileDone ? "PASS" : "FAIL", mobileDone ? null : failureDetail, screenshots),
-    scenario("synthetic-continuation-and-failure-retry", continuationDone ? "PASS" : "FAIL", continuationDone ? null : failureDetail, screenshots),
-    scenario("identity-and-console-health", observer.unexpectedConsoleErrors.length ? "FAIL" : "PASS", observer.unexpectedConsoleErrors.length ? "Console errors were observed." : null, screenshots),
-  ];
-  return scenarios;
+  return buildMainFlowScenarios({
+    desktopDone,
+    mobileDone,
+    continuationDone,
+    failure,
+    unexpectedConsoleErrors: observer.unexpectedConsoleErrors,
+    screenshotFailures: observer.screenshotFailures,
+    screenshots,
+  });
 }
 
 async function runAccountAndCaseRaces(browser) {
@@ -307,12 +349,14 @@ async function runAccountAndCaseRaces(browser) {
   await protectLoopback(context);
   const page = await context.newPage();
   const observer = installObservers(page);
-  const screenshots = [];
+    const screenshots = [];
   let failure = null;
   try {
     const post = async (url, data) => {
-      const response = await context.request.post(base + url, {data});
-      assert.equal(response.ok(), true, `${url} status ${response.status()}`);
+      const response = await context.request.post(base + url, {data, maxRedirects: 0});
+      const status = response.status();
+      assert.equal(status >= 300 && status < 400, false, `${url} unexpectedly redirected (${status})`);
+      assert.equal(response.ok(), true, `${url} status ${status}`);
       return response.json();
     };
     const login = async (user, password) => {
@@ -401,7 +445,8 @@ async function runAccountAndCaseRaces(browser) {
     mergeObserver(observer);
     await context.close();
   }
-  return [scenario("account-and-case-races", failure ? "FAIL" : "PASS", failure, screenshots)];
+  const raceFailure = failure || (observer.screenshotFailures.length ? "Screenshot evidence could not be captured." : null);
+  return [scenario("account-and-case-races", raceFailure ? "FAIL" : "PASS", raceFailure, screenshots)];
 }
 
 async function main() {
@@ -432,12 +477,16 @@ async function main() {
   result.status = hasError ? "ERROR" : hasFailure || result.console_errors.length ? "FAIL" : "PASS";
 }
 
-main()
-  .catch(error => {
-    result.status = "ERROR";
-    result.scenarios.push(scenario("browser-launch-and-report", "ERROR", safeMessage(error)));
-  })
-  .finally(() => {
-    writeResult();
-    process.exitCode = result.status === "PASS" ? 0 : 1;
-  });
+if (require.main === module) {
+  main()
+    .catch(error => {
+      result.status = "ERROR";
+      result.scenarios.push(scenario("browser-launch-and-report", "ERROR", safeMessage(error)));
+    })
+    .finally(() => {
+      writeResult();
+      process.exitCode = result.status === "PASS" ? 0 : 1;
+    });
+}
+
+module.exports = {buildMainFlowScenarios};

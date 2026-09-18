@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -43,13 +44,22 @@ VIEWPORTS = [
     {"width": 390, "height": 844},
 ]
 
+EXPECTED_SCENARIOS = (
+    "desktop-main-flow",
+    "mobile-document-layout",
+    "synthetic-continuation-and-failure-retry",
+    "identity-and-console-health",
+    "account-and-case-races",
+)
+
 LIMITATIONS = [
     "Model execution and continuation transport use deterministic synthetic providers.",
     "Physical operating-system IME composition is not exercised; browser composition events are.",
     "Real-model, Word desktop-visual, and target-host/deployment behavior remain unverified.",
 ]
 
-_ABSOLUTE_PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|/(?:Users|private|tmp|var|home|mnt)/)[^\s\"']+")
+_ABSOLUTE_PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\)[^\s\"']+")
+_UNIX_ABSOLUTE_PATH_RE = re.compile(r"(?<![A-Za-z0-9_])/(?:[^/\s\"']+/)+[^/\s\"']*")
 _SENSITIVE_KEY_RE = re.compile(
     r"(?:password|passwd|token|authorization|cookie|request[_-]?body|raw[_-]?body|secret|api[_-]?key)",
     re.IGNORECASE,
@@ -115,6 +125,87 @@ def source_commit() -> str:
     return commit
 
 
+def _terminate_process_tree(process: subprocess.Popen) -> None:
+    """Terminate only the process tree rooted at a process we launched."""
+
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        # /PID is the exact child we started; /T never scans unrelated
+        # browser processes and /F bounds cleanup after a timeout.
+        subprocess.run(
+            ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    else:
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+        except (OSError, ProcessLookupError):
+            pass
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            except (OSError, ProcessLookupError):
+                pass
+    try:
+        process.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        # A known PID is still the only target.  This fallback is bounded and
+        # does not enumerate or kill any other user process.
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(process.pid), "/T", "/F"],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+            )
+        else:
+            try:
+                os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+            except (OSError, ProcessLookupError):
+                pass
+        process.wait(timeout=5)
+
+
+def run_process_with_timeout(
+    command: Sequence[str],
+    *,
+    cwd: Optional[str] = None,
+    env: Optional[Mapping[str, str]] = None,
+    timeout: float = 300,
+) -> subprocess.CompletedProcess:
+    """Run a child in its own group and reap its entire tree on timeout."""
+
+    kwargs: Dict[str, Any] = {
+        "cwd": cwd,
+        "env": env,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "text": True,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    else:
+        kwargs["start_new_session"] = True
+    process = subprocess.Popen(list(command), **kwargs)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _terminate_process_tree(process)
+        # Drain pipes after the tree has been reaped.  Preserve the standard
+        # TimeoutExpired contract for the caller.
+        process.communicate(timeout=5)
+        raise
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
 def _safe_text(value: Any, *, fixture_root: Optional[Path] = None) -> str:
     """Render diagnostics without paths, credentials, request bodies, or tokens."""
 
@@ -124,6 +215,7 @@ def _safe_text(value: Any, *, fixture_root: Optional[Path] = None) -> str:
         for candidate in candidates:
             text = text.replace(candidate, "<fixture>")
     text = _ABSOLUTE_PATH_RE.sub("<path>", text)
+    text = _UNIX_ABSOLUTE_PATH_RE.sub("<path>", text)
     text = re.sub(
         r"(?i)(?:password|passwd|token|authorization|cookie|secret|api[_-]?key)\s*[=:]\s*[^\s,;]+",
         "<redacted>",
@@ -137,6 +229,11 @@ def _safe_value(value: Any, *, fixture_root: Optional[Path] = None, key: str = "
 
     if _SENSITIVE_KEY_RE.search(key):
         return None
+    if key == "endpoint" and isinstance(value, str) and value.startswith("/api/"):
+        # API paths are already allowlisted by _normalise_browser_result and
+        # are the one path-shaped diagnostic intentionally retained in the
+        # report summary.
+        return value
     if isinstance(value, Mapping):
         rendered: Dict[str, Any] = {}
         for raw_key, raw_value in value.items():
@@ -166,6 +263,23 @@ def _normalise_screenshots(value: Any) -> list[str]:
 
 
 def _normalise_browser_result(value: Mapping[str, Any], fixture_root: Optional[Path]) -> Dict[str, Any]:
+    required_fields = {
+        "status",
+        "browser",
+        "viewports",
+        "scenarios",
+        "console_errors",
+        "api_status_summary",
+        "screenshots",
+        "edited_docx",
+        "provider_error_events",
+        "screenshot_failures",
+    }
+    missing_fields = sorted(required_fields - set(value))
+    if missing_fields:
+        raise AcceptanceRunnerError(
+            "Browser report is missing required evidence: " + ", ".join(missing_fields)
+        )
     status = str(value.get("status") or "").upper()
     if status not in {"PASS", "FAIL", "ERROR"}:
         raise AcceptanceRunnerError("Browser report has no valid status.")
@@ -173,6 +287,11 @@ def _normalise_browser_result(value: Mapping[str, Any], fixture_root: Optional[P
     scenarios = value.get("scenarios")
     if not isinstance(scenarios, list) or not scenarios:
         raise AcceptanceRunnerError("Browser report is missing scenarios.")
+    if len(scenarios) != len(EXPECTED_SCENARIOS):
+        raise AcceptanceRunnerError("Browser report must contain exactly five scenarios.")
+    scenario_names = [str(item.get("name") or "") for item in scenarios if isinstance(item, Mapping)]
+    if len(scenario_names) != len(EXPECTED_SCENARIOS) or set(scenario_names) != set(EXPECTED_SCENARIOS):
+        raise AcceptanceRunnerError("Browser report scenario names are incomplete or duplicated.")
     normalised_scenarios = []
     for item in scenarios:
         if not isinstance(item, Mapping):
@@ -197,37 +316,74 @@ def _normalise_browser_result(value: Mapping[str, Any], fixture_root: Optional[P
             }
         )
 
-    browser = value.get("browser") if isinstance(value.get("browser"), Mapping) else {}
-    version = _safe_text(browser.get("version") or "unknown", fixture_root=fixture_root)
-    name = _safe_text(browser.get("name") or "unknown", fixture_root=fixture_root)
-    viewports = value.get("viewports") if isinstance(value.get("viewports"), list) else []
+    browser = value.get("browser")
+    if not isinstance(browser, Mapping):
+        raise AcceptanceRunnerError("Browser report browser metadata is malformed.")
+    if not isinstance(browser.get("name"), str) or not browser["name"].strip():
+        raise AcceptanceRunnerError("Browser report is missing the browser name.")
+    if not isinstance(browser.get("version"), str) or not browser["version"].strip() or browser["version"] == "unknown":
+        raise AcceptanceRunnerError("Browser report is missing the browser version.")
+    version = _safe_text(browser["version"], fixture_root=fixture_root)
+    name = _safe_text(browser["name"], fixture_root=fixture_root)
+    viewports = value.get("viewports")
+    if not isinstance(viewports, list):
+        raise AcceptanceRunnerError("Browser report viewports are missing.")
     clean_viewports = []
     for item in viewports:
         if isinstance(item, Mapping) and isinstance(item.get("width"), int) and isinstance(item.get("height"), int):
             clean_viewports.append({"width": item["width"], "height": item["height"]})
+    if clean_viewports != VIEWPORTS:
+        raise AcceptanceRunnerError("Browser report viewports are incomplete or unexpected.")
 
     api_status_summary = []
     raw_api = value.get("api_status_summary")
-    if isinstance(raw_api, list):
-        for item in raw_api:
-            if not isinstance(item, Mapping):
-                continue
-            endpoint = str(item.get("endpoint") or "")
-            if not endpoint.startswith("/api/") or "?" in endpoint or "#" in endpoint:
-                continue
-            status_code = item.get("status")
-            if not isinstance(status_code, int):
-                continue
-            row = {"endpoint": endpoint, "status": status_code}
-            if isinstance(item.get("count"), int):
-                row["count"] = item["count"]
-            if isinstance(item.get("method"), str):
-                row["method"] = item["method"]
-            api_status_summary.append(row)
+    if not isinstance(raw_api, list) or not raw_api:
+        raise AcceptanceRunnerError("Browser report API status summary is missing.")
+    for item in raw_api:
+        if not isinstance(item, Mapping):
+            raise AcceptanceRunnerError("Browser report API status summary is malformed.")
+        if set(item) - {"endpoint", "method", "status", "count"}:
+            raise AcceptanceRunnerError("Browser report API summary contains raw or unknown fields.")
+        endpoint = str(item.get("endpoint") or "")
+        if not endpoint.startswith("/api/") or "?" in endpoint or "#" in endpoint:
+            raise AcceptanceRunnerError("Browser report API endpoint is not sanitized.")
+        status_code = item.get("status")
+        if not isinstance(status_code, int) or not 100 <= status_code <= 599:
+            raise AcceptanceRunnerError("Browser report API status is malformed.")
+        if not isinstance(item.get("method"), str) or not item["method"].strip():
+            raise AcceptanceRunnerError("Browser report API method is missing.")
+        if not isinstance(item.get("count"), int) or item["count"] < 1:
+            raise AcceptanceRunnerError("Browser report API count is malformed.")
+        api_status_summary.append(
+            {
+                "endpoint": endpoint,
+                "status": status_code,
+                "count": item["count"],
+                "method": item["method"],
+            }
+        )
 
-    console_errors = []
-    if isinstance(value.get("console_errors"), list):
-        console_errors = [_safe_text(item, fixture_root=fixture_root) for item in value["console_errors"] if item]
+    if not isinstance(value.get("console_errors"), list):
+        raise AcceptanceRunnerError("Browser report console errors field is missing.")
+    console_errors = [_safe_text(item, fixture_root=fixture_root) for item in value["console_errors"] if item]
+
+    screenshots = _normalise_screenshots(value.get("screenshots"))
+    if not screenshots:
+        raise AcceptanceRunnerError("Browser report contains no screenshot evidence.")
+    if not isinstance(value.get("edited_docx"), str) or not value["edited_docx"].strip():
+        raise AcceptanceRunnerError("Browser report is missing the edited DOCX evidence.")
+    edited_docx = Path(value["edited_docx"])
+    if edited_docx.name != value["edited_docx"] or edited_docx.suffix.lower() != ".docx":
+        raise AcceptanceRunnerError("Browser report edited DOCX filename is not sanitized.")
+    if not isinstance(value.get("provider_error_events"), list):
+        raise AcceptanceRunnerError("Browser report provider error events are malformed.")
+    if not isinstance(value.get("screenshot_failures"), list):
+        raise AcceptanceRunnerError("Browser report screenshot failures field is malformed.")
+    screenshot_failures = [
+        _safe_text(item, fixture_root=fixture_root)
+        for item in value["screenshot_failures"]
+        if item
+    ]
 
     return {
         "status": status,
@@ -236,12 +392,8 @@ def _normalise_browser_result(value: Mapping[str, Any], fixture_root: Optional[P
         "scenarios": normalised_scenarios,
         "console_errors": console_errors,
         "api_status_summary": api_status_summary,
-        "screenshots": _normalise_screenshots(value.get("screenshots")),
-        "edited_docx": (
-            Path(str(value["edited_docx"])).name
-            if value.get("edited_docx") and Path(str(value["edited_docx"])).name == str(value["edited_docx"])
-            else None
-        ),
+        "screenshots": screenshots,
+        "edited_docx": edited_docx.name,
         "provider_error_events": [
             _safe_text(item, fixture_root=fixture_root)
             for item in value.get("provider_error_events", [])
@@ -249,6 +401,7 @@ def _normalise_browser_result(value: Mapping[str, Any], fixture_root: Optional[P
         ]
         if isinstance(value.get("provider_error_events"), list)
         else [],
+        "screenshot_failures": screenshot_failures,
     }
 
 
@@ -287,6 +440,7 @@ def build_report(
         screenshots: list[str] = []
         edited_docx = None
         provider_error_events: list[str] = []
+        screenshot_failures: list[str] = []
     else:
         status = normalised["status"]
         scenarios = normalised["scenarios"]
@@ -297,12 +451,15 @@ def build_report(
         screenshots = normalised["screenshots"]
         edited_docx = normalised["edited_docx"]
         provider_error_events = normalised["provider_error_events"]
+        screenshot_failures = normalised["screenshot_failures"]
 
         if process_returncode != 0:
             status = "ERROR" if status == "PASS" else status
         if status == "PASS" and any(item["status"] != "PASS" for item in scenarios):
             status = "FAIL"
         if status == "PASS" and console_errors:
+            status = "FAIL"
+        if status == "PASS" and screenshot_failures:
             status = "FAIL"
         if status == "PASS" and process_returncode not in (0, None):
             status = "ERROR"
@@ -321,6 +478,7 @@ def build_report(
         "api_status_summary": api_status_summary,
         "screenshots": screenshots,
         "edited_docx": edited_docx,
+        "screenshot_failures": screenshot_failures,
         "synthetic_model_only": True,
         "synthetic_components": ["run_agent_once", "run_continuation"],
         "provider_error_events": provider_error_events,
@@ -358,6 +516,10 @@ def synthetic_fixture() -> Iterator[Tuple[types.ModuleType, Path]]:
         source = source_path.read_text(encoding="utf-8")
         try:
             exec(compile(source, str(source_path), "exec"), module.__dict__)
+
+            initial_store = module.STORE
+            module._INITIAL_STORE_DB_PATH = str(Path(initial_store.db_path))
+            module._INITIAL_STORE_UPLOAD_ROOT = str(Path(initial_store.upload_root))
 
             data_root = temp_root / "workbench-data"
             module.DATA_ROOT = data_root
@@ -454,6 +616,8 @@ def running_server(module: types.ModuleType) -> Iterator[str]:
         server.server_close()
         thread.join(timeout=5)
         module.WorkbenchHandler.log_message = old_log_message
+        if thread.is_alive():
+            raise AcceptanceRunnerError("Fixture server thread did not exit after shutdown.")
 
 
 def _validate_tool_paths(args: argparse.Namespace) -> None:
@@ -530,7 +694,7 @@ def run_acceptance(args: argparse.Namespace) -> Tuple[int, Path, Dict[str, Any]]
                             "WEB_BROWSER_ACCEPTANCE_OUTPUT_DIR": str(run_dir),
                         }
                     )
-                    completed = subprocess.run(
+                    completed = run_process_with_timeout(
                         [
                             str(Path(args.node).expanduser().resolve()),
                             str(JS_RUNNER),
@@ -539,8 +703,6 @@ def run_acceptance(args: argparse.Namespace) -> Tuple[int, Path, Dict[str, Any]]
                         ],
                         cwd=str(ROOT),
                         env=node_env,
-                        capture_output=True,
-                        text=True,
                         timeout=300,
                     )
                     process_returncode = completed.returncode
