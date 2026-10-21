@@ -23,10 +23,13 @@
 从 `.env.example` 复制创建本地 `.env`，至少配置 `DEEPSEEK_API_KEY`；不要提交 `.env`。
 
 ```powershell
+python -m pip install -r requirements.txt
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-web-workbench.ps1
 ```
 
 默认地址：`http://127.0.0.1:8765`
+
+图片笔记：登录并选择个案后，在材料输入区选择“导入笔记图片”（单张 JPG/PNG/WebP，最大 4 MiB）。对照压缩图片修订转写，再“确认并保存”；系统保存压缩图片和确认文字，并追加到原有输入，不自动开始分析。已保存内容可从关联文件重新打开。OCR 使用服务端配置的 DeepSeek，图片处理依赖 Pillow；更改代码或依赖后需重启本地服务。此入口暂不支持 Word/PDF 或批量图片。
 
 ## iOS（保留并暂停）
 

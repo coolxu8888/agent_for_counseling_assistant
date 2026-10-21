@@ -52,6 +52,14 @@ const state = {
   demoLoadController: null,
   governanceLoadSequence: 0,
   governanceLoadController: null,
+  ocrRequestSequence: 0,
+  ocrRequestController: null,
+  ocrDraft: null,
+  ocrOpenedText: "",
+  ocrOpenedAppended: false,
+  ocrComposerCaseId: "",
+  ocrComposerDrafts: new Map(),
+  deletedCaseIds: new Set(),
 };
 
 const FALLBACK_DEMO_CATALOG = {
@@ -548,6 +556,10 @@ const SAFE_ERROR_MESSAGES = Object.freeze({
   revision_conflict: "文档已被更新，请加载最新内容后重试。",
   backup_invalid: "工作台备份无效，请选择有效的 .zip 文件。",
   confirmation_required: "确认信息不匹配，操作未执行。",
+  receipt_invalid: "图片预览已失效，请重新导入并识别。",
+  ocr_busy: "当前识别尚未结束，请稍候。",
+  ocr_capacity: "识别服务繁忙，请稍后重试。",
+  material_not_found: "这份图片材料不存在或无法访问。",
 });
 
 function safeErrorMessage(error, fallback = "操作没有完成，请稍后重试。") {
@@ -1344,8 +1356,80 @@ function invalidateGovernanceLoad() {
   invalidateTrackedLoad("governanceLoadSequence", "governanceLoadController");
 }
 
+function invalidateOcrRequest() {
+  invalidateTrackedLoad("ocrRequestSequence", "ocrRequestController");
+}
+
+function setOcrStatus(message = "", kind = "idle") {
+  const status = $("ocrStatus");
+  if (!status) return;
+  status.textContent = message;
+  status.dataset.state = kind;
+}
+
+function clearOcrDraft({ clearStatus = true } = {}) {
+  invalidateOcrRequest();
+  state.ocrDraft = null;
+  state.ocrOpenedText = "";
+  state.ocrOpenedAppended = false;
+  const file = $("ocrImageInput");
+  if (file) file.value = "";
+  const stop = $("ocrStopButton");
+  if (stop) stop.hidden = true;
+  const panel = $("ocrReviewPanel");
+  if (panel) panel.hidden = true;
+  const image = $("ocrPreviewImage");
+  if (image) image.src = "";
+  const link = $("ocrOpenImageLink");
+  if (link) {
+    link.href = "";
+    link.classList.remove("zoomed");
+  }
+  const zoom = $("ocrZoomButton");
+  if (zoom) {
+    zoom.textContent = "放大图片";
+    zoom.setAttribute("aria-pressed", "false");
+  }
+  const transcript = $("ocrTranscript");
+  if (transcript) {
+    transcript.value = "";
+    transcript.readOnly = false;
+  }
+  const confirm = $("ocrConfirmButton");
+  if (confirm) {
+    confirm.hidden = false;
+    confirm.disabled = false;
+  }
+  const append = $("ocrAppendButton");
+  if (append) {
+    append.hidden = true;
+    append.disabled = false;
+  }
+  const cancel = $("ocrCancelButton");
+  if (cancel) cancel.textContent = "取消";
+  if (clearStatus) setOcrStatus();
+}
+
+function clearOcrComposerDrafts() {
+  state.ocrComposerDrafts.clear();
+  state.ocrComposerCaseId = "";
+}
+
+function switchOcrComposerCase(nextCaseId) {
+  if (!state.ocrComposerCaseId && !state.ocrComposerDrafts.size) return;
+  const input = $("inputText");
+  if (!input) return;
+  if (state.ocrComposerCaseId) state.ocrComposerDrafts.set(state.ocrComposerCaseId, input.value);
+  input.value = state.ocrComposerDrafts.get(String(nextCaseId || "")) || "";
+  state.ocrComposerCaseId = String(nextCaseId || "");
+  if (state.continuationController) state.continuationController.clear();
+}
+
 function beginAccountTransition() {
   state.accountGeneration += 1;
+  clearOcrDraft();
+  clearOcrComposerDrafts();
+  state.deletedCaseIds.clear();
   invalidateRunRequest();
   invalidateSavedRunLoad();
   invalidateDocumentLoad();
@@ -1396,7 +1480,9 @@ function resetCaseActions() {
 }
 
 function resetSelectedCaseContext() {
+  switchOcrComposerCase(selectedCaseId());
   state.caseGeneration += 1;
+  clearOcrDraft();
   invalidateRunRequest();
   invalidateSavedRunLoad();
   invalidateCaseDetailLoad();
@@ -1758,7 +1844,7 @@ function renderCaseUploads(uploads) {
     return;
   }
 
-  summary.innerHTML = `<strong>关联文件</strong><span>这个个案有 ${uploads.length} 个上传文件，可在模板工作流中复用。</span>`;
+  summary.innerHTML = `<strong>关联文件</strong><span>这个个案有 ${uploads.length} 个关联文件。</span>`;
   uploads.forEach((upload) => {
     const item = document.createElement("div");
     item.className = "stack-item";
@@ -1766,21 +1852,30 @@ function renderCaseUploads(uploads) {
     title.textContent = upload.original_name;
     const meta = document.createElement("span");
     const sizeKb = Math.max(1, Math.round((upload.size_bytes || 0) / 1024));
-    meta.textContent = `${formatTimestamp(upload.created_at)} 路 ${sizeKb} KB`;
+    meta.textContent = `${upload.purpose === "ocr_source" ? "图片与转写" : "Word 模板"}｜${formatTimestamp(upload.created_at)}｜${sizeKb} KB`;
     item.append(title, meta);
     const uploadLink = createDownloadLink(upload.download_url, "下载");
     if (uploadLink) {
       item.appendChild(uploadLink);
     }
-    item.appendChild(
-      createActionButton("用作模板", () => {
-        setSelectedTemplate(
-          upload.template_ref || "",
-          upload.original_name,
-          `当前模板已设为 ${upload.original_name}。`,
-        );
-      }),
-    );
+    if (upload.purpose === "ocr_source") {
+      const openButton = createActionButton("查看图片与转写", () => openOcrMaterial(upload.id));
+      openButton.dataset.ocrOpenId = String(upload.id);
+      item.appendChild(openButton);
+      const appendButton = createActionButton("追加到输入区", () => appendSavedOcrMaterial(upload.id));
+      appendButton.dataset.ocrAppendId = String(upload.id);
+      item.appendChild(appendButton);
+    } else {
+      item.appendChild(
+        createActionButton("用作模板", () => {
+          setSelectedTemplate(
+            upload.template_ref || "",
+            upload.original_name,
+            `当前模板已设为 ${upload.original_name}。`,
+          );
+        }),
+      );
+    }
     list.appendChild(item);
   });
 }
@@ -2447,6 +2542,7 @@ function renderCases(cases) {
   const current = select.value;
   select.innerHTML = '<option value="">未选择个案</option>';
   cases.forEach((caseItem) => {
+    if (state.deletedCaseIds.has(String(caseItem.id))) return;
     const option = document.createElement("option");
     option.value = String(caseItem.id);
     option.textContent = caseItem.client_code ? `${caseItem.title} (${caseItem.client_code})` : caseItem.title;
@@ -2654,16 +2750,29 @@ async function deleteCase() {
       action: "delete",
       case_id: caseId,
     });
-    if (!isCurrent()) return;
-    renderCases(payload.cases || []);
-    $("caseSelect").value = "";
-    resetSelectedCaseContext();
+    if (!isAccountContextCurrent(accountContext)) return;
+    const deletedIsSelected = String(selectedCaseId()) === String(caseId);
+    const deletedOwnsComposer = state.ocrComposerCaseId === String(caseId);
+    state.deletedCaseIds.add(String(caseId));
+    state.ocrComposerDrafts.delete(String(caseId));
+    if (deletedIsSelected || deletedOwnsComposer) {
+      state.ocrComposerCaseId = "";
+      $("inputText").value = "";
+      clearOcrDraft();
+    }
+    const select = $("caseSelect");
+    const deletedOption = [...select.options].find((option) => option.value === String(caseId));
+    if (deletedOption) select.removeChild(deletedOption);
+    if (deletedIsSelected) {
+      select.value = "";
+      resetSelectedCaseContext();
+    }
     setWorkspaceNotice(`已删除个案${payload.deleted_case.title}。`, "success");
   } catch (error) {
     if (!isCurrent()) return;
     setWorkspaceNotice(safeErrorMessage(error, "个案删除没有完成，请稍后重试。"), "error");
   } finally {
-    if (isCurrent()) {
+    if (isAccountContextCurrent(accountContext)) {
       updateCaseActions();
     }
   }
@@ -2770,6 +2879,10 @@ async function resetWorkspace() {
       confirm_text: confirmText,
     });
     if (!isCurrent()) return;
+    clearOcrDraft();
+    clearOcrComposerDrafts();
+    state.deletedCaseIds.clear();
+    $("inputText").value = "";
     renderWorkspaceBackupSummary(null);
     renderWorkspaceGovernance({ policy: payload.policy, summary: { counts: {}, storage: { total_bytes: 0 } } });
     await loadCases();
@@ -2806,6 +2919,10 @@ async function restoreWorkspaceBackup() {
       backup_base64: backupBase64,
     });
     if (!isCurrent()) return;
+    clearOcrDraft();
+    clearOcrComposerDrafts();
+    state.deletedCaseIds.clear();
+    $("inputText").value = "";
     renderWorkspaceBackupSummary(null);
     $("workspaceBackupUpload").value = "";
     await loadCases();
@@ -2831,6 +2948,220 @@ function fileToBase64(file) {
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
+}
+
+function ocrContextIsCurrent(context, caseId, sequence) {
+  return sequence === state.ocrRequestSequence
+    && isAccountContextCurrent(context)
+    && context.caseGeneration === state.caseGeneration
+    && String(selectedCaseId()) === String(caseId)
+    && String(state.caseId) === String(caseId);
+}
+
+function showOcrReview({ imageUrl, text, originalBytes = null, compressedBytes = null, readOnly = false }) {
+  const image = $("ocrPreviewImage");
+  const link = $("ocrOpenImageLink");
+  if (!$("ocrZoomButton")) {
+    const zoom = document.createElement("button");
+    zoom.id = "ocrZoomButton";
+    zoom.className = "ghost-button mini-button";
+    zoom.type = "button";
+    zoom.textContent = "放大图片";
+    zoom.setAttribute("aria-pressed", "false");
+    zoom.addEventListener("click", toggleOcrImageZoom);
+    link.insertAdjacentElement("beforebegin", zoom);
+  }
+  image.src = imageUrl;
+  link.href = imageUrl;
+  link.classList.remove("zoomed");
+  const transcript = $("ocrTranscript");
+  transcript.value = text;
+  transcript.readOnly = readOnly;
+  const transcriptLabel = transcript.closest("label")?.querySelector("strong");
+  if (transcriptLabel) transcriptLabel.textContent = readOnly ? "已保存转写（只读）" : "可编辑转写";
+  $("ocrConfirmButton").hidden = readOnly;
+  $("ocrConfirmButton").disabled = false;
+  $("ocrAppendButton").hidden = !readOnly;
+  $("ocrAppendButton").disabled = false;
+  $("ocrCancelButton").textContent = readOnly ? "关闭" : "取消";
+  const size = $("ocrSizeInfo");
+  size.textContent = originalBytes === null
+    ? `已保存图片：${formatBytes(compressedBytes)}`
+    : `原图：${formatBytes(originalBytes)}｜压缩版：${formatBytes(compressedBytes)}`;
+  $("ocrReviewPanel").hidden = false;
+}
+
+function toggleOcrImageZoom() {
+  const link = $("ocrOpenImageLink");
+  const zoomed = link.classList.toggle("zoomed");
+  const button = $("ocrZoomButton");
+  button.textContent = zoomed ? "缩小图片" : "放大图片";
+  button.setAttribute("aria-pressed", zoomed ? "true" : "false");
+}
+
+function appendOcrText(text) {
+  const caseId = String(selectedCaseId());
+  if (!caseId || !state.user || !String(text || "").trim()) return false;
+  const input = $("inputText");
+  if (state.continuationController) state.continuationController.clear();
+  input.value = input.value ? `${input.value}\n\n${text}` : text;
+  state.ocrComposerCaseId = caseId;
+  state.ocrComposerDrafts.set(caseId, input.value);
+  const undo = $("undoContinuationButton");
+  if (undo) undo.hidden = true;
+  return true;
+}
+
+async function previewOcrImage() {
+  const file = $("ocrImageInput").files && $("ocrImageInput").files[0];
+  clearOcrDraft();
+  if (!file) return;
+  const caseId = String(selectedCaseId());
+  if (!state.user || !caseId) {
+    setOcrStatus("请先登录并选择或创建个案，再导入笔记图片。", "error");
+    return;
+  }
+  if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 4 * 1024 * 1024 || file.size <= 0) {
+    setOcrStatus("请选择不超过 4 MiB 的单张 JPG、PNG 或 WebP 图片。", "error");
+    return;
+  }
+  const context = captureAccountContext();
+  const sequence = state.ocrRequestSequence;
+  const isCurrent = () => ocrContextIsCurrent(context, caseId, sequence);
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.ocrRequestController = controller;
+  $("ocrStopButton").hidden = false;
+  setOcrStatus("正在压缩并识别图片，请稍候；可随时取消。", "running");
+  try {
+    const contentBase64 = await fileToBase64(file);
+    if (!isCurrent()) return;
+    const response = await postJson("/api/ocr/preview", {
+      case_id: Number(caseId),
+      filename: file.name,
+      content_base64: contentBase64,
+    }, { signal: controller && controller.signal });
+    if (!isCurrent()) return;
+    const draft = response.draft;
+    if (response.status !== "success" || !draft || draft.content_type !== "image/webp" || !draft.receipt || !draft.image_base64) {
+      throw new Error("Invalid OCR preview response.");
+    }
+    state.ocrDraft = draft;
+    showOcrReview({
+      imageUrl: `data:image/webp;base64,${draft.image_base64}`,
+      text: String(draft.text || ""),
+      originalBytes: draft.original_size_bytes,
+      compressedBytes: draft.size_bytes,
+    });
+    setOcrStatus("识别草稿尚未保存。请对照图片修订，再明确确认。", "success");
+  } catch (error) {
+    if (!isCurrent() || isAbortError(error)) return;
+    state.ocrDraft = null;
+    setOcrStatus(safeErrorMessage(error, "图片识别失败，请检查格式后重试。"), "error");
+  } finally {
+    if (isCurrent()) {
+      state.ocrRequestController = null;
+      $("ocrStopButton").hidden = true;
+    }
+  }
+}
+
+async function confirmOcrDraft() {
+  const draft = state.ocrDraft;
+  const button = $("ocrConfirmButton");
+  if (!draft || button.disabled) return;
+  const transcript = $("ocrTranscript");
+  const text = transcript.value;
+  if (!text.trim() || text.length > 50000) {
+    setOcrStatus("请填写并复核转写内容（最多 50000 字）。", "error");
+    return;
+  }
+  const caseId = String(selectedCaseId());
+  const context = captureAccountContext();
+  invalidateOcrRequest();
+  const sequence = state.ocrRequestSequence;
+  const isCurrent = () => ocrContextIsCurrent(context, caseId, sequence);
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.ocrRequestController = controller;
+  button.disabled = true;
+  transcript.readOnly = true;
+  setOcrStatus("正在保存图片和已修订转写…", "running");
+  try {
+    const response = await postJson("/api/ocr/confirm", {
+      case_id: Number(caseId),
+      receipt: draft.receipt,
+      image_base64: draft.image_base64,
+      text,
+      confirm: true,
+    }, { signal: controller && controller.signal });
+    if (!isCurrent()) return;
+    const upload = response.upload;
+    if (response.status !== "success" || !upload || upload.purpose !== "ocr_source" || String(upload.case_id) !== caseId || typeof upload.confirmed_text !== "string") {
+      throw new Error("Invalid OCR confirmation response.");
+    }
+    appendOcrText(upload.confirmed_text);
+    clearOcrDraft();
+    setOcrStatus("图片与转写已保存，并已加入输入区；生成结果仍需手动点击。", "success");
+    await loadCaseDetail(caseId);
+  } catch (error) {
+    if (!isCurrent() || isAbortError(error)) return;
+    transcript.readOnly = false;
+    if (error.code === "receipt_invalid") {
+      state.ocrDraft = null;
+      button.disabled = true;
+      setOcrStatus("图片预览已失效，请重新导入并识别。", "error");
+    } else {
+      setOcrStatus(safeErrorMessage(error, "保存失败；图片和修订内容仍在，可重试。"), "error");
+      button.disabled = false;
+    }
+  } finally {
+    if (isCurrent()) state.ocrRequestController = null;
+  }
+}
+
+async function openOcrMaterial(uploadId) {
+  clearOcrDraft();
+  const caseId = String(selectedCaseId());
+  if (!state.user || !caseId) {
+    setOcrStatus("请先选择个案。", "error");
+    return null;
+  }
+  const context = captureAccountContext();
+  const sequence = state.ocrRequestSequence;
+  const isCurrent = () => ocrContextIsCurrent(context, caseId, sequence);
+  const controller = typeof AbortController === "function" ? new AbortController() : null;
+  state.ocrRequestController = controller;
+  setOcrStatus("正在打开已保存的图片与转写…", "running");
+  try {
+    const response = await getJson(`/api/ocr/materials/${encodeURIComponent(uploadId)}`, { signal: controller && controller.signal });
+    if (!isCurrent()) return null;
+    const upload = response.upload;
+    if (response.status !== "success" || !upload || upload.purpose !== "ocr_source" || String(upload.case_id) !== caseId || !String(upload.download_url || "").startsWith("/") || String(upload.download_url).startsWith("//")) {
+      throw new Error("Invalid OCR material response.");
+    }
+    state.ocrOpenedText = String(upload.confirmed_text || "");
+    state.ocrOpenedAppended = false;
+    showOcrReview({ imageUrl: upload.download_url, text: state.ocrOpenedText, compressedBytes: upload.size_bytes, readOnly: true });
+    setOcrStatus("已保存材料只读展示；追加到输入区不会自动生成结果。", "success");
+    return upload;
+  } catch (error) {
+    if (isCurrent() && !isAbortError(error)) setOcrStatus(safeErrorMessage(error, "无法打开这份图片材料。"), "error");
+    return null;
+  } finally {
+    if (isCurrent()) state.ocrRequestController = null;
+  }
+}
+
+function appendOpenedOcrMaterial() {
+  if (!state.ocrOpenedText || state.ocrOpenedAppended) return;
+  if (appendOcrText(state.ocrOpenedText)) {
+    state.ocrOpenedAppended = true;
+    $("ocrAppendButton").disabled = true;
+    setOcrStatus("已加入输入区；生成结果仍需手动点击。", "success");
+  }
+}
+
+async function appendSavedOcrMaterial(uploadId) {
+  if (await openOcrMaterial(uploadId)) appendOpenedOcrMaterial();
 }
 
 async function uploadTemplate() {
@@ -3056,6 +3387,14 @@ $("pruneWorkspaceButton").addEventListener("click", pruneWorkspaceRetention);
 $("resetWorkspaceButton").addEventListener("click", resetWorkspace);
 $("changePasswordButton").addEventListener("click", changeWorkspacePassword);
 $("caseSelect").addEventListener("change", changeSelectedCase);
+$("ocrImageInput").addEventListener("change", previewOcrImage);
+$("ocrStopButton").addEventListener("click", () => {
+  clearOcrDraft();
+  setOcrStatus("已取消识别；未保存图片或转写。", "idle");
+});
+$("ocrConfirmButton").addEventListener("click", confirmOcrDraft);
+$("ocrCancelButton").addEventListener("click", () => clearOcrDraft());
+$("ocrAppendButton").addEventListener("click", appendOpenedOcrMaterial);
 $("templatePath").addEventListener("input", syncTemplateSelectionFromInput);
 $("templateUpload").addEventListener("change", uploadTemplate);
 $("inspectTemplateButton").addEventListener("click", inspectTemplate);

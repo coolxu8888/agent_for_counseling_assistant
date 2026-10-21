@@ -1177,3 +1177,337 @@ assert.equal(getElement("messageList").children.some((item) => /拒绝登出账�
 assert.equal(getElement("loginMessage").textContent, "退出登录请求未完成，本地工作台已清理。", "rejected logout must show a stable safe message");
 assert.doesNotMatch(getElement("loginMessage").textContent, /C:\\private|logout-trace/, "rejected logout must not expose request diagnostics");
 console.log("continuation interaction contract: PASS");
+
+// OCR changes that should break these checks: skip explicit confirmation,
+// append the model draft, lose user edits, or allow a stale case to own text.
+vm.runInContext('state.user = {id: 41, username: "ocr-a"}; state.caseId = "41";', context);
+getElement("caseSelect").value = "41";
+getElement("inputText").value = "现有材料";
+getElement("ocrImageInput").files = [{name: "notes.png", type: "image/png", size: 12}];
+const ocrCalls = [];
+context.__ocrRead = async () => "original-base64";
+vm.runInContext('fileToBase64 = __ocrRead', context);
+context.fetch = async (url, options = {}) => {
+  const body = options.body ? JSON.parse(options.body) : {};
+  ocrCalls.push({url, body});
+  if (url === "/api/ocr/preview") return jsonResponse({status: "success", draft: {receipt: "signed-r1", text: "机器初稿", image_base64: "webp-base64", content_type: "image/webp", filename: "notes.webp", size_bytes: 8, original_size_bytes: 12, width: 100, height: 80, expires_at: "2099-01-01T00:00:00Z"}});
+  if (url === "/api/ocr/confirm") return jsonResponse({status: "success", upload: {id: 71, case_id: 41, purpose: "ocr_source", original_name: "notes.webp", confirmed_text: "人工修订稿", image_sha256: "abc", download_url: "/api/uploads/71/download", size_bytes: 8}});
+  if (url === "/api/cases") return jsonResponse({case: {id: 41, title: "OCR 个案", notes: ""}, uploads: [{id: 71, purpose: "ocr_source", original_name: "notes.webp", download_url: "/api/uploads/71/download", size_bytes: 8}], recent_runs: [], run_artifacts: []});
+  if (url === "/api/ocr/materials/71") return jsonResponse({status: "success", upload: {id: 71, case_id: 41, purpose: "ocr_source", original_name: "notes.webp", confirmed_text: "人工修订稿", image_sha256: "abc", download_url: "/api/uploads/71/download", size_bytes: 8}});
+  throw new Error(`Unexpected OCR route ${url}`);
+};
+await vm.runInContext('previewOcrImage()', context);
+assert.equal(getElement("ocrTranscript").value, "机器初稿", "the actual preview must put model text in the editable transcript");
+assert.equal(getElement("ocrPreviewImage").src, "data:image/webp;base64,webp-base64", "the review image must be the backend-sanitized WebP");
+vm.runInContext('toggleOcrImageZoom()', context);
+assert.equal(getElement("ocrOpenImageLink").classList.contains("zoomed"), true, "preview image must have a usable in-place zoom affordance");
+vm.runInContext('toggleOcrImageZoom()', context);
+assert.equal(getElement("ocrOpenImageLink").classList.contains("zoomed"), false, "zoom should be reversible without altering image bytes");
+assert.equal(getElement("inputText").value, "现有材料", "preview must not append unconfirmed text");
+assert.equal(ocrCalls.find(call => call.url === "/api/ocr/preview").body.case_id, 41, "preview sends numeric case_id required by the backend");
+getElement("ocrTranscript").value = "人工修订稿";
+await vm.runInContext('confirmOcrDraft()', context);
+assert.equal(getElement("inputText").value, "现有材料\n\n人工修订稿", "confirmation appends the final saved text without replacing prior input");
+assert.deepEqual(ocrCalls.filter(call => call.url === "/api/ocr/confirm").map(call => call.body), [{case_id: 41, receipt: "signed-r1", image_base64: "webp-base64", text: "人工修订稿", confirm: true}], "confirm must send numeric case ID, exact compressed bytes and edited text");
+assert.equal(ocrCalls.some(call => call.url === "/api/run" || call.url === "/api/continue"), false, "OCR append must not trigger generation or continuation");
+await vm.runInContext('confirmOcrDraft()', context);
+assert.equal(ocrCalls.filter(call => call.url === "/api/ocr/confirm").length, 1, "repeat confirmation must not submit or append twice");
+assert.equal(getElement("caseUploadsList").children[0].children.some(child => child.textContent === "用作模板"), false, "an OCR material must not be offered as a Word template");
+await vm.runInContext('openOcrMaterial(71)', context);
+assert.equal(getElement("ocrTranscript").value, "人工修订稿", "reopening an OCR material must show exact saved text");
+assert.equal(getElement("ocrTranscript").readOnly, true, "reopened text must be read-only");
+assert.equal(getElement("ocrPreviewImage").src, "/api/uploads/71/download", "reopened image must use authenticated saved download");
+getElement("inputText").value += "，继续手工编辑";
+getElement("caseSelect").value = "42";
+vm.runInContext('resetSelectedCaseContext()', context);
+assert.equal(getElement("inputText").value, "", "OCR-owned composer text must not carry to another case");
+getElement("caseSelect").value = "41";
+vm.runInContext('resetSelectedCaseContext()', context);
+assert.equal(getElement("inputText").value, "现有材料\n\n人工修订稿，继续手工编辑", "returning to the same case restores subsequent user edits");
+getElement("caseSelect").value = "";
+vm.runInContext('resetSelectedCaseContext()', context);
+getElement("caseSelect").value = "42";
+vm.runInContext('resetSelectedCaseContext()', context);
+getElement("inputText").value = "B 个案手写材料";
+getElement("caseSelect").value = "41";
+vm.runInContext('resetSelectedCaseContext()', context);
+assert.equal(getElement("inputText").value, "现有材料\n\n人工修订稿，继续手工编辑", "an empty selection between cases must not allow the next case's text to replace OCR-owned text");
+getElement("ocrImageInput").files = [{name: "notes.png", type: "image/png", size: 12}];
+const pendingOcrPreview = deferredResponse();
+context.fetch = async (url) => url === "/api/ocr/preview" ? pendingOcrPreview.promise : jsonResponse({});
+getElement("ocrStopButton").hidden = true;
+const pendingPreviewWork = vm.runInContext('previewOcrImage()', context);
+await Promise.resolve();
+assert.equal(getElement("ocrStopButton").hidden, false, "a preview in progress must expose a reachable cancellation control");
+vm.runInContext('clearOcrDraft()', context);
+pendingOcrPreview.resolve(jsonResponse({status: "success", draft: {receipt: "stale", text: "旧草稿", image_base64: "old", content_type: "image/webp"}}));
+await pendingPreviewWork;
+assert.equal(getElement("ocrReviewPanel").hidden, true, "a cancelled late preview cannot recreate the review panel");
+assert.equal(getElement("ocrTranscript").value, "", "a cancelled late preview cannot restore old text");
+console.log("OCR preview, save, reopen, and case ownership: PASS");
+
+// Failure and race cases: a failed transport never saves draft material, and
+// a late response never crosses an account or case boundary.
+getElement("ocrImageInput").files = [{name: "notes.png", type: "image/png", size: 12}];
+context.fetch = async (url) => {
+  if (url === "/api/ocr/preview") return jsonResponse({status: "error", code: "ocr_unavailable", message: "provider private trace"}, 502);
+  throw new Error(`Unexpected route ${url}`);
+};
+await vm.runInContext('previewOcrImage()', context);
+assert.equal(getElement("ocrReviewPanel").hidden, true, "an upstream OCR failure must not open a savable draft");
+assert.equal(vm.runInContext('state.ocrDraft', context), null, "failed preview leaves no receipt");
+assert.doesNotMatch(getElement("ocrStatus").textContent, /provider private trace/, "provider details must not reach the UI");
+
+context.fetch = async (url) => {
+  if (url === "/api/ocr/preview") return jsonResponse({status: "success", draft: {receipt: "retry-r", text: "机器草稿", image_base64: "webp-retry", content_type: "image/webp", filename: "notes.webp", size_bytes: 8, original_size_bytes: 12, width: 100, height: 80, expires_at: "2099-01-01T00:00:00Z"}});
+  if (url === "/api/ocr/confirm") return jsonResponse({status: "error", code: "save_failed", message: "private path"}, 502);
+  throw new Error(`Unexpected route ${url}`);
+};
+await vm.runInContext('previewOcrImage()', context);
+getElement("ocrTranscript").value = "仍需保存的人工修订";
+await vm.runInContext('confirmOcrDraft()', context);
+assert.equal(getElement("ocrReviewPanel").hidden, false, "save failure retains the comparison panel");
+assert.equal(getElement("ocrTranscript").value, "仍需保存的人工修订", "save failure retains edits for a same-receipt retry");
+assert.equal(vm.runInContext('state.ocrDraft.receipt', context), "retry-r", "save failure retains the exact original receipt");
+assert.equal(getElement("ocrConfirmButton").disabled, false, "save failure permits explicit retry");
+vm.runInContext('clearOcrDraft()', context);
+assert.equal(vm.runInContext('state.ocrDraft', context), null, "cancel destroys the unsaved receipt");
+assert.equal(getElement("ocrPreviewImage").src, "", "cancel releases the preview image");
+assert.equal(getElement("ocrTranscript").value, "", "cancel clears the unsaved transcript");
+
+let staleFileNetworkCalls = 0;
+const staleFileRead = deferredResponse();
+context.__ocrRead = () => staleFileRead.promise;
+vm.runInContext('fileToBase64 = __ocrRead;', context);
+context.fetch = async () => { staleFileNetworkCalls += 1; return jsonResponse({}); };
+getElement("ocrImageInput").files = [{name: "old.png", type: "image/png", size: 12}];
+const staleFileWork = vm.runInContext('previewOcrImage()', context);
+vm.runInContext('clearLogoutLocalState(); state.user = {id: 99, username: "new-account"};', context);
+staleFileRead.resolve("old-account-image");
+await staleFileWork;
+assert.equal(staleFileNetworkCalls, 0, "an old account file read cannot begin OCR after account transition");
+assert.equal(getElement("ocrReviewPanel").hidden, true, "account transition removes private OCR preview");
+assert.equal(vm.runInContext('state.ocrComposerDrafts.size', context), 0, "account transition clears per-case OCR composer drafts");
+
+vm.runInContext('state.caseId = "41";', context);
+getElement("caseSelect").value = "41";
+const staleDetail = deferredResponse();
+context.fetch = async (url) => url === "/api/ocr/materials/71" ? staleDetail.promise : jsonResponse({});
+const staleDetailWork = vm.runInContext('openOcrMaterial(71)', context);
+getElement("caseSelect").value = "42";
+vm.runInContext('resetSelectedCaseContext()', context);
+staleDetail.resolve(jsonResponse({status: "success", upload: {id: 71, case_id: 41, purpose: "ocr_source", confirmed_text: "旧个案私密转写", download_url: "/api/uploads/71/download", size_bytes: 8}}));
+await staleDetailWork;
+assert.equal(getElement("ocrReviewPanel").hidden, true, "late detail cannot reopen under another case");
+assert.equal(getElement("ocrTranscript").value, "", "late detail cannot leak old-case text");
+console.log("OCR failures, cancellation, and stale contexts: PASS");
+
+// Deletion succeeded on the server while the user changed cases: the old
+// case's in-memory OCR draft and option must still disappear in this account.
+context.window.confirm = () => true;
+vm.runInContext('state.user = {id: 99, username: "new-account"}; renderCases([{id: 41, title: "A"}, {id: 42, title: "B"}]); state.caseId = "41"; state.ocrComposerDrafts.set("41", "A 已保存的OCR文字"); state.ocrComposerCaseId = "41";', context);
+getElement("caseSelect").value = "41";
+getElement("inputText").value = "A 已保存的OCR文字";
+const lateDelete = deferredResponse();
+const listPredatingDelete = deferredResponse();
+context.fetch = async (url, options = {}) => {
+  const request = options.body ? JSON.parse(options.body) : {};
+  if (url === "/api/cases" && request.action === "delete") return lateDelete.promise;
+  if (url === "/api/cases" && !request.action) return listPredatingDelete.promise;
+  if (url === "/api/cases" && request.action === "detail") return jsonResponse({case: {id: 42, title: "B", notes: ""}, uploads: [], recent_runs: [], run_artifacts: []});
+  throw new Error(`Unexpected delete route ${url}`);
+};
+const oldListWork = vm.runInContext('loadCases()', context);
+const lateDeleteWork = vm.runInContext('deleteCase()', context);
+getElement("caseSelect").value = "42";
+vm.runInContext('resetSelectedCaseContext()', context);
+getElement("inputText").value = "B 仍在编辑";
+lateDelete.resolve(jsonResponse({cases: [{id: 42, title: "B"}], deleted_case: {id: 41, title: "A"}}));
+await lateDeleteWork;
+assert.equal(vm.runInContext('state.ocrComposerDrafts.has("41")', context), false, "a confirmed deletion must discard A draft even after switching to B");
+assert.deepEqual(getElement("caseSelect").options.map(option => option.value), ["42"], "late successful deletion must remove A from this account's selector");
+assert.equal(getElement("caseSelect").value, "42", "late deletion must not change current B selection");
+assert.equal(getElement("inputText").value, "B 仍在编辑", "late deletion must not clear current B composition");
+listPredatingDelete.resolve(jsonResponse({cases: [{id: 41, title: "A"}, {id: 42, title: "B"}]}));
+await oldListWork;
+assert.deepEqual(getElement("caseSelect").options.map(option => option.value), ["42"], "a list started before deletion cannot resurrect A after successful deletion");
+console.log("OCR late case deletion cleanup: PASS");
+
+// Confirm freezes the user's text while the saved revision is in flight;
+// ordinary transport failure unfreezes it without replacing the draft.
+vm.runInContext('state.user = {id: 99, username: "new-account"}; state.caseId = "42"; state.ocrDraft = {receipt: "freeze-r", image_base64: "freeze-webp"}; showOcrReview({imageUrl: "data:image/webp;base64,freeze-webp", text: "待确认人工修订", originalBytes: 12, compressedBytes: 8});', context);
+getElement("caseSelect").value = "42";
+const frozenConfirm = deferredResponse();
+context.fetch = async (url) => url === "/api/ocr/confirm" ? frozenConfirm.promise : jsonResponse({});
+const frozenConfirmWork = vm.runInContext('confirmOcrDraft()', context);
+assert.equal(getElement("ocrTranscript").readOnly, true, "editing must be frozen once confirmation starts");
+assert.equal(getElement("ocrConfirmButton").disabled, true, "repeat confirm must be disabled while awaiting response");
+frozenConfirm.resolve(jsonResponse({status: "error", code: "save_failed", message: "private path"}, 502));
+await frozenConfirmWork;
+assert.equal(getElement("ocrTranscript").readOnly, false, "ordinary save failure unlocks the text for correction and retry");
+assert.equal(getElement("ocrTranscript").value, "待确认人工修订", "ordinary save failure retains the exact submitted revision");
+assert.equal(vm.runInContext('state.ocrDraft.receipt', context), "freeze-r", "ordinary save failure retains the receipt for retry");
+console.log("OCR confirm editing freeze and retry: PASS");
+
+context.fetch = async (url) => url === "/api/ocr/confirm"
+  ? jsonResponse({status: "error", code: "receipt_invalid", message: "expired receipt"}, 409)
+  : jsonResponse({});
+await vm.runInContext('confirmOcrDraft()', context);
+assert.equal(getElement("ocrReviewPanel").hidden, false, "expired receipt must keep the image and transcript visible for copying");
+assert.equal(getElement("ocrPreviewImage").src, "data:image/webp;base64,freeze-webp", "expired receipt must retain compressed image for review");
+assert.equal(getElement("ocrTranscript").value, "待确认人工修订", "expired receipt must not discard human edits");
+assert.equal(vm.runInContext('state.ocrDraft', context), null, "expired receipt must not remain reusable for confirmation");
+assert.equal(getElement("ocrConfirmButton").disabled, true, "expired receipt must disable an impossible retry");
+assert.match(getElement("ocrStatus").textContent, /重新导入/, "expired receipt must clearly prompt manual reimport");
+console.log("OCR expired receipt retains review without save: PASS");
+
+const transcriptLabel = new ElementStub("strong");
+getElement("ocrTranscript").closest = () => ({querySelector: () => transcriptLabel});
+vm.runInContext('showOcrReview({imageUrl: "/api/uploads/71/download", text: "已保存文本", compressedBytes: 8, readOnly: true})', context);
+assert.equal(transcriptLabel.textContent, "已保存转写（只读）", "reopened material label must not promise editing");
+vm.runInContext('showOcrReview({imageUrl: "data:image/webp;base64,webp", text: "草稿", compressedBytes: 8, readOnly: false})', context);
+assert.equal(transcriptLabel.textContent, "可编辑转写", "new preview label must correctly describe editable draft");
+console.log("OCR review labels reflect editability: PASS");
+
+for (const transition of ["case", "account"]) {
+  vm.runInContext('state.user = {id: 99, username: "owner-99"}; state.caseId = "42"; state.ocrDraft = {receipt: "late-confirm", image_base64: "late-webp"}; showOcrReview({imageUrl: "data:image/webp;base64,late-webp", text: "旧上下文文本", compressedBytes: 8});', context);
+  getElement("caseSelect").value = "42";
+  const lateConfirm = deferredResponse();
+  context.fetch = async (url) => url === "/api/ocr/confirm" ? lateConfirm.promise : jsonResponse({});
+  const lateConfirmWork = vm.runInContext('confirmOcrDraft()', context);
+  if (transition === "case") {
+    getElement("caseSelect").value = "41";
+    vm.runInContext('resetSelectedCaseContext()', context);
+  } else {
+    vm.runInContext('clearLogoutLocalState(); state.user = {id: 100, username: "owner-100"};', context);
+    getElement("caseSelect").value = "41";
+    vm.runInContext('state.caseId = "41";', context);
+  }
+  const currentText = getElement("inputText").value;
+  lateConfirm.resolve(jsonResponse({status: "success", upload: {id: 72, case_id: 42, purpose: "ocr_source", confirmed_text: "旧上下文文本", download_url: "/api/uploads/72/download"}}));
+  await lateConfirmWork;
+  assert.equal(getElement("inputText").value, currentText, `late ${transition} confirmation cannot append old-case text`);
+  assert.equal(getElement("ocrReviewPanel").hidden, true, `late ${transition} confirmation cannot reopen prior review`);
+}
+
+// An old account's late case-deletion response must not remove a same-ID case
+// or OCR draft belonging to the newly signed-in account.
+vm.runInContext('state.user = {id: 99, username: "owner-99"}; renderCases([{id: 41, title: "Old A"}]); state.caseId = "41";', context);
+getElement("caseSelect").value = "41";
+const oldAccountDelete = deferredResponse();
+context.fetch = async (url, options = {}) => {
+  const body = options.body ? JSON.parse(options.body) : {};
+  if (url === "/api/cases" && body.action === "delete") return oldAccountDelete.promise;
+  throw new Error(`Unexpected route ${url}`);
+};
+const oldAccountDeleteWork = vm.runInContext('deleteCase()', context);
+vm.runInContext('clearLogoutLocalState(); state.user = {id: 100, username: "owner-100"}; renderCases([{id: 41, title: "New A"}]); state.ocrComposerDrafts.set("41", "新账号草稿"); state.caseId = "41";', context);
+getElement("caseSelect").value = "41";
+oldAccountDelete.resolve(jsonResponse({cases: [], deleted_case: {id: 41, title: "Old A"}}));
+await oldAccountDeleteWork;
+assert.equal(vm.runInContext('state.ocrComposerDrafts.get("41")', context), "新账号草稿", "old account deletion cannot clear a new account draft with same case ID");
+assert.deepEqual(getElement("caseSelect").options.map(option => option.value), ["41"], "old account deletion cannot remove new account's same-ID case option");
+console.log("OCR stale confirms and cross-account deletion: PASS");
+
+// A -> B -> A while deletion is pending changes the case generation, but A is
+// still the selected composer owner when the successful response arrives.
+vm.runInContext('state.user = {id: 100, username: "owner-100"}; renderCases([{id: 41, title: "A"}, {id: 42, title: "B"}]); state.caseId = "41"; state.ocrComposerDrafts.set("41", "A 待删除草稿"); state.ocrComposerCaseId = "41";', context);
+getElement("caseSelect").value = "41";
+getElement("inputText").value = "A 待删除草稿";
+const abaDelete = deferredResponse();
+context.fetch = async (url, options = {}) => {
+  const body = options.body ? JSON.parse(options.body) : {};
+  if (url === "/api/cases" && body.action === "delete") return abaDelete.promise;
+  throw new Error(`Unexpected ABA delete route ${url}`);
+};
+const abaDeleteWork = vm.runInContext('deleteCase()', context);
+getElement("caseSelect").value = "42";
+vm.runInContext('resetSelectedCaseContext()', context);
+getElement("caseSelect").value = "41";
+vm.runInContext('resetSelectedCaseContext()', context);
+assert.equal(getElement("inputText").value, "A 待删除草稿", "A composer is active again before deletion resolves");
+abaDelete.resolve(jsonResponse({cases: [{id: 42, title: "B"}], deleted_case: {id: 41, title: "A"}}));
+await abaDeleteWork;
+assert.equal(vm.runInContext('state.ocrComposerDrafts.has("41")', context), false, "A -> B -> A must not recreate a deleted OCR draft");
+assert.equal(getElement("inputText").value, "", "deleted A composer must clear even when case generation changed");
+assert.equal(getElement("caseSelect").value, "", "deleted A must no longer be selected");
+console.log("OCR A-B-A deletion cleanup: PASS");
+
+// Two successful deletes can resolve out of order. Each response may carry a
+// stale full-case snapshot, so it must remove only its own confirmed target.
+vm.runInContext('state.user = {id: 100, username: "owner-100"}; state.deletedCaseIds.clear(); renderCases([{id: 41, title: "A"}, {id: 42, title: "B"}, {id: 43, title: "C"}]); state.caseId = "41";', context);
+getElement("caseSelect").value = "41";
+const deleteAFirst = deferredResponse();
+const deleteBSecond = deferredResponse();
+context.fetch = async (url, options = {}) => {
+  const body = options.body ? JSON.parse(options.body) : {};
+  if (url === "/api/cases" && body.action === "delete") return String(body.case_id) === "41" ? deleteAFirst.promise : deleteBSecond.promise;
+  throw new Error(`Unexpected two-delete route ${url}`);
+};
+const workAFirst = vm.runInContext('deleteCase()', context);
+getElement("caseSelect").value = "42";
+vm.runInContext('resetSelectedCaseContext()', context);
+const workBSecond = vm.runInContext('deleteCase()', context);
+deleteBSecond.resolve(jsonResponse({cases: [{id: 43, title: "C"}], deleted_case: {id: 42, title: "B"}}));
+await workBSecond;
+getElement("caseSelect").value = "43";
+vm.runInContext('resetSelectedCaseContext()', context);
+getElement("inputText").value = "C 新材料";
+deleteAFirst.resolve(jsonResponse({cases: [{id: 42, title: "B"}, {id: 43, title: "C"}], deleted_case: {id: 41, title: "A"}}));
+await workAFirst;
+assert.deepEqual(getElement("caseSelect").options.map(option => option.value), ["43"], "late A delete must not resurrect already-deleted B from its stale case snapshot");
+assert.equal(getElement("caseSelect").value, "43", "late A delete must retain C selection");
+assert.equal(getElement("inputText").value, "C 新材料", "late A delete must retain C input");
+
+// A newly created C must survive an earlier A delete response whose case list
+// predates C's creation.
+vm.runInContext('state.deletedCaseIds.clear(); renderCases([{id: 41, title: "A"}, {id: 42, title: "B"}]); state.caseId = "41";', context);
+getElement("caseSelect").value = "41";
+const oldDeleteA = deferredResponse();
+context.fetch = async (url, options = {}) => {
+  const body = options.body ? JSON.parse(options.body) : {};
+  if (url === "/api/cases" && body.action === "delete") return oldDeleteA.promise;
+  if (url === "/api/cases" && body.action === "create") return jsonResponse({case: {id: 43, title: "New C", notes: ""}});
+  if (url === "/api/cases" && !body.action) return jsonResponse({cases: [{id: 41, title: "A"}, {id: 42, title: "B"}, {id: 43, title: "New C"}]});
+  if (url === "/api/cases" && body.action === "detail") return jsonResponse({case: {id: 43, title: "New C", notes: ""}, uploads: [], recent_runs: [], run_artifacts: []});
+  throw new Error(`Unexpected create-and-delete route ${url}`);
+};
+const oldDeleteAWork = vm.runInContext('deleteCase()', context);
+getElement("caseTitleInput").value = "New C";
+await vm.runInContext('createCase()', context);
+assert.equal(getElement("caseSelect").value, "43", "new C is selected before old A delete resolves");
+getElement("inputText").value = "C 新建后输入";
+oldDeleteA.resolve(jsonResponse({cases: [{id: 42, title: "B"}], deleted_case: {id: 41, title: "A"}}));
+await oldDeleteAWork;
+assert.deepEqual(getElement("caseSelect").options.map(option => option.value), ["42", "43"], "late A delete must not remove newly created C absent from stale response");
+assert.equal(getElement("caseSelect").value, "43", "late A delete must retain newly created C selection");
+assert.equal(getElement("inputText").value, "C 新建后输入", "late A delete must retain newly created C input");
+console.log("OCR concurrent deletions and new-case preservation: PASS");
+
+// A create response can already be waiting on its fresh list when an older
+// deletion finishes. Keep C visible while filtering A from that list.
+vm.runInContext('state.deletedCaseIds.clear(); renderCases([{id: 41, title: "A"}, {id: 42, title: "B"}]); state.caseId = "41";', context);
+getElement("caseSelect").value = "41";
+const deleteDuringCreateList = deferredResponse();
+const createList = deferredResponse();
+let createListStarted = false;
+context.fetch = async (url, options = {}) => {
+  const body = options.body ? JSON.parse(options.body) : {};
+  if (url === "/api/cases" && body.action === "delete") return deleteDuringCreateList.promise;
+  if (url === "/api/cases" && body.action === "create") return jsonResponse({case: {id: 44, title: "Concurrent C", notes: ""}});
+  if (url === "/api/cases" && !body.action) { createListStarted = true; return createList.promise; }
+  if (url === "/api/cases" && body.action === "detail") return jsonResponse({case: {id: 44, title: "Concurrent C", notes: ""}, uploads: [], recent_runs: [], run_artifacts: []});
+  throw new Error(`Unexpected concurrent create route ${url}`);
+};
+const deleteDuringCreateWork = vm.runInContext('deleteCase()', context);
+getElement("caseTitleInput").value = "Concurrent C";
+const createDuringDeleteWork = vm.runInContext('createCase()', context);
+for (let i = 0; i < 5 && !createListStarted; i += 1) await new Promise(resolve => setTimeout(resolve, 0));
+assert.equal(createListStarted, true, "new C must have started loading its post-create case list");
+deleteDuringCreateList.resolve(jsonResponse({cases: [{id: 42, title: "B"}, {id: 44, title: "Concurrent C"}], deleted_case: {id: 41, title: "A"}}));
+await deleteDuringCreateWork;
+createList.resolve(jsonResponse({cases: [{id: 41, title: "A"}, {id: 42, title: "B"}, {id: 44, title: "Concurrent C"}]}));
+await createDuringDeleteWork;
+assert.deepEqual(getElement("caseSelect").options.map(option => option.value), ["42", "44"], "fresh create list may add C but cannot resurrect deleted A");
+assert.equal(getElement("caseSelect").value, "44", "new C remains selected after overlapping deletion");
+console.log("OCR create-list and delete overlap: PASS");

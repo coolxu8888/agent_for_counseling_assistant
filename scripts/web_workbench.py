@@ -1,6 +1,7 @@
 import argparse
 import base64
 import csv
+import hashlib
 import io
 import json
 import mimetypes
@@ -12,6 +13,7 @@ import tempfile
 import threading
 import time
 import zipfile
+from functools import wraps
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timedelta, timezone
 from http.cookies import SimpleCookie
@@ -42,6 +44,7 @@ from fill_docx_template import (
 )
 from render_docx import render_docx
 from workbench_store import WorkbenchStore, parse_iso, utc_now
+from workbench_ocr import OcrError, OcrService, MAX_BODY_BYTES
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +60,7 @@ SESSION_COOKIE = "workbench_session"
 MOBILE_API_VERSION = "v1"
 MOBILE_API_PREFIX = f"/api/mobile/{MOBILE_API_VERSION}"
 STORE = WorkbenchStore(DB_PATH, UPLOAD_ROOT)
+OCR_SERVICE = OcrService()
 _DOCUMENT_MODULE = None
 _DOCUMENT_RUN_LOCKS = {}
 _DOCUMENT_RUN_LOCKS_GUARD = threading.Lock()
@@ -1483,10 +1487,13 @@ def serialize_upload(upload):
         "content_type",
         "size_bytes",
         "created_at",
+        "purpose",
+        "image_sha256",
     )
     payload = {key: upload[key] for key in allowed_fields if key in upload}
     upload_id = payload.get("id")
-    payload["template_ref"] = upload_template_ref(upload)
+    if upload.get("purpose", "template") != "ocr_source":
+        payload["template_ref"] = upload_template_ref(upload)
     payload["download_url"] = (
         f"/api/uploads/{int(upload_id)}/download" if upload_id is not None else None
     )
@@ -1532,6 +1539,8 @@ def resolve_template_path(path_value=None, user_id=None, allow_run_root=False, t
             upload = STORE.get_upload(int(user_id), int(value))
             if not upload:
                 raise PermissionError("Template is not available for this account.")
+            if upload.get("purpose") == "ocr_source":
+                raise ValueError("OCR source images cannot be used as templates.")
             candidate = Path(upload["stored_path"]).resolve()
         elif kind == "demo":
             candidate = resolve_demo_template_path(value)
@@ -1539,6 +1548,9 @@ def resolve_template_path(path_value=None, user_id=None, allow_run_root=False, t
             raise ValueError("Unknown template_ref kind.")
     else:
         candidate = Path(str(path_value)).resolve()
+    if user_id and any(item.get("purpose") == "ocr_source" and Path(item["stored_path"]).resolve() == candidate
+                       for item in STORE.list_uploads(int(user_id))):
+        raise ValueError("OCR source images cannot be used as templates.")
     if not candidate.is_file():
         raise FileNotFoundError("Template file not found.")
     if not user_id and not allow_run_root:
@@ -3688,6 +3700,15 @@ def add_file_to_zip(archive, source_path, archive_path):
     return False
 
 
+def store_lifecycle_operation(function):
+    @wraps(function)
+    def wrapped(*args, **kwargs):
+        with STORE.lifecycle_lock:
+            return function(*args, **kwargs)
+    return wrapped
+
+
+@store_lifecycle_operation
 def build_case_export_bundle(user, case_record):
     uploads = STORE.list_uploads(user["id"], case_id=case_record["id"])
     audit_logs = [parse_audit_log_entry(item) for item in STORE.list_audit_logs(user["id"], limit=200, case_id=case_record["id"])]
@@ -3716,11 +3737,15 @@ def build_case_export_bundle(user, case_record):
         archive.writestr("audit-log.json", json.dumps(audit_logs, ensure_ascii=False, indent=2))
         archive.writestr("recent-runs.json", json.dumps(recent_runs, ensure_ascii=False, indent=2))
 
+        exported_uploads = []
         for upload in uploads:
             source = Path(upload["stored_path"])
-            archive_name = f"uploads/{Path(upload['original_name']).name}"
+            archive_name = (workspace_upload_archive_name(upload) if upload.get("purpose") == "ocr_source"
+                            else f"uploads/{Path(upload['original_name']).name}")
             if add_file_to_zip(archive, source, archive_name):
                 included_files.append(archive_name)
+                exported_uploads.append({**serialize_upload(upload), "confirmed_text": upload.get("confirmed_text"), "archive_path": archive_name})
+        archive.writestr("uploads.json", json.dumps(exported_uploads, ensure_ascii=False, indent=2))
 
         artifact_names = [
             "input.json",
@@ -3790,6 +3815,7 @@ def workspace_backup_file_name():
     return f"workspace-backup-{stamp}.zip"
 
 
+@store_lifecycle_operation
 def build_workspace_backup_bundle(user):
     cases = STORE.list_cases(user["id"])
     uploads = STORE.list_uploads(user["id"])
@@ -4176,6 +4202,37 @@ def validate_workspace_backup_archive(archive, manifest, workspace, *, archive_n
     for upload_id, declared_size in upload_declared_sizes.items():
         if len(entry_bytes[upload_archive_paths[upload_id]]) != declared_size:
             raise ValueError("Workspace backup upload size is invalid.")
+    confirmation_ids = set()
+    for upload in workspace["uploads"]:
+        purpose = upload.get("purpose", "template")
+        if not isinstance(purpose, str) or purpose not in {"template", "ocr_source"}:
+            raise ValueError("Workspace backup upload purpose is invalid.")
+        if purpose != "ocr_source":
+            if any(upload.get(field) is not None for field in ("confirmed_text", "image_sha256", "confirmation_id")):
+                raise ValueError("Workspace backup template metadata is invalid.")
+            continue
+        text, digest, confirmation = (upload.get(field) for field in ("confirmed_text", "image_sha256", "confirmation_id"))
+        raw = entry_bytes[upload_archive_paths[upload["id"]]]
+        if (upload.get("case_id") is None or upload.get("content_type") != "image/webp"
+                or not isinstance(text, str) or not text.strip() or len(text) > 50000
+                or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or hashlib.sha256(raw).hexdigest() != digest
+                or not isinstance(confirmation, str) or not re.fullmatch(r"[a-f0-9]{48}", confirmation)
+                or confirmation in confirmation_ids or len(raw) > 4 * 1024 * 1024
+                or not raw.startswith(b"RIFF") or raw[8:12] != b"WEBP"):
+            raise ValueError("Workspace backup OCR material is invalid.")
+        # Validate the image itself without recompressing or changing saved bytes.
+        try:
+            from PIL import Image
+            with Image.open(io.BytesIO(raw)) as image:
+                if (image.format != "WEBP" or getattr(image, "is_animated", False)
+                        or max(image.size) > 12000 or image.width * image.height > 24000000
+                        or any(image.info.get(key) for key in ("exif", "xmp", "icc_profile"))):
+                    raise ValueError()
+                image.load()
+        except Exception:
+            raise ValueError("Workspace backup OCR image is invalid or image support is unavailable.") from None
+        confirmation_ids.add(confirmation)
     return {
         "entries": entry_bytes,
         "upload_archive_paths": upload_archive_paths,
@@ -4316,6 +4373,7 @@ def summarize_workspace_status(user):
     return summary
 
 
+@store_lifecycle_operation
 def reset_workspace_data(user):
     cases = STORE.list_cases(user["id"])
     uploads = STORE.list_uploads(user["id"])
@@ -4360,6 +4418,7 @@ def reset_workspace_data(user):
     }
 
 
+@store_lifecycle_operation
 def prune_workspace_retention(user):
     policy = workspace_policy()
     retention_days = policy.get("retention_days")
@@ -4398,6 +4457,7 @@ def prune_workspace_retention(user):
     }
 
 
+@store_lifecycle_operation
 def restore_workspace_backup_bundle(user, backup_path):
     try:
         if Path(backup_path).stat().st_size > workspace_backup_resource_limit(
@@ -4467,6 +4527,10 @@ def restore_workspace_backup_bundle(user, backup_path):
                 content_type=str(upload.get("content_type") or ""),
                 size_bytes=len(upload_bytes),
                 created_at=upload.get("created_at"),
+                purpose=upload.get("purpose", "template"),
+                confirmed_text=upload.get("confirmed_text"),
+                image_sha256=upload.get("image_sha256"),
+                confirmation_id=upload.get("confirmation_id"),
             )
             path_map[upload.get("stored_path")] = imported_upload["stored_path"]
             upload_id_map[upload.get("id")] = imported_upload["id"]
@@ -4526,6 +4590,7 @@ def restore_workspace_backup_bundle(user, backup_path):
     return {"manifest": safe_manifest, "counts": safe_manifest["counts"]}
 
 
+@store_lifecycle_operation
 def handle_workspace(user, payload=None):
     payload = payload or {}
     action = payload.get("action") or "status"
@@ -4676,6 +4741,7 @@ def delete_current_documents_for_runs(run_records):
             continue
 
 
+@store_lifecycle_operation
 def handle_cases(user, payload=None):
     payload = payload or {}
     if payload.get("action") == "demo_catalog":
@@ -4784,6 +4850,76 @@ def handle_cases(user, payload=None):
             }
         )
     return json_response({"status": "success", "cases": STORE.list_cases(user["id"])})
+
+
+def ocr_json(payload, status=200):
+    return json_response_with_headers(payload, {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}, status=status)
+
+
+def ocr_error(error):
+    return ocr_json({"status": "error", "code": error.code, "message": error.message}, error.status)
+
+
+def serialize_ocr_upload(upload):
+    return {**serialize_upload(upload), "confirmed_text": upload["confirmed_text"]}
+
+
+def handle_ocr_preview(user, payload):
+    try:
+        return ocr_json({"status": "success", "draft": OCR_SERVICE.preview(STORE, user["id"], payload)})
+    except OcrError as exc:
+        return ocr_error(exc)
+    except Exception:
+        return ocr_error(OcrError("ocr_unavailable", "识别服务暂不可用。", 502))
+
+
+def handle_ocr_confirm(user, payload):
+    try:
+        upload = OCR_SERVICE.confirm(STORE, user["id"], payload)
+        return ocr_json({"status": "success", "upload": serialize_ocr_upload(upload)})
+    except OcrError as exc:
+        return ocr_error(exc)
+    except Exception:
+        return ocr_error(OcrError("save_failed", "保存失败，请稍后重试。", 502))
+
+
+def handle_ocr_material(user, upload_id):
+    missing = OcrError("material_not_found", "图片材料不存在或无法访问。", 404)
+    if isinstance(upload_id, bool) or not isinstance(upload_id, (int, str)):
+        return ocr_error(missing)
+    if isinstance(upload_id, str):
+        if not re.fullmatch(r"[0-9]{1,19}", upload_id):
+            return ocr_error(missing)
+        upload_id = int(upload_id)
+    if not 1 <= upload_id <= (1 << 63) - 1:
+        return ocr_error(missing)
+    upload = STORE.get_upload(user["id"], upload_id)
+    if not upload or upload.get("purpose") != "ocr_source":
+        return ocr_error(missing)
+    return ocr_json({"status": "success", "upload": serialize_ocr_upload(upload)})
+
+
+def read_ocr_json_body(handler):
+    try:
+        value = handler.headers.get("Content-Length", "")
+        if not re.fullmatch(r"[0-9]+", value) or handler.headers.get("Transfer-Encoding"):
+            raise ValueError()
+        size = int(value)
+        if size > MAX_BODY_BYTES:
+            raise OcrError("body_too_large", "请求超过 6 MiB 上限。", 413)
+        if size <= 0:
+            raise ValueError()
+        body = handler.rfile.read(size)
+        if len(body) != size:
+            raise ValueError()
+        payload = json.loads(body.decode("utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError()
+        return payload
+    except OcrError:
+        raise
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise OcrError("invalid_request", "请求格式无效。") from None
 
 
 def handle_upload(user, payload):
@@ -4957,8 +5093,13 @@ def send_response_tuple(handler, response):
     for name, value in headers.items():
         handler.send_header(name, value)
     handler.send_header("Content-Length", str(len(body)))
-    handler.end_headers()
-    handler.wfile.write(body)
+    try:
+        handler.end_headers()
+        handler.wfile.write(body)
+    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+        # A cancelled browser request can disconnect after processing completed.
+        # Only transport disconnects are expected here; other failures propagate.
+        handler.close_connection = True
 
 
 class WorkbenchHandler(BaseHTTPRequestHandler):
@@ -4966,6 +5107,11 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         parsed_path = urlparse(self.path)
         path = parsed_path.path
         query = parse_qs(parsed_path.query)
+        ocr_material_match = re.fullmatch(r"/api/ocr/materials/(\d+)", path)
+        if ocr_material_match:
+            user, error = require_user(self)
+            send_response_tuple(self, error or handle_ocr_material(user, ocr_material_match.group(1)))
+            return
         if path == "/health":
             send_response_tuple(self, json_response({"status": "ok"}))
             return
@@ -5086,6 +5232,21 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
         send_response_tuple(self, response)
 
     def do_POST(self):
+        path = urlparse(self.path).path
+        if path in {"/api/ocr/preview", "/api/ocr/confirm"}:
+            user, error = require_user(self)
+            if error:
+                self.close_connection = True
+                send_response_tuple(self, error)
+                return
+            try:
+                payload = read_ocr_json_body(self)
+                response = handle_ocr_preview(user, payload) if path.endswith("/preview") else handle_ocr_confirm(user, payload)
+            except OcrError as exc:
+                self.close_connection = True
+                response = ocr_error(exc)
+            send_response_tuple(self, response)
+            return
         try:
             payload = read_json_body(self)
         except json.JSONDecodeError:

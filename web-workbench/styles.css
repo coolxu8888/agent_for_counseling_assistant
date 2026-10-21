@@ -756,6 +756,126 @@ button {
   padding: 12px;
 }
 
+.ocr-import {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+}
+
+.ocr-file-label {
+  color: var(--blue-deep);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+#ocrImageInput {
+  max-width: 100%;
+  font-size: 12px;
+}
+
+#ocrStopButton[hidden] { display: none; }
+
+#ocrImportHint,
+.ocr-review-hint,
+#ocrSizeInfo {
+  width: 100%;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.ocr-status {
+  width: 100%;
+  min-height: 16px;
+  color: var(--blue-deep);
+  font-size: 12px;
+}
+
+.ocr-status[data-state="error"] { color: var(--danger); }
+
+.ocr-review-panel {
+  display: grid;
+  gap: 10px;
+  max-height: min(58vh, 560px);
+  overflow: auto;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid rgba(91, 166, 216, 0.26);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.75);
+}
+
+.ocr-review-panel[hidden] { display: none; }
+
+.ocr-review-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+
+.ocr-image-column,
+.ocr-transcript-column {
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13px;
+}
+
+#ocrOpenImageLink {
+  display: grid;
+  place-items: center;
+  min-height: 120px;
+  max-height: 290px;
+  overflow: auto;
+  border: 1px solid rgba(91, 166, 216, 0.18);
+  border-radius: 12px;
+  background: #fff;
+}
+
+#ocrZoomButton { justify-self: start; padding: 6px 12px; }
+
+#ocrOpenImageLink.zoomed {
+  display: block;
+  max-width: 100%;
+}
+
+#ocrOpenImageLink.zoomed #ocrPreviewImage {
+  max-width: none;
+  max-height: none;
+  width: 200%;
+}
+
+#ocrPreviewImage {
+  display: block;
+  max-width: 100%;
+  max-height: 280px;
+  object-fit: contain;
+}
+
+#ocrTranscript {
+  width: 100%;
+  min-height: 210px;
+  resize: vertical;
+}
+
+#ocrTranscript[readonly] { background: rgba(246, 249, 252, 0.9); }
+
+.ocr-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ocr-review-actions button { padding: 8px 15px; }
+
+.ocr-review-actions button[hidden] { display: none; }
+
 .composer textarea {
   min-height: 116px;
   resize: vertical;
@@ -1480,6 +1600,8 @@ button:disabled {
   .composer {
     padding: 12px;
   }
+  .ocr-review-grid { grid-template-columns: minmax(0, 1fr); }
+  .ocr-review-panel { max-height: 50vh; }
   .composer-footer {
     align-items: stretch;
     flex-direction: column;

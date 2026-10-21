@@ -6,6 +6,8 @@ import re
 import secrets
 import shutil
 import sqlite3
+import threading
+from functools import wraps
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -79,10 +81,19 @@ def validate_password(password):
     return value
 
 
+def serialized_store(method):
+    @wraps(method)
+    def wrapped(self, *args, **kwargs):
+        with self.lifecycle_lock:
+            return method(self, *args, **kwargs)
+    return wrapped
+
+
 class WorkbenchStore:
     def __init__(self, db_path, upload_root):
         self.db_path = Path(db_path)
         self.upload_root = Path(upload_root)
+        self.lifecycle_lock = threading.RLock()
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.upload_root.mkdir(parents=True, exist_ok=True)
         self.init_db()
@@ -185,6 +196,12 @@ class WorkbenchStore:
                 );
                 """
             )
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(uploads)")}
+            for name, declaration in (("purpose", "TEXT NOT NULL DEFAULT 'template'"),
+                                      ("confirmed_text", "TEXT"), ("image_sha256", "TEXT"), ("confirmation_id", "TEXT")):
+                if name not in columns:
+                    conn.execute(f"ALTER TABLE uploads ADD COLUMN {name} {declaration}")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uploads_confirmation_owner ON uploads(user_id, confirmation_id) WHERE confirmation_id IS NOT NULL")
         self.ensure_default_user()
 
     def ensure_default_user(self):
@@ -657,6 +674,7 @@ class WorkbenchStore:
         self.audit(user_id, case_id, "case.update", {"title": next_title})
         return self.get_case(user_id, case_id)
 
+    @serialized_store
     def delete_case(self, user_id, case_id):
         case_record = self.get_case(user_id, case_id)
         if not case_record:
@@ -691,6 +709,7 @@ class WorkbenchStore:
             },
         }
 
+    @serialized_store
     def store_upload(self, user_id, original_name, content_b64, content_type="", case_id=None):
         if case_id is not None and not self.get_case(user_id, int(case_id)):
             raise ValueError("Case does not belong to this account.")
@@ -715,6 +734,41 @@ class WorkbenchStore:
         self.audit(user_id, case_id, "file.upload", {"name": original_name, "size_bytes": len(binary)})
         return self.get_upload(user_id, upload_id)
 
+    @serialized_store
+    def store_ocr_upload(self, user_id, case_id, filename, binary, text, sha256, confirmation_id):
+        from workbench_ocr import OcrError
+        target = None
+        created = False
+        try:
+            with self.connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if not conn.execute("SELECT id FROM cases WHERE user_id = ? AND id = ?", (user_id, case_id)).fetchone():
+                    raise OcrError("case_not_found", "个案不存在或无法访问。", 404)
+                existing = conn.execute("SELECT * FROM uploads WHERE user_id = ? AND confirmation_id = ?", (user_id, confirmation_id)).fetchone()
+                if existing:
+                    if existing["case_id"] != case_id or existing["confirmed_text"] != text or existing["image_sha256"] != sha256:
+                        raise OcrError("confirmation_conflict", "该预览已保存，内容不一致。", 409)
+                    return dict(existing)
+                folder = self.upload_root / f"user-{user_id}" / f"case-{case_id}"
+                folder.mkdir(parents=True, exist_ok=True)
+                target = folder / f"ocr-{confirmation_id}.webp"
+                with target.open("xb") as handle:
+                    created = True
+                    handle.write(binary)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                cursor = conn.execute("""INSERT INTO uploads
+                    (user_id, case_id, original_name, stored_path, content_type, size_bytes, created_at,
+                     purpose, confirmed_text, image_sha256, confirmation_id)
+                    VALUES (?, ?, ?, ?, 'image/webp', ?, ?, 'ocr_source', ?, ?, ?)""",
+                    (user_id, case_id, filename, str(target), len(binary), utc_iso(), text, sha256, confirmation_id))
+                row = conn.execute("SELECT * FROM uploads WHERE id = ?", (cursor.lastrowid,)).fetchone()
+            return dict(row)
+        except Exception:
+            if created:
+                target.unlink(missing_ok=True)
+            raise
+
     def workspace_summary(self, user_id):
         with self.connect() as conn:
             counts = {
@@ -736,7 +790,8 @@ class WorkbenchStore:
         with self.connect() as conn:
             row = conn.execute(
                 """
-                SELECT id, case_id, original_name, stored_path, content_type, size_bytes, created_at
+                SELECT id, case_id, original_name, stored_path, content_type, size_bytes, created_at,
+                       purpose, confirmed_text, image_sha256, confirmation_id
                 FROM uploads
                 WHERE user_id = ? AND id = ?
                 """,
@@ -749,7 +804,8 @@ class WorkbenchStore:
             if case_id:
                 rows = conn.execute(
                     """
-                    SELECT id, case_id, original_name, stored_path, content_type, size_bytes, created_at
+                    SELECT id, case_id, original_name, stored_path, content_type, size_bytes, created_at,
+                           purpose, confirmed_text, image_sha256, confirmation_id
                     FROM uploads
                     WHERE user_id = ? AND case_id = ?
                     ORDER BY created_at DESC
@@ -759,7 +815,8 @@ class WorkbenchStore:
             else:
                 rows = conn.execute(
                     """
-                    SELECT id, case_id, original_name, stored_path, content_type, size_bytes, created_at
+                    SELECT id, case_id, original_name, stored_path, content_type, size_bytes, created_at,
+                           purpose, confirmed_text, image_sha256, confirmation_id
                     FROM uploads
                     WHERE user_id = ?
                     ORDER BY created_at DESC
@@ -847,16 +904,22 @@ class WorkbenchStore:
         content_type="",
         size_bytes=0,
         created_at=None,
+        purpose="template",
+        confirmed_text=None,
+        image_sha256=None,
+        confirmation_id=None,
     ):
         created_at = created_at or utc_iso()
         with self.connect() as conn:
             cursor = conn.execute(
                 """
                 INSERT INTO uploads (
-                    user_id, case_id, original_name, stored_path, content_type, size_bytes, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    user_id, case_id, original_name, stored_path, content_type, size_bytes, created_at,
+                    purpose, confirmed_text, image_sha256, confirmation_id
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (user_id, case_id, original_name, str(Path(stored_path).resolve()), content_type, int(size_bytes), created_at),
+                (user_id, case_id, original_name, str(Path(stored_path).resolve()), content_type, int(size_bytes), created_at,
+                 purpose, confirmed_text, image_sha256, confirmation_id),
             )
             upload_id = cursor.lastrowid
         return self.get_upload(user_id, upload_id)
@@ -872,6 +935,7 @@ class WorkbenchStore:
                 (user_id, case_id, action, json_dumps(details or {}), created_at),
             )
 
+    @serialized_store
     def clear_workspace(self, user_id):
         with self.connect() as conn:
             conn.execute("DELETE FROM uploads WHERE user_id = ?", (user_id,))
@@ -879,6 +943,7 @@ class WorkbenchStore:
             conn.execute("DELETE FROM run_artifacts WHERE user_id = ?", (user_id,))
             conn.execute("DELETE FROM cases WHERE user_id = ?", (user_id,))
 
+    @serialized_store
     def prune_workspace_data(self, user_id, before):
         cutoff = before.isoformat(timespec="seconds") if hasattr(before, "isoformat") else str(before)
         uploads = []
