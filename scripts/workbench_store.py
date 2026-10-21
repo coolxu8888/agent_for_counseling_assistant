@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
@@ -198,7 +199,8 @@ class WorkbenchStore:
             )
             columns = {row[1] for row in conn.execute("PRAGMA table_info(uploads)")}
             for name, declaration in (("purpose", "TEXT NOT NULL DEFAULT 'template'"),
-                                      ("confirmed_text", "TEXT"), ("image_sha256", "TEXT"), ("confirmation_id", "TEXT")):
+                                      ("confirmed_text", "TEXT"), ("image_sha256", "TEXT"), ("confirmation_id", "TEXT"),
+                                      ("source_sha256", "TEXT"), ("source_manifest", "TEXT")):
                 if name not in columns:
                     conn.execute(f"ALTER TABLE uploads ADD COLUMN {name} {declaration}")
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS uploads_confirmation_owner ON uploads(user_id, confirmation_id) WHERE confirmation_id IS NOT NULL")
@@ -769,6 +771,47 @@ class WorkbenchStore:
                 target.unlink(missing_ok=True)
             raise
 
+    @serialized_store
+    def store_document_upload(self, user_id, case_id, filename, binary, content_type, text, sha256, confirmation_id, manifest):
+        from workbench_document_parser import DocumentError
+        manifest_json = json.dumps(manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        target = None
+        created = False
+        try:
+            with self.connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if not conn.execute("SELECT id FROM cases WHERE user_id = ? AND id = ?", (user_id, case_id)).fetchone():
+                    raise DocumentError("case_not_found", "个案不存在或无法访问。", 404)
+                existing = conn.execute("SELECT * FROM uploads WHERE user_id = ? AND confirmation_id = ?", (user_id, confirmation_id)).fetchone()
+                if existing:
+                    if (existing["purpose"] != "document_source" or existing["case_id"] != case_id
+                            or existing["original_name"] != filename or existing["content_type"] != content_type
+                            or existing["size_bytes"] != len(binary) or existing["source_sha256"] != sha256
+                            or existing["confirmed_text"] != text or existing["source_manifest"] != manifest_json):
+                        raise DocumentError("confirmation_conflict", "该预览已保存，内容不一致。", 409)
+                    return dict(existing)
+                folder = self.upload_root / f"user-{user_id}" / f"case-{case_id}"
+                folder.mkdir(parents=True, exist_ok=True)
+                suffix = Path(filename).suffix.lower()
+                target = folder / f"document-{confirmation_id}{suffix}"
+                with target.open("xb") as handle:
+                    created = True
+                    handle.write(binary)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                cursor = conn.execute("""INSERT INTO uploads
+                    (user_id, case_id, original_name, stored_path, content_type, size_bytes, created_at,
+                     purpose, confirmed_text, source_sha256, confirmation_id, source_manifest)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 'document_source', ?, ?, ?, ?)""",
+                    (user_id, case_id, filename, str(target), content_type, len(binary), utc_iso(), text,
+                     sha256, confirmation_id, manifest_json))
+                row = conn.execute("SELECT * FROM uploads WHERE id = ?", (cursor.lastrowid,)).fetchone()
+            return dict(row)
+        except Exception:
+            if created:
+                target.unlink(missing_ok=True)
+            raise
+
     def workspace_summary(self, user_id):
         with self.connect() as conn:
             counts = {
@@ -791,7 +834,7 @@ class WorkbenchStore:
             row = conn.execute(
                 """
                 SELECT id, case_id, original_name, stored_path, content_type, size_bytes, created_at,
-                       purpose, confirmed_text, image_sha256, confirmation_id
+                       purpose, confirmed_text, image_sha256, confirmation_id, source_sha256, source_manifest
                 FROM uploads
                 WHERE user_id = ? AND id = ?
                 """,
@@ -805,7 +848,7 @@ class WorkbenchStore:
                 rows = conn.execute(
                     """
                     SELECT id, case_id, original_name, stored_path, content_type, size_bytes, created_at,
-                           purpose, confirmed_text, image_sha256, confirmation_id
+                           purpose, confirmed_text, image_sha256, confirmation_id, source_sha256, source_manifest
                     FROM uploads
                     WHERE user_id = ? AND case_id = ?
                     ORDER BY created_at DESC
@@ -816,7 +859,7 @@ class WorkbenchStore:
                 rows = conn.execute(
                     """
                     SELECT id, case_id, original_name, stored_path, content_type, size_bytes, created_at,
-                           purpose, confirmed_text, image_sha256, confirmation_id
+                           purpose, confirmed_text, image_sha256, confirmation_id, source_sha256, source_manifest
                     FROM uploads
                     WHERE user_id = ?
                     ORDER BY created_at DESC
@@ -908,6 +951,8 @@ class WorkbenchStore:
         confirmed_text=None,
         image_sha256=None,
         confirmation_id=None,
+        source_sha256=None,
+        source_manifest=None,
     ):
         created_at = created_at or utc_iso()
         with self.connect() as conn:
@@ -915,11 +960,11 @@ class WorkbenchStore:
                 """
                 INSERT INTO uploads (
                     user_id, case_id, original_name, stored_path, content_type, size_bytes, created_at,
-                    purpose, confirmed_text, image_sha256, confirmation_id
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    purpose, confirmed_text, image_sha256, confirmation_id, source_sha256, source_manifest
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (user_id, case_id, original_name, str(Path(stored_path).resolve()), content_type, int(size_bytes), created_at,
-                 purpose, confirmed_text, image_sha256, confirmation_id),
+                 purpose, confirmed_text, image_sha256, confirmation_id, source_sha256, source_manifest),
             )
             upload_id = cursor.lastrowid
         return self.get_upload(user_id, upload_id)

@@ -13,6 +13,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import warnings
+from contextlib import contextmanager
 from datetime import datetime, timezone
 
 from run_model_eval import build_ssl_context, load_deepseek_config
@@ -158,8 +159,8 @@ class OcrService:
             raise OcrError("case_not_found", "个案不存在或无法访问。", 404)
         return case_id
 
-    def preview(self, store, owner, payload):
-        case_id = self.require_case(store, owner, payload.get("case_id"))
+    @contextmanager
+    def work_slot(self, owner):
         with self.guard:
             if owner in self.busy:
                 raise OcrError("ocr_busy", "当前识别尚未结束，请稍候。", 409)
@@ -167,6 +168,15 @@ class OcrService:
                 raise OcrError("ocr_capacity", "识别服务繁忙，请稍后重试。", 429)
             self.busy.add(owner)
         try:
+            yield
+        finally:
+            with self.guard:
+                self.busy.discard(owner)
+                self.capacity.release()
+
+    def preview(self, store, owner, payload):
+        case_id = self.require_case(store, owner, payload.get("case_id"))
+        with self.work_slot(owner):
             prepared = sanitize_image(decode_image(payload.get("content_base64")), payload.get("filename"))
             try:
                 text = self.provider(prepared["bytes"])
@@ -187,10 +197,6 @@ class OcrService:
                     "image_base64": base64.b64encode(prepared["bytes"]).decode("ascii"),
                     "receipt": encoded + "." + signature,
                     "expires_at": datetime.fromtimestamp(expires, timezone.utc).isoformat()}
-        finally:
-            with self.guard:
-                self.busy.discard(owner)
-                self.capacity.release()
 
     def confirm(self, store, owner, payload):
         case_id = self.require_case(store, owner, payload.get("case_id"))

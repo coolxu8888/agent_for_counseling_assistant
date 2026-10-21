@@ -1415,6 +1415,32 @@ function clearOcrComposerDrafts() {
   state.ocrComposerCaseId = "";
 }
 
+let documentImportController = null;
+function clearDocumentImport() {
+  if (documentImportController) documentImportController.clear();
+}
+
+function createDocumentImportController() {
+  if (typeof window === "undefined" || !window.WorkbenchDocumentImport) return null;
+  return window.WorkbenchDocumentImport.create({
+    document,
+    getElement: $,
+    currentUser: () => state.user,
+    currentCaseId: selectedCaseId,
+    captureAccountContext,
+    isAccountContextCurrent,
+    caseGeneration: () => state.caseGeneration,
+    fileToBase64,
+    getJson,
+    postJson,
+    appendOcrText,
+    loadCaseDetail,
+    safeErrorMessage,
+    formatBytes,
+    clearImageDraft: clearOcrDraft,
+  });
+}
+
 function switchOcrComposerCase(nextCaseId) {
   if (!state.ocrComposerCaseId && !state.ocrComposerDrafts.size) return;
   const input = $("inputText");
@@ -1428,6 +1454,7 @@ function switchOcrComposerCase(nextCaseId) {
 function beginAccountTransition() {
   state.accountGeneration += 1;
   clearOcrDraft();
+  clearDocumentImport();
   clearOcrComposerDrafts();
   state.deletedCaseIds.clear();
   invalidateRunRequest();
@@ -1483,6 +1510,7 @@ function resetSelectedCaseContext() {
   switchOcrComposerCase(selectedCaseId());
   state.caseGeneration += 1;
   clearOcrDraft();
+  clearDocumentImport();
   invalidateRunRequest();
   invalidateSavedRunLoad();
   invalidateCaseDetailLoad();
@@ -1852,7 +1880,8 @@ function renderCaseUploads(uploads) {
     title.textContent = upload.original_name;
     const meta = document.createElement("span");
     const sizeKb = Math.max(1, Math.round((upload.size_bytes || 0) / 1024));
-    meta.textContent = `${upload.purpose === "ocr_source" ? "图片与转写" : "Word 模板"}｜${formatTimestamp(upload.created_at)}｜${sizeKb} KB`;
+    const uploadKind = upload.purpose === "ocr_source" ? "图片与转写" : upload.purpose === "document_source" ? "Word / PDF 材料" : upload.purpose === "template" ? "Word 模板" : "关联文件";
+    meta.textContent = `${uploadKind}｜${formatTimestamp(upload.created_at)}｜${sizeKb} KB`;
     item.append(title, meta);
     const uploadLink = createDownloadLink(upload.download_url, "下载");
     if (uploadLink) {
@@ -1865,7 +1894,14 @@ function renderCaseUploads(uploads) {
       const appendButton = createActionButton("追加到输入区", () => appendSavedOcrMaterial(upload.id));
       appendButton.dataset.ocrAppendId = String(upload.id);
       item.appendChild(appendButton);
-    } else {
+    } else if (upload.purpose === "document_source") {
+      const openButton = createActionButton("查看文档与文字", () => documentImportController?.openMaterial(upload.id));
+      openButton.dataset.documentOpenId = String(upload.id);
+      item.appendChild(openButton);
+      const appendButton = createActionButton("追加到输入区", () => documentImportController?.appendSavedMaterial(upload.id));
+      appendButton.dataset.documentAppendId = String(upload.id);
+      item.appendChild(appendButton);
+    } else if (upload.purpose === "template") {
       item.appendChild(
         createActionButton("用作模板", () => {
           setSelectedTemplate(
@@ -2759,6 +2795,7 @@ async function deleteCase() {
       state.ocrComposerCaseId = "";
       $("inputText").value = "";
       clearOcrDraft();
+      clearDocumentImport();
     }
     const select = $("caseSelect");
     const deletedOption = [...select.options].find((option) => option.value === String(caseId));
@@ -2880,6 +2917,7 @@ async function resetWorkspace() {
     });
     if (!isCurrent()) return;
     clearOcrDraft();
+    clearDocumentImport();
     clearOcrComposerDrafts();
     state.deletedCaseIds.clear();
     $("inputText").value = "";
@@ -2920,6 +2958,7 @@ async function restoreWorkspaceBackup() {
     });
     if (!isCurrent()) return;
     clearOcrDraft();
+    clearDocumentImport();
     clearOcrComposerDrafts();
     state.deletedCaseIds.clear();
     $("inputText").value = "";
@@ -3013,7 +3052,9 @@ function appendOcrText(text) {
 }
 
 async function previewOcrImage() {
+  if (documentImportController && !documentImportController.canReplace()) return;
   const file = $("ocrImageInput").files && $("ocrImageInput").files[0];
+  clearDocumentImport();
   clearOcrDraft();
   if (!file) return;
   const caseId = String(selectedCaseId());
@@ -3119,6 +3160,8 @@ async function confirmOcrDraft() {
 }
 
 async function openOcrMaterial(uploadId) {
+  if (documentImportController && !documentImportController.canReplace()) return;
+  clearDocumentImport();
   clearOcrDraft();
   const caseId = String(selectedCaseId());
   if (!state.user || !caseId) {
@@ -3318,6 +3361,9 @@ function initializeContinuationUi() {
 }
 
 // Browser bootstrap
+const imageImportArea = document.querySelector(".ocr-import");
+const documentImportArea = document.querySelector(".document-import");
+if (imageImportArea && documentImportArea) imageImportArea.insertAdjacentElement("afterend", documentImportArea);
 document.querySelectorAll(".accordion-trigger").forEach((button) => {
   button.addEventListener("click", () => {
     const section = button.closest(".accordion-section");
@@ -3388,6 +3434,8 @@ $("resetWorkspaceButton").addEventListener("click", resetWorkspace);
 $("changePasswordButton").addEventListener("click", changeWorkspacePassword);
 $("caseSelect").addEventListener("change", changeSelectedCase);
 $("ocrImageInput").addEventListener("change", previewOcrImage);
+documentImportController = createDocumentImportController();
+if (documentImportController) documentImportController.bind();
 $("ocrStopButton").addEventListener("click", () => {
   clearOcrDraft();
   setOcrStatus("已取消识别；未保存图片或转写。", "idle");

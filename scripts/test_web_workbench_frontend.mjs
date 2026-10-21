@@ -1511,3 +1511,45 @@ await createDuringDeleteWork;
 assert.deepEqual(getElement("caseSelect").options.map(option => option.value), ["42", "44"], "fresh create list may add C but cannot resurrect deleted A");
 assert.equal(getElement("caseSelect").value, "44", "new C remains selected after overlapping deletion");
 console.log("OCR create-list and delete overlap: PASS");
+
+// Document source attachments remain materials: original download + review/append,
+// never a template selector. This exercises the real attachment renderer.
+vm.runInContext('renderCaseUploads([{id: 91, purpose: "document_source", original_name: "review.docx", download_url: "/api/uploads/91/download", size_bytes: 100}, {id: 92, purpose: "template", original_name: "template.docx", download_url: "/api/uploads/92/download", size_bytes: 100}])', context);
+const documentAttachment = getElement("caseUploadsList").children[0];
+const templateAttachment = getElement("caseUploadsList").children[1];
+assert.ok(documentAttachment.children.some(node => node.dataset.documentOpenId === "91"));
+assert.ok(documentAttachment.children.some(node => node.dataset.documentAppendId === "91"));
+assert.ok(documentAttachment.children.some(node => node.href === "/api/uploads/91/download"), "original remains downloadable independently of preview availability");
+assert.equal(documentAttachment.children.some(node => node.textContent === "用作模板"), false);
+assert.equal(templateAttachment.children.some(node => node.textContent === "用作模板"), true);
+
+// Controller lifecycle boundary: case/account transitions invalidate the import,
+// while ordinary image draft clearing does not recursively clear documents.
+context.documentClearCalls = 0;
+vm.runInContext('documentImportController = {clear() { documentClearCalls += 1; }}; clearOcrDraft();', context);
+assert.equal(context.documentClearCalls, 0);
+vm.runInContext('resetSelectedCaseContext();', context);
+assert.equal(context.documentClearCalls, 1);
+vm.runInContext('beginAccountTransition();', context);
+assert.equal(context.documentClearCalls, 2);
+vm.runInContext('documentImportController = null;', context);
+console.log("Document material classification and lifecycle wiring: PASS");
+
+// Competing image entry points must consult the pending-document-save guard
+// before clearing either panel or requesting another material/provider.
+context.documentClearCalls = 0;
+context.documentReplaceChecks = 0;
+vm.runInContext('documentImportController = {clear() { documentClearCalls += 1; }, canReplace() { documentReplaceChecks += 1; return false; }};', context);
+context.fetch = async (url) => { throw new Error(`No request allowed during document save: ${url}`); };
+getElement("ocrImageInput").files = [{name: "replacement.png", type: "image/png", size: 10}];
+vm.runInContext('state.ocrDraft = {receipt: "existing-image-draft"};', context);
+await vm.runInContext('previewOcrImage()', context);
+await vm.runInContext('openOcrMaterial(91)', context);
+await vm.runInContext('appendSavedOcrMaterial(91)', context);
+assert.equal(context.documentReplaceChecks, 3, "image selection, material opening and attachment append must consult the guard");
+assert.equal(context.documentClearCalls, 0, "competing image actions must not discard pending document edits");
+assert.equal(vm.runInContext('state.ocrDraft.receipt', context), "existing-image-draft", "rejected action has no image-panel side effects either");
+vm.runInContext('resetSelectedCaseContext(); beginAccountTransition();', context);
+assert.equal(context.documentClearCalls, 2, "case/account lifecycle invalidation remains unconditional during save");
+vm.runInContext('documentImportController = null;', context);
+console.log("Document save guards competing image imports: PASS");

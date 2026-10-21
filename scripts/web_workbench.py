@@ -45,6 +45,8 @@ from fill_docx_template import (
 from render_docx import render_docx
 from workbench_store import WorkbenchStore, parse_iso, utc_now
 from workbench_ocr import OcrError, OcrService, MAX_BODY_BYTES
+from workbench_document_parser import DocumentError, MAX_DOCUMENT_BODY_BYTES
+from workbench_document_import import DocumentImportService
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,6 +63,7 @@ MOBILE_API_VERSION = "v1"
 MOBILE_API_PREFIX = f"/api/mobile/{MOBILE_API_VERSION}"
 STORE = WorkbenchStore(DB_PATH, UPLOAD_ROOT)
 OCR_SERVICE = OcrService()
+DOCUMENT_IMPORT_SERVICE = DocumentImportService(OCR_SERVICE)
 _DOCUMENT_MODULE = None
 _DOCUMENT_RUN_LOCKS = {}
 _DOCUMENT_RUN_LOCKS_GUARD = threading.Lock()
@@ -1489,10 +1492,11 @@ def serialize_upload(upload):
         "created_at",
         "purpose",
         "image_sha256",
+        "source_sha256",
     )
     payload = {key: upload[key] for key in allowed_fields if key in upload}
     upload_id = payload.get("id")
-    if upload.get("purpose", "template") != "ocr_source":
+    if upload.get("purpose", "template") == "template":
         payload["template_ref"] = upload_template_ref(upload)
     payload["download_url"] = (
         f"/api/uploads/{int(upload_id)}/download" if upload_id is not None else None
@@ -1539,8 +1543,8 @@ def resolve_template_path(path_value=None, user_id=None, allow_run_root=False, t
             upload = STORE.get_upload(int(user_id), int(value))
             if not upload:
                 raise PermissionError("Template is not available for this account.")
-            if upload.get("purpose") == "ocr_source":
-                raise ValueError("OCR source images cannot be used as templates.")
+            if upload.get("purpose", "template") != "template":
+                raise ValueError("Source materials cannot be used as templates.")
             candidate = Path(upload["stored_path"]).resolve()
         elif kind == "demo":
             candidate = resolve_demo_template_path(value)
@@ -1548,9 +1552,9 @@ def resolve_template_path(path_value=None, user_id=None, allow_run_root=False, t
             raise ValueError("Unknown template_ref kind.")
     else:
         candidate = Path(str(path_value)).resolve()
-    if user_id and any(item.get("purpose") == "ocr_source" and Path(item["stored_path"]).resolve() == candidate
+    if user_id and any(item.get("purpose", "template") != "template" and Path(item["stored_path"]).resolve() == candidate
                        for item in STORE.list_uploads(int(user_id))):
-        raise ValueError("OCR source images cannot be used as templates.")
+        raise ValueError("Source materials cannot be used as templates.")
     if not candidate.is_file():
         raise FileNotFoundError("Template file not found.")
     if not user_id and not allow_run_root:
@@ -3740,11 +3744,13 @@ def build_case_export_bundle(user, case_record):
         exported_uploads = []
         for upload in uploads:
             source = Path(upload["stored_path"])
-            archive_name = (workspace_upload_archive_name(upload) if upload.get("purpose") == "ocr_source"
+            archive_name = (workspace_upload_archive_name(upload) if upload.get("purpose") in {"ocr_source", "document_source"}
                             else f"uploads/{Path(upload['original_name']).name}")
             if add_file_to_zip(archive, source, archive_name):
                 included_files.append(archive_name)
-                exported_uploads.append({**serialize_upload(upload), "confirmed_text": upload.get("confirmed_text"), "archive_path": archive_name})
+                exported_uploads.append({**serialize_upload(upload), "confirmed_text": upload.get("confirmed_text"),
+                                         "source_manifest": json.loads(upload["source_manifest"]) if upload.get("source_manifest") else None,
+                                         "archive_path": archive_name})
         archive.writestr("uploads.json", json.dumps(exported_uploads, ensure_ascii=False, indent=2))
 
         artifact_names = [
@@ -3997,6 +4003,59 @@ def validated_backup_file_name(name, kind):
     return portable_filename_component(name, kind=kind)
 
 
+def validate_backup_document_source(upload, raw):
+    suffix = Path(upload["original_name"]).suffix.lower()
+    mime = {".pdf": "application/pdf", ".doc": "application/msword",
+            ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}.get(suffix)
+    digest = upload.get("source_sha256")
+    confirmation = upload.get("confirmation_id")
+    if (upload.get("case_id") is None or not mime or upload.get("content_type") != mime
+            or len(raw) == 0 or len(raw) > 8 * 1024 * 1024
+            or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+            or hashlib.sha256(raw).hexdigest() != digest
+            or not isinstance(confirmation, str) or not re.fullmatch(r"[a-f0-9]{48}", confirmation)
+            or upload.get("image_sha256") is not None):
+        raise ValueError("Workspace backup document material is invalid.")
+    if ((suffix == ".pdf" and not raw.startswith(b"%PDF-"))
+            or (suffix == ".doc" and not raw.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"))
+            or (suffix == ".docx" and not zipfile.is_zipfile(io.BytesIO(raw)))):
+        raise ValueError("Workspace backup document material is invalid.")
+    try:
+        manifest_json = upload["source_manifest"]
+        if not isinstance(manifest_json, str):
+            raise ValueError()
+        source_manifest = json.loads(manifest_json)
+        if (not isinstance(source_manifest, dict) or set(source_manifest) != {"schema", "pages", "warnings"}
+                or source_manifest["schema"] != "document-source/v1"):
+            raise ValueError()
+        pages = source_manifest["pages"]
+        warnings = source_manifest["warnings"]
+        if (not isinstance(pages, list) or not 1 <= len(pages) <= 12
+                or not isinstance(warnings, list) or len(warnings) > 12
+                or any(not isinstance(item, str) or len(item) > 1000 for item in warnings)):
+            raise ValueError()
+        parts = []
+        chars = 0
+        for number, page in enumerate(pages, 1):
+            if (not isinstance(page, dict) or set(page) != {"page_number", "method", "text"}
+                    or type(page["page_number"]) is not int or page["page_number"] != number
+                    or page["method"] not in {"native", "ocr", "blank"}
+                    or not isinstance(page["text"], str)):
+                raise ValueError()
+            chars += len(page["text"])
+            if chars > 50000:
+                raise ValueError()
+            if page["text"].strip():
+                parts.append(f"【第 {number} 页】\n{page['text']}")
+        confirmed = "\n\n".join(parts)
+        if not confirmed or len(confirmed) > 50000 or upload.get("confirmed_text") != confirmed:
+            raise ValueError()
+        if manifest_json != json.dumps(source_manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":")):
+            raise ValueError()
+    except (KeyError, TypeError, ValueError, UnicodeError):
+        raise ValueError("Workspace backup document manifest is invalid.") from None
+
+
 def validate_workspace_backup_archive(archive, manifest, workspace, *, archive_names=None):
     if not isinstance(manifest, dict):
         raise ValueError("Workspace backup manifest must be an object.")
@@ -4205,12 +4264,22 @@ def validate_workspace_backup_archive(archive, manifest, workspace, *, archive_n
     confirmation_ids = set()
     for upload in workspace["uploads"]:
         purpose = upload.get("purpose", "template")
-        if not isinstance(purpose, str) or purpose not in {"template", "ocr_source"}:
+        if not isinstance(purpose, str) or purpose not in {"template", "ocr_source", "document_source"}:
             raise ValueError("Workspace backup upload purpose is invalid.")
-        if purpose != "ocr_source":
-            if any(upload.get(field) is not None for field in ("confirmed_text", "image_sha256", "confirmation_id")):
+        if purpose == "template":
+            if any(upload.get(field) is not None for field in ("confirmed_text", "image_sha256", "confirmation_id", "source_sha256", "source_manifest")):
                 raise ValueError("Workspace backup template metadata is invalid.")
             continue
+        if purpose == "document_source":
+            raw = entry_bytes[upload_archive_paths[upload["id"]]]
+            validate_backup_document_source(upload, raw)
+            confirmation = upload["confirmation_id"]
+            if confirmation in confirmation_ids:
+                raise ValueError("Workspace backup duplicate confirmation ID.")
+            confirmation_ids.add(confirmation)
+            continue
+        if upload.get("source_sha256") is not None or upload.get("source_manifest") is not None:
+            raise ValueError("Workspace backup OCR metadata is invalid.")
         text, digest, confirmation = (upload.get(field) for field in ("confirmed_text", "image_sha256", "confirmation_id"))
         raw = entry_bytes[upload_archive_paths[upload["id"]]]
         if (upload.get("case_id") is None or upload.get("content_type") != "image/webp"
@@ -4531,6 +4600,8 @@ def restore_workspace_backup_bundle(user, backup_path):
                 confirmed_text=upload.get("confirmed_text"),
                 image_sha256=upload.get("image_sha256"),
                 confirmation_id=upload.get("confirmation_id"),
+                source_sha256=upload.get("source_sha256"),
+                source_manifest=upload.get("source_manifest"),
             )
             path_map[upload.get("stored_path")] = imported_upload["stored_path"]
             upload_id_map[upload.get("id")] = imported_upload["id"]
@@ -4860,6 +4931,58 @@ def ocr_error(error):
     return ocr_json({"status": "error", "code": error.code, "message": error.message}, error.status)
 
 
+def serialize_document_upload(upload):
+    return {**serialize_upload(upload), "confirmed_text": upload["confirmed_text"],
+            "source_manifest": json.loads(upload["source_manifest"])}
+
+
+def document_error(error):
+    return ocr_json({"status": "error", "code": error.code, "message": error.message}, error.status)
+
+
+def handle_document_import_preview(user, payload):
+    try:
+        draft = DOCUMENT_IMPORT_SERVICE.preview(STORE, user["id"], payload)
+        return ocr_json({"status": "success", "draft": draft})
+    except (DocumentError, OcrError) as exc:
+        return document_error(exc)
+    except Exception:
+        return document_error(DocumentError("document_unavailable", "文档预览暂不可用。", 502))
+
+
+def handle_document_import_recognize_page(user, payload):
+    try:
+        page = DOCUMENT_IMPORT_SERVICE.recognize_page(STORE, user["id"], payload)
+        return ocr_json({"status": "success", "page": page})
+    except (DocumentError, OcrError) as exc:
+        return document_error(exc)
+    except Exception:
+        return document_error(DocumentError("document_unavailable", "页面识别暂不可用。", 502))
+
+
+def handle_document_import_confirm(user, payload):
+    try:
+        upload = DOCUMENT_IMPORT_SERVICE.confirm(STORE, user["id"], payload)
+        return ocr_json({"status": "success", "upload": serialize_document_upload(upload)})
+    except (DocumentError, OcrError) as exc:
+        return document_error(exc)
+    except Exception:
+        return document_error(DocumentError("save_failed", "保存失败，请稍后重试。", 502))
+
+
+def handle_document_import_material(user, upload_id):
+    try:
+        if not re.fullmatch(r"[0-9]{1,19}", str(upload_id)):
+            raise DocumentError("material_not_found", "文档材料不存在或无法访问。", 404)
+        result = DOCUMENT_IMPORT_SERVICE.material(STORE, user["id"], int(upload_id))
+        return ocr_json({"status": "success", "upload": serialize_document_upload(result["upload"]),
+                         "pages": result["pages"], "warnings": result["warnings"]})
+    except (DocumentError, OcrError) as exc:
+        return document_error(exc)
+    except Exception:
+        return document_error(DocumentError("material_unavailable", "材料预览暂不可用；原件及已保存文字仍可下载。", 503))
+
+
 def serialize_ocr_upload(upload):
     return {**serialize_upload(upload), "confirmed_text": upload["confirmed_text"]}
 
@@ -4899,14 +5022,16 @@ def handle_ocr_material(user, upload_id):
     return ocr_json({"status": "success", "upload": serialize_ocr_upload(upload)})
 
 
-def read_ocr_json_body(handler):
+def read_ocr_json_body(handler, max_bytes=MAX_BODY_BYTES):
     try:
+        if hasattr(handler.headers, "get_all") and len(handler.headers.get_all("Content-Length", [])) != 1:
+            raise ValueError()
         value = handler.headers.get("Content-Length", "")
         if not re.fullmatch(r"[0-9]+", value) or handler.headers.get("Transfer-Encoding"):
             raise ValueError()
         size = int(value)
-        if size > MAX_BODY_BYTES:
-            raise OcrError("body_too_large", "请求超过 6 MiB 上限。", 413)
+        if size > max_bytes:
+            raise OcrError("body_too_large", "请求超过大小上限。", 413)
         if size <= 0:
             raise ValueError()
         body = handler.rfile.read(size)
@@ -5112,6 +5237,13 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
             user, error = require_user(self)
             send_response_tuple(self, error or handle_ocr_material(user, ocr_material_match.group(1)))
             return
+        document_material_match = re.fullmatch(r"/api/documents/materials/(\d+)", path)
+        if document_material_match:
+            user, error = require_user(self)
+            response = (document_error(DocumentError("authentication_required", "请先登录。", 401)) if error
+                        else handle_document_import_material(user, document_material_match.group(1)))
+            send_response_tuple(self, response)
+            return
         if path == "/health":
             send_response_tuple(self, json_response({"status": "ok"}))
             return
@@ -5233,6 +5365,23 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path in {"/api/documents/preview", "/api/documents/recognize-page", "/api/documents/confirm"}:
+            user, error = require_user(self)
+            if error:
+                self.close_connection = True
+                send_response_tuple(self, document_error(DocumentError("authentication_required", "请先登录。", 401)))
+                return
+            try:
+                payload = read_ocr_json_body(self, MAX_DOCUMENT_BODY_BYTES)
+                handler = {"/api/documents/preview": handle_document_import_preview,
+                           "/api/documents/recognize-page": handle_document_import_recognize_page,
+                           "/api/documents/confirm": handle_document_import_confirm}[path]
+                response = handler(user, payload)
+            except OcrError as exc:
+                self.close_connection = True
+                response = document_error(exc)
+            send_response_tuple(self, response)
+            return
         if path in {"/api/ocr/preview", "/api/ocr/confirm"}:
             user, error = require_user(self)
             if error:
