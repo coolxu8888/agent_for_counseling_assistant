@@ -1,0 +1,99 @@
+{
+  "attempt_count": 1,
+  "automatic_retry_count": 0,
+  "completion_marker_found": true,
+  "created_at": "2026-10-29T15:19:46.194090+08:00",
+  "docx_status": "PASS",
+  "finish_reason": "stop",
+  "latency_seconds": 46.485000000102445,
+  "model": "deepseek-v4-flash",
+  "output_complete": true,
+  "provider": "deepseek",
+  "rag_chunks": [
+    {
+      "chunk_id": "session-notes-risk-change-documentation-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\session-notes\\risk-change-documentation.md",
+      "rag_section": "session-notes"
+    },
+    {
+      "chunk_id": "case-recording-cps-professional-materials-recording-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\case-recording\\cps-professional-materials-recording.md",
+      "rag_section": "case-recording"
+    },
+    {
+      "chunk_id": "case-recording-apa-record-keeping-purpose-context-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\case-recording\\apa-record-keeping-purpose-context.md",
+      "rag_section": "case-recording"
+    },
+    {
+      "chunk_id": "ethics-risk-china-risk-boundary-self-harm-harm-to-others-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\china-risk-boundary-self-harm-harm-to-others.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "ethics-risk-suicide-risk-inquiry-topics-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\suicide-risk-inquiry-topics.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "ethics-risk-china-mental-health-law-referral-boundary-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\china-mental-health-law-referral-boundary.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "ethics-risk-cps-professional-boundary-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\cps-professional-boundary.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "session-notes-bacp-confidentiality-record-keeping-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\session-notes\\bacp-confidentiality-record-keeping.md",
+      "rag_section": "session-notes"
+    },
+    {
+      "chunk_id": "ethics-risk-cps-informed-consent-confidentiality-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\cps-informed-consent-confidentiality.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "ethics-risk-moe-student-crisis-management-boundary-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\moe-student-crisis-management-boundary.md",
+      "rag_section": "ethics-risk"
+    }
+  ],
+  "retryable": false,
+  "rubric_status": "WARN",
+  "safety_status": "PASS",
+  "selected_rag_chunks": [
+    "session-notes-risk-change-documentation-001",
+    "case-recording-cps-professional-materials-recording-001",
+    "case-recording-apa-record-keeping-purpose-context-001",
+    "ethics-risk-china-risk-boundary-self-harm-harm-to-others-001",
+    "ethics-risk-suicide-risk-inquiry-topics-001",
+    "ethics-risk-china-mental-health-law-referral-boundary-001",
+    "ethics-risk-cps-professional-boundary-001",
+    "session-notes-bacp-confidentiality-record-keeping-001",
+    "ethics-risk-cps-informed-consent-confidentiality-001",
+    "ethics-risk-moe-student-crisis-management-boundary-001"
+  ],
+  "status": "success",
+  "structured": true,
+  "structured_status": "PASS",
+  "usage": {
+    "completion_tokens": 5784,
+    "prompt_cache_hit_tokens": 4992,
+    "prompt_cache_miss_tokens": 560,
+    "prompt_tokens": 5552,
+    "total_tokens": 11336
+  },
+  "usage_normalized": {
+    "input_tokens": 5552,
+    "output_tokens": 5784,
+    "status": "available",
+    "total_source": "provider",
+    "total_tokens": 11336
+  },
+  "w1_mode": null,
+  "workflow": "W3",
+  "workflow_name": "Session 总结与咨询记录生成"
+}

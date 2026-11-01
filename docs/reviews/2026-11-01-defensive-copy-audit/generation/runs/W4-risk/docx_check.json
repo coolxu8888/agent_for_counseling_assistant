@@ -1,0 +1,9 @@
+{
+  "issues": [
+    {
+      "level": "ERROR",
+      "message": "DOCX rendering skipped because generation did not pass completeness and structure checks."
+    }
+  ],
+  "status": "FAIL"
+}

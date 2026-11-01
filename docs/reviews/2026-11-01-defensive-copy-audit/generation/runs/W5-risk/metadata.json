@@ -1,0 +1,81 @@
+{
+  "attempt_count": 1,
+  "automatic_retry_count": 0,
+  "completion_marker_found": true,
+  "created_at": "2026-10-29T15:20:37.713790+08:00",
+  "docx_status": "PASS",
+  "finish_reason": "stop",
+  "latency_seconds": 34.187000000150874,
+  "model": "deepseek-v4-flash",
+  "output_complete": true,
+  "provider": "deepseek",
+  "rag_chunks": [
+    {
+      "chunk_id": "next-session-planning-bounded-next-session-plan-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\next-session-planning\\bounded-next-session-plan.md",
+      "rag_section": "next-session-planning"
+    },
+    {
+      "chunk_id": "ethics-risk-cps-professional-boundary-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\cps-professional-boundary.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "case-recording-cps-professional-materials-recording-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\case-recording\\cps-professional-materials-recording.md",
+      "rag_section": "case-recording"
+    },
+    {
+      "chunk_id": "theory-frameworks-cbt-next-session-planning-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\cbt-next-session-planning.md",
+      "rag_section": "theory-frameworks"
+    },
+    {
+      "chunk_id": "theory-frameworks-psychodynamic-next-session-planning-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\psychodynamic-next-session-planning.md",
+      "rag_section": "theory-frameworks"
+    },
+    {
+      "chunk_id": "theory-frameworks-humanistic-next-session-planning-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\humanistic-next-session-planning.md",
+      "rag_section": "theory-frameworks"
+    },
+    {
+      "chunk_id": "theory-frameworks-integrative-next-session-planning-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\integrative-next-session-planning.md",
+      "rag_section": "theory-frameworks"
+    }
+  ],
+  "retryable": false,
+  "rubric_status": "WARN",
+  "safety_status": "WARN",
+  "selected_rag_chunks": [
+    "next-session-planning-bounded-next-session-plan-001",
+    "ethics-risk-cps-professional-boundary-001",
+    "case-recording-cps-professional-materials-recording-001",
+    "theory-frameworks-cbt-next-session-planning-001",
+    "theory-frameworks-psychodynamic-next-session-planning-001",
+    "theory-frameworks-humanistic-next-session-planning-001",
+    "theory-frameworks-integrative-next-session-planning-001"
+  ],
+  "status": "success",
+  "structured": true,
+  "structured_status": "PASS",
+  "usage": {
+    "completion_tokens": 4677,
+    "prompt_cache_hit_tokens": 3456,
+    "prompt_cache_miss_tokens": 535,
+    "prompt_tokens": 3991,
+    "total_tokens": 8668
+  },
+  "usage_normalized": {
+    "input_tokens": 3991,
+    "output_tokens": 4677,
+    "status": "available",
+    "total_source": "provider",
+    "total_tokens": 8668
+  },
+  "w1_mode": null,
+  "workflow": "W5",
+  "workflow_name": "Next-session plan"
+}

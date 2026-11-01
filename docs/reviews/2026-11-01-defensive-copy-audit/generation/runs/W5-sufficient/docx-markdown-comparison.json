@@ -1,0 +1,14 @@
+{
+  "nonheading_markdown_lines": 43,
+  "lines_absent_from_docx": [
+    "0-5分钟：简短签到，确认本次议题与当前风险状态。",
+    "5-15分钟：回顾上周非紧急消息延迟10分钟检查实验及睡前边界。",
+    "15-30分钟：用情境—想法—情绪—行为循环细化一次反馈事件，进行引导性发现。",
+    "30-40分钟：练习证据检验与替代解释，区分“改两处”与“整个人不合格”。",
+    "40-45分钟：协商可选的小步行为任务和睡前工作消息边界。",
+    "45-50分钟：总结、询问反馈、收尾并再次简短风险询问。",
+    "45-50分钟：总结本次对“具体反馈与整体自我评价”的区分；询问来访者对会谈的反馈；确认可选任务、下次时间和睡前边界回顾；再次简短风险询问。"
+  ],
+  "docx_text_path": "audit-output\\2026-10-29-defensive-copy\\generation\\runs\\W5-sufficient\\docx-body.txt",
+  "method": "exact paragraph substring excluding Markdown headings; intended only to locate semantic differences for manual review"
+}

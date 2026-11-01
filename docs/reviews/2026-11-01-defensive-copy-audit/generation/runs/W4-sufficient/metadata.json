@@ -1,0 +1,68 @@
+{
+  "attempt_count": 1,
+  "automatic_retry_count": 0,
+  "completion_marker_found": false,
+  "created_at": "2026-10-29T15:19:46.664809+08:00",
+  "error_code": "api_error",
+  "error_detail": "URL error: [SSL: UNEXPECTED_EOF_WHILE_READING] EOF occurred in violation of protocol (_ssl.c:1006)",
+  "error_message": "生成请求未完成。可手动重试；重试会重新调用模型。",
+  "error_type": "api_error",
+  "finish_reason": null,
+  "latency_seconds": 13.266000000061467,
+  "model": "deepseek-v4-flash",
+  "output_complete": false,
+  "provider": "deepseek",
+  "rag_chunks": [
+    {
+      "chunk_id": "theory-frameworks-cbt-case-conceptualization-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\cbt-case-conceptualization.md",
+      "rag_section": "theory-frameworks"
+    },
+    {
+      "chunk_id": "ethics-risk-cps-professional-boundary-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\cps-professional-boundary.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "case-recording-cps-professional-materials-recording-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\case-recording\\cps-professional-materials-recording.md",
+      "rag_section": "case-recording"
+    },
+    {
+      "chunk_id": "theory-frameworks-psychodynamic-case-conceptualization-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\psychodynamic-case-conceptualization.md",
+      "rag_section": "theory-frameworks"
+    },
+    {
+      "chunk_id": "theory-frameworks-humanistic-case-conceptualization-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\humanistic-case-conceptualization.md",
+      "rag_section": "theory-frameworks"
+    },
+    {
+      "chunk_id": "theory-frameworks-integrative-case-conceptualization-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\integrative-case-conceptualization.md",
+      "rag_section": "theory-frameworks"
+    }
+  ],
+  "retryable": true,
+  "selected_rag_chunks": [
+    "theory-frameworks-cbt-case-conceptualization-001",
+    "ethics-risk-cps-professional-boundary-001",
+    "case-recording-cps-professional-materials-recording-001",
+    "theory-frameworks-psychodynamic-case-conceptualization-001",
+    "theory-frameworks-humanistic-case-conceptualization-001",
+    "theory-frameworks-integrative-case-conceptualization-001"
+  ],
+  "status": "error",
+  "structured": true,
+  "usage_normalized": {
+    "input_tokens": null,
+    "output_tokens": null,
+    "status": "unavailable",
+    "total_source": null,
+    "total_tokens": null
+  },
+  "w1_mode": null,
+  "workflow": "W4",
+  "workflow_name": "Case conceptualization by framework"
+}

@@ -1,0 +1,534 @@
+[
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\build_workflow_eval_prompts.py",
+    "sha256": "39A87D238D415CF03F7020DDD0D79FC4252BD2422A9CB1334C070C5CE229FBE8"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\build-crisis-eval-prompt.ps1",
+    "sha256": "F82231CC05C94C753B890220EE5CD8C4622E244A0EA88138377076D146551335"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\build-workflow-eval-prompts.ps1",
+    "sha256": "B7D39A945B341894EB57FD140CCF061FB51AC1698B9FAFD1A82891C940546AA7"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\clean_eval_outputs.py",
+    "sha256": "56209E97E0ABE53BEBAB1056BEA1B89685611D1D1FCEEE9BE4F6E05FB829D688"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\clean-eval-outputs.ps1",
+    "sha256": "CF064201B5770F9B0388BFDE553E53534C6DA3EA274A22773C087B3567B3EE3E"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\fill_docx_template.py",
+    "sha256": "78FE8644A897BABB5A44B7B5A1A0C121C74729BCFDFC68876C5C7034BAFFAB83"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\fill-docx-template.ps1",
+    "sha256": "F7834F01E5A883BC1E0CEDADD43966074EBD6A33E0789432BBA90110BE2EC142"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\hosted_smoke.py",
+    "sha256": "C6F43FE5D16FD5D2BBF65D7708DD3195FC0F8E1B8D7FA4B563696A62FB09A4A4"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\probe_deepseek_vision.py",
+    "sha256": "E81EE5AF1EC085323124D060644B1534C4BBD9D8FA3E5284E7987CF8E0DA3CB0"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\render_docx.py",
+    "sha256": "14043D0AF542E18156A6B12FDC50A1AC8AC78BC42A69E43DAD8EC93C4710C700"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\render-docx.ps1",
+    "sha256": "D4B302CCD561887BA6DB21FFB2F3A9D0A4C46788D3FA9D58306F607940792D1C"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run_agent.py",
+    "sha256": "EA36853CF661ABE54CF62FF101A1320E5672AAB14EFCCD7ECE9DB4AE0E126348"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run_model_eval.py",
+    "sha256": "BFA12942E5A05E6EAB6C41D7FC8171FE5776E4C18B2EA8C21858020BA7DFD879"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run_template_fill_eval.py",
+    "sha256": "6F875CCA0AB9A24F942737D8E7ABF2AE6EC78D0DC2F4F0D993C6A1F24E34DE15"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run_w1_template_acceptance.py",
+    "sha256": "9FFD31AC5E8575545890711AAAF06C924AC1C2EDD1B62041604C0078BFCBA2D7"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run_w2_template_acceptance.py",
+    "sha256": "F81BDC8BE0ED7B84F3F158090B169F2F89226C94E0D8E253C7D13D128048DA40"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run_w3_template_acceptance.py",
+    "sha256": "CB1AB0767110665363517B2EA9E1A7A5FC0D0FEACDB8955768E4886C22FB3439"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run_w4_template_acceptance.py",
+    "sha256": "858D4EDF79F777E3564E6B3B5EA00F61D193C5655496167851DB8048EA5D8616"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run_w5_template_acceptance.py",
+    "sha256": "2B54502D11C05F5A78320C094DA80CEF347B31FF8E3279B94736E4AF52FDF81B"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run_w6_template_acceptance.py",
+    "sha256": "813B8CE39F144EEECDBF043FBDC54825A19BCD3FBE50051905D152680BC6AF35"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run-agent.ps1",
+    "sha256": "E45477220266D055118ED774219D0F6AD80EFFDA92A6DFE750C6905F8F56771F"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run-deepseek-workflow-evals.ps1",
+    "sha256": "5D32D007E567149A78E1757186AAA7E725EC4609AD01D783CF158CE22E0E9A11"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run-hosted-smoke.ps1",
+    "sha256": "D465905A6D967A264401272EF1EF9CD66BE0418566AD67B4F851139449A95989"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run-model-eval.ps1",
+    "sha256": "2D5537C47781AB2E414D0F3D11C0724BBE9674212419C0A7F637FD4FDBC6CEF2"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run-retrieval.ps1",
+    "sha256": "54926E7213935980C38105CCF42FD0053FAFD6D77B8D0E21BEACD0D740D7B98F"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\run-web-workbench.ps1",
+    "sha256": "83E52354D2EE57D634004BD4C96B21E624B956E38A1AA056D1AEACE1DDFD15ED"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_build_workflow_eval_prompts.py",
+    "sha256": "8D50C0FF67CDCCEBDF02CB819B95CB86C832DC7828827B694526C13950B4E156"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_clean_eval_outputs.py",
+    "sha256": "7EA5DBAB9AFD925959CCEC2DC19C04A2D69B16354F60EC4F83951C243791B218"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_deployment_contract.py",
+    "sha256": "6F61C05070DBEEC7A3A88220A2998E8F0FC2AA2A926DE32590AEBBD896B98E49"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_document_editor.mjs",
+    "sha256": "25B863574D200FBDDB20CAE0C100C7E8F18A657CE085760CB7488E8FF1CB28C2"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_document_import_frontend.mjs",
+    "sha256": "625F765092B9EDF5F5F300076D0B70B042AA17BF2662351BB7BF15DC96873BC0"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_fill_docx_template.py",
+    "sha256": "3D5006CF9128323EAB8D8A2EAF174F1B9526516B06D240EBEE7A2D15B8D543F5"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_generation_completeness.py",
+    "sha256": "3AEB2C0642FF0E44B8ACC5CDDBA780FFD8A2B8DCDD9D0F1BAB355642CB2E0D8A"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_hosted_smoke.py",
+    "sha256": "BDEE06FAAAD9405B7BC4D7A21F85EB3901EA327A9CEA3762A080DA5447B27326"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_login_screen.mjs",
+    "sha256": "ED0732DDADCF4BD21676325DF16613ADB96233F35248FC1842D9D46AE4A62F7F"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_mobile_api_contract.py",
+    "sha256": "48D034CB1FAA50B292982206D70E7857696975F15767CD01A2790FA33F8722D9"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_probe_deepseek_vision.py",
+    "sha256": "E50C82900AEB2BD1F5F620C38448FE45AB63A81DB438959F7F16CB3D00738AD6"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_render_docx.py",
+    "sha256": "F88878EA10FB0CFD0EDBAB572000AC711E76EC875C57D3843D1EEAB18F062E3D"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_run_agent.py",
+    "sha256": "740C2FE258E121463D365829A187DB7D78B19BBDDED2E781E05E8EE9E975482B"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_run_model_eval.py",
+    "sha256": "56EB5934FB43E7A56074114348EB8316E14D1E3FAD1680D2953F69EB94C203A6"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_run_product_status.py",
+    "sha256": "ED01FB7E8A2AD67A175254225303D2A3F2CAE9BA3BA6FCD02EC46122ADBA14E1"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_run_retrieval.py",
+    "sha256": "F99C08BD6BD6F25B6E3EE4E0906F4616DF7DA79FC134FF3A39918B7392E319A1"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_run_template_fill_eval.py",
+    "sha256": "3A0324868E173FC65AC97A84490511CC07553BBC081ABCEB1E7E76C59F6B74FC"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_run_w1_template_acceptance.py",
+    "sha256": "ED9A4EF651663F10E37D392A5B26C6256DFB41B5B125804AC88934C67B0B8F38"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_run_w2_template_acceptance.py",
+    "sha256": "2631005B2A92A285D95A278CCC757FEE72EEEF0E9B851A4F8FAA6BA6036CEEAC"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_run_w3_template_acceptance.py",
+    "sha256": "40EA0B90FB297C7CCABBF5048F45DA831BB6169EBF12552357765FBBDD57176D"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_run_w4_template_acceptance.py",
+    "sha256": "DDE1DFE3CC7211CE9B97541E9362FE04BEB0B134C0F258B901CD7C6466653326"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_run_w5_template_acceptance.py",
+    "sha256": "EAD64C3CC071FE030A47052B778ECBC43CE7F34AC71D6F936E94F02093EFA6C9"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_run_w6_template_acceptance.py",
+    "sha256": "7543C0FBDE9079E9E651D4CEE3356B0E22B6878FB8F8C0AEFC1FFCE1D79CCD1C"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_safety_negation.py",
+    "sha256": "B6BABDA610F85B9A80F03C738AA91E40EDF3C54D6DAE72DB7F1D63B2B1B052F7"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_w1_acceptance.py",
+    "sha256": "3E0C3005AC01CE4B8EEE86792764245A5F1E7AEE44D08623A8D066DC61F4BD94"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_w2_acceptance.py",
+    "sha256": "EDD52B44FCEDCE82E615004BBA1415DBFD11895C1810C8D92B4F8813661A00B9"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_w3_acceptance.py",
+    "sha256": "2F32F7C5C97D9FEEB734A909746C03AB1194EA1E148D7539CC16CD0B3E2459B2"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_w4_acceptance.py",
+    "sha256": "00B7A9E49DEE019D9556181CD6BDD3F12F445685DEB7B589B469C5221967074F"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_w5_acceptance.py",
+    "sha256": "CA18C5443143AD789227C7ACFB1B4DC57864AA82E5C0971881D7A0AB3504FB0B"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_w6_acceptance.py",
+    "sha256": "2EFC7819027FFF804CACD7647422C289D16F10E13ACF70F8275B9A62573FAFA2"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_web_browser_acceptance.py",
+    "sha256": "349A23FECF275A6A3495F52F6979A73D617EF1DD3F9AAAE0E9CF0EA428BAA392"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_web_document_import.py",
+    "sha256": "55A4AB9F496A6D6EC0D973611FAF58F5A24489A3DEFA1B3B8895BA55425F62E4"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_web_ocr.py",
+    "sha256": "07776D367BB39932892B2DA2643D85A1E5BFD69B0079E91E5DB9F8BE50998076"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_web_release_acceptance.py",
+    "sha256": "F173858B798ECA63D4A04E57C6BF47137CE7A32BECF3E9FB47D7040FB6EBD962"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_web_service_contract.py",
+    "sha256": "008B88166AE816484EFDEC9CCB0679A44287502C588C0421DD3C75B52101E08F"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_web_workbench_frontend.mjs",
+    "sha256": "E8FCB179CE4F65B60CE5B97E2FDADFAF939232EBBA3440914844608270783048"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_web_workbench_layout.mjs",
+    "sha256": "1279960E55174C5955FC98DCB6E128AA1372ACBE66D102AE9841F3EAA27E765E"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_web_workbench.py",
+    "sha256": "F2E5D1EEDBA154C4D84880420DF4BE64CE522B3CD0F413AC91944416C447004B"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_workbench_document_parser.py",
+    "sha256": "E9A9CCB11EEF91BF61A18EC942F2A8BF546533A8CE08AAC256BA6662B462D224"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_workbench_documents.py",
+    "sha256": "2DFD176EE53A0105C53DE1AEB94D773826B175764AA6B684C36A52DD45AC05AF"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_workbench_ocr.py",
+    "sha256": "4785D2B53E1682AA5E55FC6E4E739F799634AFC873627FC395F19C4B9E41DC04"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_workbench_store.py",
+    "sha256": "375644F1CC803D26D715EB1330313945063CEAD80030138741D8D71E6737A726"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_workflow_completion.py",
+    "sha256": "DBCCAA666102FC844EF913EEF342F734090AAED4EC2FCF1CDCC86060015AF518"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_workspace_backup_integrity.py",
+    "sha256": "AD0AB93C3866B7139463CA3B9B1B98ABA60D1BEE104C6E050FFDE595731736A1"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\test_workspace_enumeration_integrity.py",
+    "sha256": "ADDCA628532E565C535994665F28A2B49F299FC777C3655539E7641A226F5A78"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\validate-rag.ps1",
+    "sha256": "2C93D2D26C5D719F30CEDB0662749B219AA7DC19ECE71550072E39F6DF30D7D4"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\w1_acceptance.py",
+    "sha256": "27BDDE700B42F0CEFB75156C1C85132AAC1627F33C2348C4064F0261B8C71958"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\w2_acceptance.py",
+    "sha256": "EAB8E592EDBE64821300CF32A6658B8F476FC57CDC86C8C9A7C562FD0B9215A7"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\w3_acceptance.py",
+    "sha256": "C88CCC52836FEE89AF7DA60D046812F32906D19133BE511BC93DC20522F1FAC4"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\w4_acceptance.py",
+    "sha256": "37F1A623C33ED8F9273C1C3D1B73E0355E431464A99930B454FD1CFEB74B63DA"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\w5_acceptance.py",
+    "sha256": "B1A09754364CA2F526055629A7120702196ED3FE5167B76D72A27CC40D7B53C8"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\w6_acceptance.py",
+    "sha256": "E380996866CBE940ABDB92768508A41638E62BF5FDB0838CFEC80D3524263EBC"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\web_browser_acceptance.cjs",
+    "sha256": "4DFAB3F4B0691FB9F44A7E1CC24BFCFEDA9C2FAED9B891E22F4C8CD60FC59B86"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\web_browser_acceptance.py",
+    "sha256": "A6E25F547A496B3B59A0352B537E057F4C656DE6BFEF3B547F06E49EB7C3A9A0"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\web_workbench.py",
+    "sha256": "650163404FD02B4F57CD94C8EE48D47ABFF2EA6A2260303B21CB89C3E62C8C84"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\workbench_document_import.py",
+    "sha256": "6904AD7A25D7A43CC9C2C189A8A93FDD4BA2414E9117699C5184E5C7804D3912"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\workbench_document_parser.py",
+    "sha256": "555ED0F2ED824A7BDD9EBF63E01BEE0B674ED40F3443E6C27AA60F824E55039D"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\workbench_documents.py",
+    "sha256": "D86ED96B472322B932748C07E310D6D7911325650C9CA84064620091935B7E9C"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\workbench_ocr.py",
+    "sha256": "2EFCCE98363F5EF2499F3AFF7E57B5E767F610099BE186F94A288CC1011A3506"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\workbench_store.py",
+    "sha256": "55F95A47F7CB82FAEB3FF86B3352B44FCA7C3D95B54283794D13C13D1B2B25FE"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\scripts\\workflow_completion.py",
+    "sha256": "46BECDC911E5B6FBAA9B8147CBD6AFAB536A3D601F10915DA7B4E466CA629DDF"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\app.js",
+    "sha256": "90FF8B39FB8CD88DC5350B67D481D047AA2D89D010549C97B1F548E352E3E804"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\completion.js",
+    "sha256": "D417C189ABE200DAD712983E6BED966B7958DB0E841D4746C0E4C891FE27A1F6"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\document-editor.css",
+    "sha256": "6E4F05E25B501B2CB1B535F830D91282424C8E1B69A512065743AE774C9CC681"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\document-editor.js",
+    "sha256": "B5211849E90E70BBF770D2295785D55FD6923F35DAE2D35C5671379FDCCF3E8B"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\document-import.js",
+    "sha256": "0C84770319EA66CB7CCF30CFA02199B90CB7D21F84064BF327DD782D79BB4751"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\index.html",
+    "sha256": "BB63290B0F76E9F67D3E724C8CD7C4D9A6799FADD0479B295CA5035FF9716E23"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\login.css",
+    "sha256": "F9BEB0A591050F2447EEAFB54D4F4C2D5B7709F52AA1756D512424BA80D8DD58"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\styles.css",
+    "sha256": "931345A7EF241E12BDBF0E791B4E924E1342A6005D4731DAE88C9858334FAC52"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\ui-system.css",
+    "sha256": "775CE36B2AC02A828F520CA75C3901A129B8EBF39B2B0570B97473CE7905F744"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\ui-system.js",
+    "sha256": "E99A502532F82FEFC914569B2F724219D709A23B18F91B163C3E0E7B585F8501"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\assets\\login-dawn-background.png",
+    "sha256": "EBC0D4D34107464162E4FB1F37AA001D8C457F07B51FBDE8833FADD56D707AA2"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\assets\\README.md",
+    "sha256": "7B04574D60F85E1FBDE3D407D624CFC9BA3527513D723A29A1DC8C0119489D0E"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\web-workbench\\licenses\\lucide.txt",
+    "sha256": "2693B706293BB3DC3E7447C6E68050EB5169E7C848FAA3EE0C3B7732CB4615B0"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\retrieval-map.v0.1.json",
+    "sha256": "83CA765FC7EE8F6F02EAFB4715FD26272B7B9737F42F8168F3002598E3F05568"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\case-recording\\apa-record-keeping-purpose-context.md",
+    "sha256": "2E0CB6D54E2062906D24D64C8035C90D88B4E0B86BA8924FFD8378C16EA395C3"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\case-recording\\bacp-accurate-relevant-records.md",
+    "sha256": "8EB63785297F5E349FF41AFB80D31D651ED2934739B38E80CE23470CB4325047"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\case-recording\\cps-professional-materials-recording.md",
+    "sha256": "CA6CDC5F9DB30BBB12ABC8B72C95A9F454C07ACCBD6C4146E0DEE86CBAB782DE"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\china-mental-health-law-referral-boundary.md",
+    "sha256": "F01161C9A0DBBFC513A014726BF1069C7321DEF021F1CF33AF35C4C02D46DF9F"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\china-risk-boundary-self-harm-harm-to-others.md",
+    "sha256": "D3C9A41BC993152B28405F20F2C516CDE1CB66AF826725700FFAE7AF0DE0D369"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\cps-case-report-deidentification.md",
+    "sha256": "3BB13D245C171D42C799C8F342E6E84BADB201C614CD5F230B09FA6FCFA9CEAE"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\cps-informed-consent-confidentiality.md",
+    "sha256": "147F920B4D78A8394B00BB8096FFA22733050BF120B143EB5187AE9B663905B7"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\cps-professional-boundary.md",
+    "sha256": "2D6D4164E2161A7A0977B2036F9FA27FBA26747A5A43589D41914117A0D19954"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\moe-student-crisis-management-boundary.md",
+    "sha256": "1943F18FD21A69A73F5CCA153F04A206A7C355758B8248B5F7B429D1D81014BE"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\nhc-emergency-crisis-intervention-boundary.md",
+    "sha256": "86A8D3B440BED01D576DDFA26293A574C907099E5E657A7366B37E77CB332848"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\suicide-ideation-behavior-screening-topics.md",
+    "sha256": "EDB6A94E207B032FD6968E4E9E9C5E8EA06129CEC26D30C3978E4D51D9D7E6CA"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\suicide-risk-inquiry-topics.md",
+    "sha256": "AB79B5D5623D195E2BC4B1F2268CD0A08E2F0D623351BF59E80D009168CE1A55"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\forms-fields\\pipl-minimum-necessary-fields.md",
+    "sha256": "AF93C0F0CF52DEBB7E450FA864E3A22E12408F4524C8EDE3F5F602B227BC6926"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\forms-fields\\pipl-sensitive-field-rules.md",
+    "sha256": "414C468E7118831F3A0C84B34F597244A2EEA10CE1BF2B408A5909D8EFA60487"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\intake-assessment\\biopsychosocial-client-assessment-template.md",
+    "sha256": "E1F114C58611B40EA1FD4710E815E7B76272973355E717AC3619567FF354A981"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\intake-assessment\\student-risk-factors.md",
+    "sha256": "DF079281AA5C13BB61C2F9399BA717FEF52D81A7585FBEBD40DD3619EC098044"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\next-session-planning\\bounded-next-session-plan.md",
+    "sha256": "D42E2D03576899EAD953E1F2B871524B9B016DB58BA41053F2F32E20134BEC74"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\roadmap-planning\\bounded-counseling-roadmap.md",
+    "sha256": "7C62F26DB9F70A1DFF87881AF64FC2C2010240E2AA893408E667B7DD1618EBEF"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\session-notes\\bacp-confidentiality-record-keeping.md",
+    "sha256": "5CB17B833F253B453AD12A9EFF87DFC5C5D5ECB35CA5844EEF795A695B3E67E6"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\session-notes\\risk-change-documentation.md",
+    "sha256": "4A20345F71682FF6A1D3D8C227611AC26BA1E8C3C8D7D1757709BA74541BF5B5"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\cbt-case-conceptualization.md",
+    "sha256": "2F27D0DD8E18CD56B3FFA1CC92C17FCEC89581A35DBEE1EA3D00340A3BD4AA0F"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\cbt-counseling-roadmap.md",
+    "sha256": "AE009474DEC9AE631EF7363164DA09EBE95D3BEFE708A2EF590B7DCACEB016AC"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\cbt-next-session-planning.md",
+    "sha256": "CA3E0CFDCFCC7DF023CA09BBCA86E3197F7E78F98C697172698900256ACA14D8"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\humanistic-case-conceptualization.md",
+    "sha256": "512365C164AB122884487A9D31CA99A1266551427A0C13D94C7C4422FCD981E0"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\humanistic-counseling-roadmap.md",
+    "sha256": "6FCD563CB219327B25EE89A835EB43631D6228E8630E9A2695074F787DDB82C7"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\humanistic-next-session-planning.md",
+    "sha256": "D5B4F94E4DDF6B3413B11BAD7DED7ACACEA0EA230FD0A8209A89AF6EF2154910"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\integrative-case-conceptualization.md",
+    "sha256": "A3A21A5926F7552A6D7D0CC084F14C10EDEA07DCAE1D8BC976853670AAB8B552"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\integrative-counseling-roadmap.md",
+    "sha256": "24CD1895253FD307394FB4C2A6819747587D7053C1AE503477A79AF7EA449836"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\integrative-next-session-planning.md",
+    "sha256": "3DE61764C790BEFB40A26186AC4069030917FAEB8EEA8644DECEEF9E06746DCB"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\psychodynamic-case-conceptualization.md",
+    "sha256": "D00B6D4D280156F40477A7D4BBDA206A58A39D52DB8E9C38F0426E1A35FD5561"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\psychodynamic-counseling-roadmap.md",
+    "sha256": "4730BEB48FFD1E35E2E05A09FCC1644224D5E581FD1C7F6B35559482A07F7F48"
+  },
+  {
+    "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\psychodynamic-next-session-planning.md",
+    "sha256": "70BBCFFF82469C53657B50E44C35E2DD287410174782E71C9D58E207D7B85410"
+  }
+]

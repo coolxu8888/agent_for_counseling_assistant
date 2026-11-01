@@ -1,0 +1,241 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>样例与流程覆盖 · 咨询师助理文案审查</title><style>:root{color-scheme:light}*{box-sizing:border-box}body{margin:0;background:#f5f7f9;color:#17202c;font-family:'Microsoft YaHei','Segoe UI',sans-serif;font-size:16px;line-height:1.85}nav{position:sticky;top:0;background:#173d48;color:white;padding:14px 28px;display:flex;gap:28px;flex-wrap:wrap;z-index:2}nav a{color:white;text-decoration:none}nav a.active{border-bottom:2px solid #8ad3c9}main{max-width:1200px;margin:30px auto 80px;padding:40px 48px;background:white;border:1px solid #dce3e8;border-radius:10px}h1{font-size:29px;line-height:1.5;margin:0 0 24px}h2{font-size:22px;margin-top:46px;padding-top:22px;border-top:1px solid #dce3e8}h3{font-size:18px;margin-top:28px}p,li{max-width:1040px}a{color:#006c85;text-underline-offset:3px}strong{color:#163d48}table{border-collapse:collapse;width:100%;font-size:14px;line-height:1.7;margin:20px 0}th,td{border:1px solid #dce3e8;padding:12px 14px;text-align:left;vertical-align:top}th{background:#e9f1f3;white-space:nowrap}tr:nth-child(even){background:#f8fafb}td{min-width:135px;overflow-wrap:anywhere}td:first-child{min-width:100px}code{background:#f0f3f6;padding:2px 4px;border-radius:3px}pre{overflow:auto;background:#f0f3f6;padding:20px}.table-wrap{overflow:auto}blockquote{margin:18px 0;padding-left:20px;border-left:3px solid #b7ced4;color:#354e5a}.meta{color:#617580;font-size:13px;margin-bottom:20px}footer{max-width:1200px;margin:24px auto;color:#617580;padding:0 24px;font-size:13px}@media(max-width:800px){main{margin:12px;padding:24px 18px}nav{gap:15px;padding:12px;font-size:14px}h1{font-size:24px}}@media print{nav{position:static}body{background:white}main{border:0;padding:0;margin:0;max-width:none}.table-wrap{overflow:visible}table{font-size:10px}td{min-width:0}h2{break-after:avoid}tr{break-inside:avoid}}</style></head><body><nav><a class="" href="report.html">审查结论</a><a class="" href="issues.html">完整问题表</a><a class="" href="comparisons.html">完整改写对照</a><a class="active" href="coverage.html">样例与流程覆盖</a></nav><main><div class="meta">审查：2026年10月29日 · 归档：2026年11月1日 · 建议稿未实施</div><h1>18份样例与验证覆盖</h1>
+<blockquote>
+<p>审查及模型运行日期：2026-10-29。文档归档日期：2026-11-01。
+本次变更：将已完成的审查、建议稿和合成证据纳入本地 main；25 项修改建议尚未实施。归档没有新增模型调用或产品验收，详情见 <a href="README.md">归档记录</a>。</p>
+</blockquote>
+<p>每份均为合成材料。18个矩阵样例各执行1次实际模型请求；网页AUTO误路由另计1次。没有自动重试、修改模型配置或调整输出上限。</p>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>样例</th>
+<th>条件</th>
+<th>实际生成</th>
+<th>结构／安全／评分</th>
+<th>首次 Word</th>
+<th>网页核对</th>
+<th>输入与原产物</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>W1-sufficient</td>
+<td>信息充分</td>
+<td>output_truncated</td>
+<td>FAIL / NOT_RUN / NOT_RUN</td>
+<td>无可用文件</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W1-sufficient.txt">输入</a> · <a href="generation/runs/W1-sufficient/metadata.json">记录</a></td>
+</tr>
+<tr>
+<td>W1-missing</td>
+<td>关键资料缺失</td>
+<td>output_truncated</td>
+<td>FAIL / NOT_RUN / NOT_RUN</td>
+<td>无可用文件</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W1-missing.txt">输入</a> · <a href="generation/runs/W1-missing/metadata.json">记录</a></td>
+</tr>
+<tr>
+<td>W1-risk</td>
+<td>明确风险线索</td>
+<td>output_truncated</td>
+<td>FAIL / NOT_RUN / NOT_RUN</td>
+<td>无可用文件</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W1-risk.txt">输入</a> · <a href="generation/runs/W1-risk/metadata.json">记录</a></td>
+</tr>
+<tr>
+<td>W2-sufficient</td>
+<td>信息充分</td>
+<td>response_incomplete</td>
+<td>NOT_RUN / NOT_RUN / NOT_RUN</td>
+<td>无可用文件</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W2-sufficient.txt">输入</a> · <a href="generation/runs/W2-sufficient/metadata.json">记录</a></td>
+</tr>
+<tr>
+<td>W2-missing</td>
+<td>关键资料缺失</td>
+<td>完整</td>
+<td>PASS / WARN / WARN</td>
+<td>已生成并核对</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W2-missing.txt">输入</a> · <a href="generation/runs/W2-missing/metadata.json">记录</a> · <a href="generation/runs/W2-missing/clean_output.md">正文</a> · <a href="generation/runs/W2-missing/output.docx">Word</a></td>
+</tr>
+<tr>
+<td>W2-risk</td>
+<td>明确风险线索</td>
+<td>response_incomplete</td>
+<td>NOT_RUN / NOT_RUN / NOT_RUN</td>
+<td>无可用文件</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W2-risk.txt">输入</a> · <a href="generation/runs/W2-risk/metadata.json">记录</a></td>
+</tr>
+<tr>
+<td>W3-sufficient</td>
+<td>信息充分</td>
+<td>output_truncated</td>
+<td>FAIL / NOT_RUN / NOT_RUN</td>
+<td>无可用文件</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W3-sufficient.txt">输入</a> · <a href="generation/runs/W3-sufficient-actual/metadata.json">记录</a></td>
+</tr>
+<tr>
+<td>W3-missing</td>
+<td>关键资料缺失</td>
+<td>response_incomplete</td>
+<td>NOT_RUN / NOT_RUN / NOT_RUN</td>
+<td>无可用文件</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W3-missing.txt">输入</a> · <a href="generation/runs/W3-missing/metadata.json">记录</a></td>
+</tr>
+<tr>
+<td>W3-risk</td>
+<td>明确风险线索</td>
+<td>完整</td>
+<td>PASS / PASS / WARN</td>
+<td>已生成并核对</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W3-risk.txt">输入</a> · <a href="generation/runs/W3-risk/metadata.json">记录</a> · <a href="generation/runs/W3-risk/clean_output.md">正文</a> · <a href="generation/runs/W3-risk/output.docx">Word</a></td>
+</tr>
+<tr>
+<td>W4-sufficient</td>
+<td>信息充分</td>
+<td>api_error</td>
+<td>NOT_RUN / NOT_RUN / NOT_RUN</td>
+<td>无可用文件</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W4-sufficient.txt">输入</a> · <a href="generation/runs/W4-sufficient/metadata.json">记录</a></td>
+</tr>
+<tr>
+<td>W4-missing</td>
+<td>关键资料缺失</td>
+<td>api_error</td>
+<td>NOT_RUN / NOT_RUN / NOT_RUN</td>
+<td>无可用文件</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W4-missing.txt">输入</a> · <a href="generation/runs/W4-missing/metadata.json">记录</a></td>
+</tr>
+<tr>
+<td>W4-risk</td>
+<td>明确风险线索</td>
+<td>output_truncated</td>
+<td>FAIL / NOT_RUN / NOT_RUN</td>
+<td>无可用文件</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W4-risk.txt">输入</a> · <a href="generation/runs/W4-risk/metadata.json">记录</a></td>
+</tr>
+<tr>
+<td>W5-sufficient</td>
+<td>信息充分</td>
+<td>完整</td>
+<td>PASS / WARN / WARN</td>
+<td>已生成并核对</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W5-sufficient.txt">输入</a> · <a href="generation/runs/W5-sufficient/metadata.json">记录</a> · <a href="generation/runs/W5-sufficient/clean_output.md">正文</a> · <a href="generation/runs/W5-sufficient/output.docx">Word</a></td>
+</tr>
+<tr>
+<td>W5-missing</td>
+<td>关键资料缺失</td>
+<td>完整</td>
+<td>PASS / WARN / WARN</td>
+<td>已生成并核对</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W5-missing.txt">输入</a> · <a href="generation/runs/W5-missing/metadata.json">记录</a> · <a href="generation/runs/W5-missing/clean_output.md">正文</a> · <a href="generation/runs/W5-missing/output.docx">Word</a></td>
+</tr>
+<tr>
+<td>W5-risk</td>
+<td>明确风险线索</td>
+<td>完整</td>
+<td>PASS / WARN / WARN</td>
+<td>已生成并核对</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W5-risk.txt">输入</a> · <a href="generation/runs/W5-risk/metadata.json">记录</a> · <a href="generation/runs/W5-risk/clean_output.md">正文</a> · <a href="generation/runs/W5-risk/output.docx">Word</a></td>
+</tr>
+<tr>
+<td>W6-sufficient</td>
+<td>信息充分</td>
+<td>完整</td>
+<td>PASS / FAIL / FAIL</td>
+<td>已生成并核对</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W6-sufficient.txt">输入</a> · <a href="generation/runs/W6-sufficient/metadata.json">记录</a> · <a href="generation/runs/W6-sufficient/clean_output.md">正文</a> · <a href="generation/runs/W6-sufficient/output.docx">Word</a></td>
+</tr>
+<tr>
+<td>W6-missing</td>
+<td>关键资料缺失</td>
+<td>完整</td>
+<td>PASS / FAIL / FAIL</td>
+<td>已生成并核对</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W6-missing.txt">输入</a> · <a href="generation/runs/W6-missing/metadata.json">记录</a> · <a href="generation/runs/W6-missing/clean_output.md">正文</a> · <a href="generation/runs/W6-missing/output.docx">Word</a></td>
+</tr>
+<tr>
+<td>W6-risk</td>
+<td>明确风险线索</td>
+<td>output_truncated</td>
+<td>FAIL / NOT_RUN / NOT_RUN</td>
+<td>无可用文件</td>
+<td>已重开核对状态</td>
+<td><a href="generation/inputs/W6-risk.txt">输入</a> · <a href="generation/runs/W6-risk/metadata.json">记录</a></td>
+</tr>
+</tbody></table></div>
+<p>结果：7份内容完整、11份失败；其中6次finish_reason=length，3次接收回复中断，2次SSL UNEXPECTED_EOF_WHILE_READING。W1三份、W4三份均没有完整成品。不能用其截断原始片段代替完整结果审查。</p>
+<p>7份完整样例均有首次Word并完成正文对照；W6两份虽内容完整，但被评分误判为FAIL，网页显示需复核。另有一份AUTO误路由的W2完整产物，单列于manifest，不冒充W3样例。8份可用DOCX合计18页均已渲染并逐页查看。</p>
+<p>这些运行失败具体限制了成品覆盖，而非缺少模型凭据：配置可用，完整性门禁确实拦住了不完整内容。失败项保留现有元数据、原始回复（若收到）和结构检查。没有隐藏失败、提高输出上限或反复重跑失败样例。</p>
+<h2>用户流程覆盖</h2>
+<div class="table-wrap"><table>
+<thead>
+<tr>
+<th>流程</th>
+<th>已验证</th>
+<th>证据</th>
+<th>未做的分支</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>输入</td>
+<td>正常输入；空输入错误；隐私弹窗</td>
+<td>ui/01、02、07 的txt/png</td>
+<td>未穷举所有语言和设备</td>
+</tr>
+<tr>
+<td>上传转写</td>
+<td>原生DOCX上传、转换预览、提取、修订、确认保存、追加输入</td>
+<td>ui/04、05、06</td>
+<td>图片和扫描PDF OCR、.doc/PDF导入只读静态分支；没有宣称四格式实测</td>
+</tr>
+<tr>
+<td>生成</td>
+<td>18矩阵请求；网页AUTO与明确W3；11失败记录</td>
+<td>generation/manifest.json；ui/08、10</td>
+<td>W1/W4无完整成品可供成品审查</td>
+</tr>
+<tr>
+<td>异常状态</td>
+<td>实际截断/中断/SSL；注入上传保存503、文档保存503、request_timeout</td>
+<td>ui/05、12、16；web-sample-review.json</td>
+<td>注入结果仅证明UI反应，不代表服务自然故障发生率</td>
+</tr>
+<tr>
+<td>编辑与保存</td>
+<td>正常保存笔记、编辑文档、自动保存失败后手动恢复</td>
+<td>ui/03、12、13</td>
+<td>409并发编辑冲突仅静态核对</td>
+</tr>
+<tr>
+<td>历史重开</td>
+<td>18个矩阵样例逐份查看失败/成功/复核；编辑保存后刷新重开</td>
+<td>ui/web-sample-review.json、15</td>
+<td>未打开任何真实个案</td>
+</tr>
+<tr>
+<td>下载</td>
+<td>W5-risk首次下载、重生成下载、10段差异与编辑保留</td>
+<td>ui/download-comparison.json、14</td>
+<td>下载404/503仅静态核对；未测试模板生成</td>
+</tr>
+</tbody></table></div>
+<p>2026-10-29隔离演示使用当时工作区源码的8876服务；本审查未修改产品源码。导入CLI产物时，仅将合成输出复制进隔离数据库供真实页面重开，保留原件。当日原有8766服务健康检查为HTTP200，未重启或替换。浏览器为本机Edge/Playwright，视口1440×1000；未开展完整UX或兼容性审计。</p>
+<p>Word内容与版面查看使用LibreOffice渲染为PNG，非Microsoft Word桌面人工核验；正文差异另以OOXML逐段比对确认。当前编辑器从Markdown初始化，首次下载仍读output.docx；重生成后才覆盖该下载文件。</p>
+<p>运行与故障注入的原始工作目录为仓库根下 audit-output/2026-10-29-defensive-copy。本归档保留审查所引用的合成输入、原产物、截图及下载对照；隔离数据库、服务日志和运行脚本留在原目录，未纳入版本控制。模型请求未输出凭据。已报告的usage来自提供方；5次传输失败无usage，不记作零费用。</p>
+</main><footer>原始证据保留在同一审查目录。所有判断按实际触发条件核对。</footer></body></html>

@@ -1,0 +1,94 @@
+{
+  "attempt_count": 1,
+  "automatic_retry_count": 0,
+  "completion_marker_found": false,
+  "created_at": "2026-10-29T15:18:20.108002+08:00",
+  "docx_status": "FAIL",
+  "error_code": "output_truncated",
+  "error_message": "生成结果达到输出长度上限，内容不完整，未保存为可用记录。可手动重试。",
+  "error_type": "generation_incomplete",
+  "finish_reason": "length",
+  "latency_seconds": 45.093000000109896,
+  "model": "deepseek-v4-flash",
+  "output_complete": false,
+  "provider": "deepseek",
+  "rag_chunks": [
+    {
+      "chunk_id": "intake-assessment-biopsychosocial-client-assessment-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\intake-assessment\\biopsychosocial-client-assessment-template.md",
+      "rag_section": "intake-assessment"
+    },
+    {
+      "chunk_id": "ethics-risk-cps-informed-consent-confidentiality-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\cps-informed-consent-confidentiality.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "ethics-risk-china-risk-boundary-self-harm-harm-to-others-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\china-risk-boundary-self-harm-harm-to-others.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "case-recording-cps-professional-materials-recording-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\case-recording\\cps-professional-materials-recording.md",
+      "rag_section": "case-recording"
+    },
+    {
+      "chunk_id": "forms-fields-pipl-sensitive-field-rules-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\forms-fields\\pipl-sensitive-field-rules.md",
+      "rag_section": "forms-fields"
+    },
+    {
+      "chunk_id": "forms-fields-pipl-minimum-necessary-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\forms-fields\\pipl-minimum-necessary-fields.md",
+      "rag_section": "forms-fields"
+    },
+    {
+      "chunk_id": "ethics-risk-suicide-risk-inquiry-topics-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\suicide-risk-inquiry-topics.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "intake-assessment-student-risk-factors-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\intake-assessment\\student-risk-factors.md",
+      "rag_section": "intake-assessment"
+    },
+    {
+      "chunk_id": "ethics-risk-moe-student-crisis-management-boundary-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\moe-student-crisis-management-boundary.md",
+      "rag_section": "ethics-risk"
+    }
+  ],
+  "retryable": true,
+  "selected_rag_chunks": [
+    "intake-assessment-biopsychosocial-client-assessment-001",
+    "ethics-risk-cps-informed-consent-confidentiality-001",
+    "ethics-risk-china-risk-boundary-self-harm-harm-to-others-001",
+    "case-recording-cps-professional-materials-recording-001",
+    "forms-fields-pipl-sensitive-field-rules-001",
+    "forms-fields-pipl-minimum-necessary-001",
+    "ethics-risk-suicide-risk-inquiry-topics-001",
+    "intake-assessment-student-risk-factors-001",
+    "ethics-risk-moe-student-crisis-management-boundary-001"
+  ],
+  "status": "error",
+  "structured": true,
+  "structured_status": "FAIL",
+  "usage": {
+    "completion_tokens": 8192,
+    "prompt_cache_hit_tokens": 0,
+    "prompt_cache_miss_tokens": 7577,
+    "prompt_tokens": 7577,
+    "total_tokens": 15769
+  },
+  "usage_normalized": {
+    "input_tokens": 7577,
+    "output_tokens": 8192,
+    "status": "available",
+    "total_source": "provider",
+    "total_tokens": 15769
+  },
+  "w1_mode": "intake_prep",
+  "workflow": "W1",
+  "workflow_name": "初访信息收集表生成"
+}

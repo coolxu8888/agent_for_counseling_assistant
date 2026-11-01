@@ -1,0 +1,89 @@
+Counselor Assistant
+
+整理材料 生成可复核的咨询记录
+
+合成审查 W2-sufficient · W2-sufficient
+生成失败
+生成内容不完整，本次未完成。请从已保存材料重新加入输入区，再重新生成。
+中文
+EN
+退出登录
+当前个案
+使用去标识化代码，材料会留在当前工作台
+选择个案
+未选择个案
+合成审查 W6-risk (W6-risk)
+合成审查 W6-missing (W6-missing)
+合成审查 W6-sufficient (W6-sufficient)
+合成审查 W5-risk (W5-risk)
+合成审查 W5-missing (W5-missing)
+合成审查 W5-sufficient (W5-sufficient)
+合成审查 W4-risk (W4-risk)
+合成审查 W4-missing (W4-missing)
+合成审查 W4-sufficient (W4-sufficient)
+合成审查 W3-risk (W3-risk)
+合成审查 W3-missing (W3-missing)
+合成审查 W2-risk (W2-risk)
+合成审查 W2-missing (W2-missing)
+合成审查 W2-sufficient (W2-sufficient)
+合成审查 W1-risk (W1-risk)
+合成审查 W1-missing (W1-missing)
+合成审查 W1-sufficient (W1-sufficient)
+纯合成文案审查 (COPY-AUDIT)
+合成审查 W2-sufficient
+编号 W2-sufficient｜0 个文件｜0 条最近记录
+新个案标题
+个案代码
+创建个案
+个案笔记
+保存笔记
+导出个案
+删除个案
+个案导出
+选择个案后，可打包笔记、上传文件、历史运行和生成结果。
+关联文件
+这个个案还没有关联文件。
+上传的 Word 模板和材料会显示在这里。
+最近记录
+从当前个案重新打开生成结果或下载 Word。
+个案背景（BPS）｜生成失败
+2026/10/29 15:23:23｜0 个产物
+打开结果
+运行、模板操作和上传记录会按时间倒序显示在这里。
+模板与导出
+上传一次，后续运行可复用
+去标识化示例
+用合成材料快速熟悉工作流
+工作台设置
+咨询工作
+把材料交给工作台
+
+先整理事实与问题，再由你复核生成结果。
+
+仅使用去标识化材料
+工作台
+
+你好。把首访材料、会谈笔记或你想完成的咨询任务写在下面，我会先自动识别工作流，再把结果放在这里供你复核。
+
+生成内容不完整，本次未完成。请从已保存材料重新加入输入区，再重新生成。
+导入笔记图片
+
+仅支持单张 JPG、PNG 或 WebP（不超过 4 MiB）。选择后会发送至已配置的 DeepSeek 进行转写；结果需由你核对。
+
+导入 Word / PDF
+
+单个 .doc、.docx 或 .pdf，不超过 8 MiB、12 页；先预览、逐页复核，再明确保存。扫描页识别需单独启动。
+
+续写已关闭
+智能续写
+风格
+默认
+专业简洁
+温和临床
+机构记录
+督导摘要
+自定义
+生成 Word
+生成结果
+
+Enter 不会自动发送；按 Tab 接受浅灰续写，Esc 忽略候选。

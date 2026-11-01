@@ -1,0 +1,33 @@
+{
+  "date": "2026-11-01",
+  "status": "PASS",
+  "errors": [],
+  "scope": "Archive integrity only; no new model calls or product acceptance",
+  "audit_date": "2026-10-29",
+  "base_commit": "850d3534429fca87a59c646e10255485b55ea647",
+  "copied_evidence_files": 293,
+  "copied_evidence_bytes": 12730359,
+  "checked_local_links": 170,
+  "checks": {
+    "18_unique_matrix_samples": true,
+    "7_complete_11_failed": true,
+    "18_web_states_7_documents": true,
+    "34_records_9_retained": true,
+    "19_actual_model_calls": true,
+    "original_W2-missing": true,
+    "original_W3-risk": true,
+    "original_W5-sufficient": true
+  },
+  "preexisting_tracked_files_verified_unchanged": 352,
+  "document_sha256": {
+    "comparisons.html": "2633a8116c5c4096e0487f53af902c7fa94f20ab1f0f0505b85402b9cf71fa62",
+    "comparisons.md": "f39d45acea8168eabcba02089c0d812a402d77e21ebd1d9567661d637a07e39b",
+    "coverage.html": "96e069d4e289707221d2ea8d5effc8955da1aab2fd019f2021afc0b72b3dda5a",
+    "coverage.md": "6407c17ef17308741b0ddd0dc98eba12a44cdd36cd692897d1e4e17aa8be8329",
+    "issues.html": "e12929ca1e546aca65fa16c116a0078f221e8754083d1a85c36b5bf5703ba4aa",
+    "issues.md": "5416bd7726fa0901023790ccfd43ddc2a3a6e022e308b860f94d6025589b34f4",
+    "README.md": "9db05c3e26f98a9e14dec9b114a4ca23e7984c3b0506d705fd0f573530d6351d",
+    "report.html": "89fb7263682115073e3a8c84f9c7163303e11e76e91474dc3cc38a68764ea11a",
+    "report.md": "848f2ed32c15be3509ee4459da89bc0c221779aa7fc150541d60ce49d8b8b1ec"
+  }
+}

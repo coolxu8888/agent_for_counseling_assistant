@@ -1,0 +1,18 @@
+{
+  "status": "PASS",
+  "matrix_count": 18,
+  "complete_count": 7,
+  "failed_count": 11,
+  "actual_calls_including_supplement": 19,
+  "automatic_retries": 0,
+  "input_match_count": 18,
+  "issue_count": 13,
+  "complete_rewrite_pairs": 3,
+  "json_references_and_quotes_checked": true,
+  "deliverable_sha256": {
+    "manifest.json": "923880a771eb544e143e65b2a1b2fe210e7444f67f09c592b6ba062902a2daee",
+    "issues.json": "94322d7ec73829f358e8fb7f9e77bdca129f15e9ec33a6a9d4bc404a01e7c879",
+    "quality-records.json": "efbb8f38f437ed3b9a06da30c8a2c40cf4d4fb4efd67531844edf163883faa72",
+    "generation-findings.md": "f7f2b95fca521b29ce3fb50acb105fd8ef84638498a94bdb0c8592a79a9bd8c9"
+  }
+}

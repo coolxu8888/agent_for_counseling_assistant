@@ -1,0 +1,11 @@
+{
+  "issues": [
+    {
+      "level": "ERROR",
+      "message": "No fenced JSON block found",
+      "path": "structured_output"
+    }
+  ],
+  "status": "FAIL",
+  "workflow": "W1"
+}

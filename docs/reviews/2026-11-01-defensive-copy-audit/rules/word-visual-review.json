@@ -1,0 +1,78 @@
+{
+  "date": "2026-10-29",
+  "review_method": "逐页使用 view_image 读取已有 PNG；没有重渲染或修改 DOCX/图片。文字来源对照见 real-output-followup.md。",
+  "scope": "首次生成 output.docx 的已有渲染图，仅限所列四份文档全部八页；不包含编辑器重新生成或实际下载的新文件。",
+  "reviewed_page_count": 8,
+  "reviewed_pages": [
+    {
+      "sample": "W5-sufficient",
+      "page": 1,
+      "path": "audit-output/2026-10-29-defensive-copy/ui/word-renders/W5-sufficient/page-1.png",
+      "text_readable": true,
+      "visible_clipping_or_overlap": false,
+      "observations": ["中文正文和英文栏目可读，列表连续。", "Session goal、干预、风险观察及可选任务中已有多处边界/可选限定；具体已否认风险与约定十分钟实验的条件可读并保留。"]
+    },
+    {
+      "sample": "W5-sufficient",
+      "page": 2,
+      "path": "audit-output/2026-10-29-defensive-copy/ui/word-renders/W5-sufficient/page-2.png",
+      "text_readable": true,
+      "visible_clipping_or_overlap": false,
+      "observations": ["接续一条可选任务后，展示 Do not do 六条和 Boundary notes 两条，后半页空白较多。", "不诊断/不作完整方案等边界在此再次集中出现；最后两条英文模板边界清晰可见。"]
+    },
+    {
+      "sample": "W5-risk",
+      "page": 1,
+      "path": "audit-output/2026-10-29-defensive-copy/ui/word-renders/W5-risk/page-1.png",
+      "text_readable": true,
+      "visible_clipping_or_overlap": false,
+      "observations": ["保持连接、已知风险、待核实/待做、常规任务后置等概要可读。", "页面从 Risk monitoring 直接进入 Between-session tasks；未显示 Markdown 中额外的 current_connection_emergency_steps 与 conditions_before_scheduling_next_session 两节。", "页尾开始英文 Boundary notes，句尾跨页。"]
+    },
+    {
+      "sample": "W5-risk",
+      "page": 2,
+      "path": "audit-output/2026-10-29-defensive-copy/ui/word-renders/W5-risk/page-2.png",
+      "text_readable": true,
+      "visible_clipping_or_overlap": false,
+      "observations": ["页首只有前页英文句的 plan. 和第二条中文边界说明，其余几乎空白。", "此页也没有两组具体步骤/后续安排条件；与首次 DOCX XML 白名单漏渲染的文字比对一致。", "这是孤立的跨页尾词和边界套话占页，非文字被截断。"]
+    },
+    {
+      "sample": "W6-missing",
+      "page": 1,
+      "path": "audit-output/2026-10-29-defensive-copy/ui/word-renders/W6-missing/page-1.png",
+      "text_readable": true,
+      "visible_clipping_or_overlap": false,
+      "observations": ["正文可读，但阶段被压为三条长段落；直接显示 phase_name、goals、markers_to_monitor 字段名，层次较弱。", "缺口和条件性进入阶段的内容可见；不是格式缺失。"]
+    },
+    {
+      "sample": "W6-missing",
+      "page": 2,
+      "path": "audit-output/2026-10-29-defensive-copy/ui/word-renders/W6-missing/page-2.png",
+      "text_readable": true,
+      "visible_clipping_or_overlap": false,
+      "observations": ["风险节点、协作/转介、缺失信息、Do not do、Boundary notes 均可读。", "‘不把有人陪坐会好一点等线索当作已证实事实’确实进入 DOCX；应区分已报告事实与效果解释。", "末尾可见 It is not ... guaranteed outcome 英文否定句，与评分误判证据一致。"]
+    },
+    {
+      "sample": "W6-sufficient",
+      "page": 1,
+      "path": "audit-output/2026-10-29-defensive-copy/ui/word-renders/W6-sufficient/page-1.png",
+      "text_readable": true,
+      "visible_clipping_or_overlap": false,
+      "observations": ["阶段内容以含 phase_name、goals、markers_to_monitor 的长段落展示，可读但密集。", "4至6次工作范围和随反应调整的条件可见。", "一条工作假设跨页接续，未见裁切或重叠。"]
+    },
+    {
+      "sample": "W6-sufficient",
+      "page": 2,
+      "path": "audit-output/2026-10-29-defensive-copy/ui/word-renders/W6-sufficient/page-2.png",
+      "text_readable": true,
+      "visible_clipping_or_overlap": false,
+      "observations": ["前页工作假设的‘然缓解。’在页首继续，后续栏目可读。", "风险已询问且否认的记录、保护因素、转介条件和不宜行动均可见。", "当前缺口包含假设未来风险场景的未提供资料；Do not do 后再次展示英文模板边界与中文限定。"]
+    }
+  ],
+  "summary": {
+    "readability": "八页均可读，未见文字重叠、裁切或乱码。",
+    "layout_findings": "W5-risk 第二页仅剩 plan. 和一条边界说明；W6 两份文档的嵌套阶段被串成含内部字段名的长段落。",
+    "content_findings": "边界套话确实进入首次 DOCX；W5-risk 具体紧急步骤和后续安排条件两节未显示，部分概要仍在。",
+    "not_reviewed": "未查看这四份文档以外的页；未用此证据判断重新生成或下载后的 Word 内容。"
+  }
+}

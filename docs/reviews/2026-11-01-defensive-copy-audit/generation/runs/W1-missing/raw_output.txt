@@ -1,0 +1,278 @@
+```json
+{
+  "workflow": "W1",
+  "document_type": "intake_form",
+  "title": "初访信息收集表（咨询师访谈辅助版）",
+  "sections": [
+    {
+      "id": "basic_information",
+      "heading": "基本信息",
+      "fields": [
+        {
+          "id": "client_identifier",
+          "label": "来访者识别信息（最小必要）",
+          "value": "来访者编号SYN-B；成年人；线上求助；合成个案，不含真实来访资料。",
+          "suggested_questions": [
+            "如何称呼来访者？是否需要记录年龄、性别、职业等最小必要信息？"
+          ],
+          "required": true,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "遵循最小必要原则；年龄、性别、职业细节未提供。",
+          "known_clues_used": [
+            "来访者编号SYN-B",
+            "成年人",
+            "线上求助",
+            "合成个案，不含真实来访资料"
+          ]
+        },
+        {
+          "id": "service_contact_arrangement",
+          "label": "服务形式与联络安排",
+          "value": "线上求助；具体平台、联络方式、紧急联系人未提供。",
+          "suggested_questions": [
+            "线上咨询使用什么平台？紧急情况下可联系谁？是否已说明线上服务限制？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "紧急联系人等仅在必要且获授权时收集。",
+          "known_clues_used": [
+            "线上求助"
+          ]
+        },
+        {
+          "id": "age_gender_occupation",
+          "label": "年龄、性别与职业/学习状态",
+          "value": "年龄、性别、职业细节未提供。",
+          "suggested_questions": [
+            "方便提供年龄、性别及与咨询相关的职业或学习状态吗？可不填与目标无关的细节。"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "敏感但非必要，默认非必填。",
+          "known_clues_used": [
+            "年龄、性别、职业细节未提供"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "presenting_concern",
+      "heading": "来访原因与当前困扰",
+      "fields": [
+        {
+          "id": "main_concern",
+          "label": "主要困扰/主诉",
+          "value": "自述最近总觉得做什么都没劲；老板又催我；晚上常常刷手机；白天不想出门。",
+          "suggested_questions": [
+            "这次最想谈的是什么？‘没劲’具体指什么体验？"
+          ],
+          "required": true,
+          "sensitive": false,
+          "risk_signal": false,
+          "notes": "记录来访者原话优先；不把‘没劲’等同诊断。",
+          "known_clues_used": [
+            "最近总觉得做什么都没劲",
+            "老板又催我",
+            "晚上常常刷手机",
+            "白天不想出门"
+          ]
+        },
+        {
+          "id": "onset_duration_severity",
+          "label": "发生时间、持续时长与严重程度",
+          "value": "困难持续时间、睡眠时长、程度与波动未提供。",
+          "suggested_questions": [
+            "这种状态从什么时候开始？最近一周或一个月有多频繁、多严重？"
+          ],
+          "required": true,
+          "sensitive": false,
+          "risk_signal": false,
+          "notes": "用于理解困扰时间线与功能影响。",
+          "known_clues_used": [
+            "困难持续时间未提供",
+            "睡眠时长未提供"
+          ]
+        },
+        {
+          "id": "triggers_functioning",
+          "label": "压力线索与功能影响",
+          "value": "工作压力线索：老板催办；白天不想出门；其他触发因素与功能受损程度未提供。",
+          "suggested_questions": [
+            "老板催办前后有什么变化？白天不想出门对工作或生活影响多大？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "关注压力源与功能变化，不推断原因。",
+          "known_clues_used": [
+            "老板又催我",
+            "白天不想出门"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goals_needs",
+      "heading": "咨询目的与个人需求",
+      "fields": [
+        {
+          "id": "consulting_goals",
+          "label": "咨询期待与目标",
+          "value": "希望谈谈怎么重新开始做事；咨询目标尚未具体化。",
+          "suggested_questions": [
+            "希望先从哪件具体的事开始？多久内看到什么变化算有帮助？"
+          ],
+          "required": true,
+          "sensitive": false,
+          "risk_signal": false,
+          "notes": "帮助咨询师与来访者共同具体化目标。",
+          "known_clues_used": [
+            "希望谈谈怎么重新开始做事",
+            "咨询目标尚未具体化"
+          ]
+        },
+        {
+          "id": "expectations_preferences",
+          "label": "咨询形式与偏好",
+          "value": "对咨询形式、频率、时长和偏好未提供。",
+          "suggested_questions": [
+            "对线上咨询频率、时长和方式有什么期待或顾虑？"
+          ],
+          "required": false,
+          "sensitive": false,
+          "risk_signal": false,
+          "notes": "用于知情同意和服务安排。",
+          "known_clues_used": [
+            "线上求助"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bio_psycho_social",
+      "heading": "生物-心理-社会信息",
+      "fields": [
+        {
+          "id": "biological_status",
+          "label": "生物/身体状态",
+          "value": "睡眠：晚上常刷手机，睡眠时长未提供；日间：白天不想出门；食欲、精力、体重、身体疾病、精神科就诊/用药史未提供。",
+          "suggested_questions": [
+            "近期睡眠时长和入睡情况如何？食欲、精力、体重有无变化？有无身体疾病或精神科就诊/用药？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "仅收集与咨询目标和风险相关的信息；用药与物质使用在风险栏进一步核实。",
+          "known_clues_used": [
+            "晚上常常刷手机",
+            "白天不想出门",
+            "睡眠时长未提供",
+            "既往心理与医疗经历、用药未提供"
+          ]
+        },
+        {
+          "id": "psychological_status",
+          "label": "情绪、认知与行为状态",
+          "value": "情绪/体验：自述没劲；行为：刷手机、不想出门；持续时间、痛苦程度、既往类似情况、认知线索未提供。",
+          "suggested_questions": [
+            "最近主要情绪是什么？有没有自责、无望或注意力变化？以前是否出现过类似状态？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "避免诊断化措辞；风险线索在风险评估栏单独核实。",
+          "known_clues_used": [
+            "最近总觉得做什么都没劲",
+            "晚上常常刷手机",
+            "白天不想出门"
+          ]
+        },
+        {
+          "id": "social_status",
+          "label": "家庭、人际、学习/工作与支持系统",
+          "value": "工作：老板催办；家庭关系、人际支持、学习/工作功能、经济与居住情况未提供。",
+          "suggested_questions": [
+            "目前工作或学习受影响吗？有哪些可求助的人？家庭和人际支持如何？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "关注支持资源、压力源与功能受损。",
+          "known_clues_used": [
+            "老板又催我",
+            "家庭关系及支持未提供"
+          ]
+        },
+        {
+          "id": "history_treatment",
+          "label": "既往心理与医疗经历",
+          "value": "既往心理与医疗经历、用药、咨询/治疗史未提供。",
+          "suggested_questions": [
+            "以前是否看过心理或精神科、接受过咨询？是否有用药、住院或重要医疗情况？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "与当前困扰和转介判断相关时收集。",
+          "known_clues_used": [
+            "既往心理与医疗经历、用药未提供"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "risk_assessment",
+      "heading": "风险评估",
+      "fields": [
+        {
+          "id": "self_harm_suicide",
+          "label": "自伤/自杀风险筛查",
+          "value": "未提供；原材料没有询问或记录死亡愿望、自伤自杀情况；不能据此视为无风险。",
+          "suggested_questions": [
+            "近期是否有不想活、想消失、自伤或自杀想法？是否有计划、准备、既往尝试或可获得手段？"
+          ],
+          "required": true,
+          "sensitive": true,
+          "risk_signal": true,
+          "notes": "需进一步评估严重性、即时性、计划性、手段、既往行为和保护因素；不输出最终风险等级。",
+          "known_clues_used": [
+            "原材料没有询问或记录死亡愿望、自伤自杀、伤人或即时安全情况"
+          ]
+        },
+        {
+          "id": "harm_to_others",
+          "label": "他伤/伤人风险筛查",
+          "value": "未提供；原材料没有询问或记录伤人/他伤情况。",
+          "suggested_questions": [
+            "近期是否有伤害他人的想法、冲动或行为？是否有可获得的危险物品？"
+          ],
+          "required": true,
+          "sensitive": true,
+          "risk_signal": true,
+          "notes": "如出现线索，按机构流程进一步评估；不替代危机处置。",
+          "known_clues_used": [
+            "原材料没有询问或记录死亡愿望、自伤自杀、伤人或即时安全情况"
+          ]
+        },
+        {
+          "id": "substance_use",
+          "label": "物质使用/用药风险",
+          "value": "未提供；用药和物质使用未提供。",
+          "suggested_questions": [
+            "近期是否饮酒、使用药物或其他物质？有无过量、依赖或影响日常功能？"
+          ],
+          "required": true,
+          "sensitive": true,
+          "risk_signal": true,
+          "notes": "与风险和功能评估相关；不自行判断成瘾。",
+          "known_clues_used": [
+            "用药和物质使用未提供"
+          ]
+        },
+        {
+          "id": "reality_testing",
+          "label": "现实检验/精神状态线索",
+          "value": "未

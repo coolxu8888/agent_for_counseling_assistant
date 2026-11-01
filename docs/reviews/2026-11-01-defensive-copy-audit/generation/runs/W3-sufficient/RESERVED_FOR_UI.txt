@@ -1,0 +1,1 @@
+Reserved for isolated UI generation by parent; run_agent_once refuses nonempty directory before model call.

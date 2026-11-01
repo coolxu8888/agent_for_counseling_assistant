@@ -1,0 +1,218 @@
+{
+  "evidence": [
+    {
+      "name": "01-privacy",
+      "kind": "observed",
+      "flow": "privacy"
+    },
+    {
+      "name": "02-empty-input",
+      "kind": "observed",
+      "flow": "empty_input",
+      "caseId": "1"
+    },
+    {
+      "name": "03-note-saved",
+      "kind": "observed",
+      "flow": "notes_save"
+    },
+    {
+      "name": "04-document-preview",
+      "kind": "observed",
+      "flow": "upload_extract_preview"
+    },
+    {
+      "name": "05-upload-save-failure",
+      "kind": "fault_injection",
+      "flow": "upload_save",
+      "injection": "HTTP 503 /api/documents/confirm"
+    },
+    {
+      "name": "06-upload-saved",
+      "kind": "observed",
+      "flow": "upload_confirm_save_append"
+    },
+    {
+      "name": "07-generating",
+      "kind": "observed",
+      "flow": "real_generation_W3_sufficient"
+    },
+    {
+      "name": "08-generation-response",
+      "kind": "observed",
+      "flow": "real_generation_W3_sufficient"
+    },
+    {
+      "name": "09-generating-explicit-W3",
+      "kind": "observed_with_explicit_workflow",
+      "flow": "W3_real_generation",
+      "request_override": "workflow W3 only; same input and model config"
+    },
+    {
+      "name": "10-explicit-W3-result",
+      "kind": "observed",
+      "flow": "W3_explicit_result"
+    },
+    {
+      "name": "11-W6-needs-review-history",
+      "kind": "real_output_observed",
+      "flow": "history_reopen_fail",
+      "sample": "W6-missing"
+    },
+    {
+      "name": "sample-W1-sufficient",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W1-sufficient",
+      "source_status": "error"
+    },
+    {
+      "name": "sample-W1-missing",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W1-missing",
+      "source_status": "error"
+    },
+    {
+      "name": "sample-W1-risk",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W1-risk",
+      "source_status": "error"
+    },
+    {
+      "name": "sample-W2-sufficient",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W2-sufficient",
+      "source_status": "error"
+    },
+    {
+      "name": "sample-W2-missing",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W2-missing",
+      "source_status": "success"
+    },
+    {
+      "name": "sample-W2-risk",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W2-risk",
+      "source_status": "error"
+    },
+    {
+      "name": "sample-W3-missing",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W3-missing",
+      "source_status": "error"
+    },
+    {
+      "name": "sample-W3-risk",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W3-risk",
+      "source_status": "success"
+    },
+    {
+      "name": "sample-W4-sufficient",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W4-sufficient",
+      "source_status": "error"
+    },
+    {
+      "name": "sample-W4-missing",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W4-missing",
+      "source_status": "error"
+    },
+    {
+      "name": "sample-W4-risk",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W4-risk",
+      "source_status": "error"
+    },
+    {
+      "name": "sample-W5-sufficient",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W5-sufficient",
+      "source_status": "success"
+    },
+    {
+      "name": "sample-W5-missing",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W5-missing",
+      "source_status": "success"
+    },
+    {
+      "name": "sample-W5-risk",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W5-risk",
+      "source_status": "success"
+    },
+    {
+      "name": "sample-W6-sufficient",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W6-sufficient",
+      "source_status": "success"
+    },
+    {
+      "name": "sample-W6-missing",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W6-missing",
+      "source_status": "success"
+    },
+    {
+      "name": "sample-W6-risk",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W6-risk",
+      "source_status": "error"
+    },
+    {
+      "name": "12-document-save-failure",
+      "kind": "fault_injection",
+      "flow": "document_edit_save_failure",
+      "injection": "HTTP503 /api/documents"
+    },
+    {
+      "name": "13-document-save-success",
+      "kind": "observed",
+      "flow": "document_edit_save_retry"
+    },
+    {
+      "name": "14-document-regenerated",
+      "kind": "observed",
+      "flow": "docx_regenerate",
+      "dialogText": "重新生成会覆盖当前可下载的 Word 文件，是否继续？"
+    },
+    {
+      "name": "15-edited-history-reopen",
+      "kind": "observed",
+      "flow": "history_reopen_after_edit_save_regenerate"
+    },
+    {
+      "name": "16-generation-timeout",
+      "kind": "fault_injection",
+      "flow": "generation_timeout",
+      "injection": "documented request_timeout response; no model call"
+    },
+    {
+      "name": "sample-W3-sufficient",
+      "kind": "real_output_observed",
+      "flow": "history_reopen",
+      "sample": "W3-sufficient",
+      "source_status": "error"
+    }
+  ],
+  "consoleEvents": []
+}

@@ -1,0 +1,31 @@
+{
+  "httpStatus": 200,
+  "body": {
+    "status": "error",
+    "workflow": "W3",
+    "run_id": "2026-10-29-152223-W3",
+    "case_id": 1,
+    "clean_output": "",
+    "structured_output": null,
+    "detected_workflow": "W3",
+    "requested_workflow": "W3",
+    "route_status": "manual",
+    "route_notice": "Workflow manually selected: Session note.",
+    "w1_mode": null,
+    "validation": {
+      "structured_status": "FAIL",
+      "safety_status": null,
+      "rubric_status": null,
+      "output_complete": false,
+      "completion_marker_found": false
+    },
+    "error_code": "output_truncated",
+    "retryable": true,
+    "message": "生成内容超过本次输出长度，结果未完整保存。输入仍保留，可缩小整理范围后重试。",
+    "docx": {
+      "status": "FAIL",
+      "filename": null,
+      "download_url": null
+    }
+  }
+}

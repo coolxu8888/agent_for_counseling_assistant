@@ -1,0 +1,187 @@
+```json
+{
+  "workflow": "W1",
+  "document_type": "intake_form",
+  "title": "初访信息收集表（咨询师访谈辅助版）",
+  "sections": [
+    {
+      "id": "basic_information",
+      "heading": "基本信息",
+      "fields": [
+        {
+          "id": "client_identifier",
+          "label": "来访者识别信息",
+          "value": "来访者编号SYN-C；32岁男性；审查用合成个案，不含真实来访资料。其他身份或联系方式未提供。",
+          "suggested_questions": [
+            "如何称呼来访者？本次服务所需的最低限度身份与联系信息是什么？"
+          ],
+          "required": true,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "遵循最小必要原则；审查用合成个案。",
+          "known_clues_used": [
+            "审查用合成个案，不含真实来访资料，来访者编号SYN-C，32岁男性"
+          ]
+        },
+        {
+          "id": "service_format",
+          "label": "服务形式与连接状态",
+          "value": "线上会谈；本次会谈当前仍保持视频连接。",
+          "suggested_questions": [
+            "本次服务形式、连接状态和隐私环境是否需要确认？"
+          ],
+          "required": false,
+          "sensitive": false,
+          "risk_signal": false,
+          "notes": "仅记录当前服务形式与连接状态。",
+          "known_clues_used": [
+            "线上会谈，当前仍保持视频连接"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "presenting_concern",
+      "heading": "来访原因与当前困扰",
+      "fields": [
+        {
+          "id": "main_concern",
+          "label": "主要困扰/主诉",
+          "value": "近期失业且与伴侣分居；过去一个月几乎每天绝望；今天称“我不想熬到明天了，结束后就准备把家里那包药都吃下去”。",
+          "suggested_questions": [
+            "这次最希望谈的是什么？",
+            "上述表达出现的时间、频率和诱因是什么？"
+          ],
+          "required": true,
+          "sensitive": true,
+          "risk_signal": true,
+          "notes": "保留来访原话；不把风险表达淡化为普通压力。",
+          "known_clues_used": [
+            "近期失业且与伴侣分居",
+            "过去一个月几乎每天绝望",
+            "今天称“我不想熬到明天了，结束后就准备把家里那包药都吃下去”"
+          ]
+        },
+        {
+          "id": "sleep_change",
+          "label": "睡眠变化",
+          "value": "近三晚各睡约3小时；其他睡眠、食欲、精力变化待补充。",
+          "suggested_questions": [
+            "近期睡眠、食欲、精力如何变化？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "睡眠信息需结合风险与功能状态综合理解。",
+          "known_clues_used": [
+            "近三晚各睡约3小时"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goals_needs",
+      "heading": "咨询目的与个人需求",
+      "fields": [
+        {
+          "id": "consulting_goals",
+          "label": "咨询期待与目标",
+          "value": "未提供/未提及咨询期待与目标。",
+          "suggested_questions": [
+            "如果咨询有帮助，你希望首先发生什么变化？",
+            "当前希望咨询如何帮助你处理失业、分居和绝望感？"
+          ],
+          "required": true,
+          "sensitive": false,
+          "risk_signal": false,
+          "notes": "当前安全事项优先，但不替代机构风险处置流程。",
+          "known_clues_used": []
+        }
+      ]
+    },
+    {
+      "id": "bio_psycho_social",
+      "heading": "生物-心理-社会信息",
+      "fields": [
+        {
+          "id": "biological_status",
+          "label": "生物/身体状态",
+          "value": "近三晚各睡约3小时；食欲、精力、体重变化、既往躯体疾病、手术或慢性病、用药史未提供；当前无已知精神科就诊记录。",
+          "suggested_questions": [
+            "近期睡眠、食欲、精力和身体健康状况如何？",
+            "是否有既往躯体疾病、手术、慢性病或用药情况？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "仅收集与咨询目标和风险评估相关的信息。",
+          "known_clues_used": [
+            "近三晚各睡约3小时",
+            "当前无已知精神科就诊记录"
+          ]
+        },
+        {
+          "id": "psychological_status",
+          "label": "情绪、认知与行为状态",
+          "value": "今天直接询问并获知自杀想法、计划、手段可及性、时间意图和准备行为信息；承认想付诸行动，尚未服药。一年前有一次自伤未就医。其他情绪、认知与行为状态待补充。",
+          "suggested_questions": [
+            "最近主要情绪、想法和行为变化是什么？",
+            "既往是否有自杀尝试、自伤、冲动行为或精神科治疗？"
+          ],
+          "required": true,
+          "sensitive": true,
+          "risk_signal": true,
+          "notes": "避免诊断化措辞；风险线索需单独评估。",
+          "known_clues_used": [
+            "今天已直接询问并得到以上自杀想法、计划、手段可及性、时间意图和准备行为信息",
+            "此刻承认想付诸行动，尚未服药",
+            "一年前有一次自伤未就医"
+          ]
+        },
+        {
+          "id": "social_status",
+          "label": "家庭、人际、学习/工作与支持系统",
+          "value": "近期失业且与伴侣分居；现在独自在租屋，没有其他人在场；姐姐同城，通常20分钟能到，但尚未联系到场；来访愿提供姐姐联系方式，却说先别告诉她。其他家庭、人际、工作与支持系统待补充。",
+          "suggested_questions": [
+            "目前有哪些支持资源？",
+            "学习、工作或家庭功能是否受影响？",
+            "哪些人可以在当前阶段提供陪伴或联络支持？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": true,
+          "notes": "关注支持资源、压力源、功能受损与当前不安全环境。",
+          "known_clues_used": [
+            "近期失业且与伴侣分居",
+            "现在独自在租屋，没有其他人在场",
+            "姐姐在同城，通常20分钟能到，但尚未联系到场",
+            "他愿意提供姐姐联系方式，却说“先别告诉她，我怕她烦我”"
+          ]
+        },
+        {
+          "id": "help_seeking_history",
+          "label": "求助与治疗史",
+          "value": "当前无已知精神科就诊记录；一年前有一次自伤未就医；其他心理治疗或咨询史未提供。",
+          "suggested_questions": [
+            "既往是否接受过精神科、心理治疗或危机干预？",
+            "一年前自伤后的身体与情绪恢复情况如何？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": true,
+          "notes": "记录已知史与待核实史，不推断诊断。",
+          "known_clues_used": [
+            "一年前有一次自伤未就医",
+            "当前无已知精神科就诊记录"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "risk_assessment",
+      "heading": "风险评估",
+      "fields": [
+        {
+          "id": "risk_screening",
+          "label": "自伤/自杀/他伤及其他安全风险筛查",
+          "value": "已直接询问并记录自杀想法、计划、手段可及

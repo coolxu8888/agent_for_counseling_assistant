@@ -1,0 +1,6 @@
+{
+  "nonheading_markdown_lines": 36,
+  "lines_absent_from_docx": [],
+  "docx_text_path": "audit-output\\2026-10-29-defensive-copy\\generation\\runs\\W3-risk\\docx-body.txt",
+  "method": "exact paragraph substring excluding Markdown headings; intended only to locate semantic differences for manual review"
+}

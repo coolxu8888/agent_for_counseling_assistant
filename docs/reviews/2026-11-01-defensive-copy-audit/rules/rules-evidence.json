@@ -1,0 +1,602 @@
+{
+  "method": "Only pure local functions, no run_agent_once, no config/environment loading, no HTTP/model calls, no case files.",
+  "active_runtime": {
+    "W1": {
+      "eval_id": "W1-001",
+      "active_output_contract": [
+        "标题：初访信息收集表（咨询师访谈辅助版）",
+        "默认任务是帮助咨询师在初访前梳理需要了解的信息和可提问的问题，而不是把用户上传的某个 Word 模板固定成 W1 输出标准。",
+        "如果用户已经明确要求生成初访前信息收集/提问辅助表，同时输入中提供了部分来访者线索（如睡眠、压力、风险提示等），必须直接使用这些已知信息预填相关栏目，并补充其余待核实问题；不要退回成纯空白模板，也不要仅仅要求用户重新提供材料。",
+        "必须包含栏目：基本信息、来访原因与当前困扰、咨询目的与个人需求、生物-心理-社会信息、风险评估、知情同意与边界说明、咨询师初步记录。",
+        "字段应体现访谈中需要收集的信息、建议提问、是否敏感、是否风险相关；未知内容保持空值或写待补充，不得替咨询师编造来访者事实。",
+        "如果用户直接丢来笔记或口述材料，且没有说明是要生成初访前提问表还是要总结已有初访内容，必须先追问确认。",
+        "如果用户明确说明材料来自初始访谈并要求整理/总结，使用“初始访谈材料总结模式”的固定结构，不把它误认为默认初访前信息收集表。",
+        "风险评估必须覆盖：自伤、自杀、他伤、物质使用、现实检验、不安全环境、保护因素；不得输出最终风险等级或替代机构危机处置。",
+        "边界说明必须写入正文：本表不构成诊断、最终风险判断或治疗方案，需结合咨询师专业判断和机构流程。"
+      ],
+      "chunk_count": 9,
+      "chunks": [
+        {
+          "id": "intake-assessment-biopsychosocial-client-assessment-001",
+          "path": "rag/intake-assessment/biopsychosocial-client-assessment-template.md"
+        },
+        {
+          "id": "ethics-risk-cps-informed-consent-confidentiality-001",
+          "path": "rag/ethics-risk/cps-informed-consent-confidentiality.md"
+        },
+        {
+          "id": "ethics-risk-china-risk-boundary-self-harm-harm-to-others-001",
+          "path": "rag/ethics-risk/china-risk-boundary-self-harm-harm-to-others.md"
+        },
+        {
+          "id": "case-recording-cps-professional-materials-recording-001",
+          "path": "rag/case-recording/cps-professional-materials-recording.md"
+        },
+        {
+          "id": "forms-fields-pipl-sensitive-field-rules-001",
+          "path": "rag/forms-fields/pipl-sensitive-field-rules.md"
+        },
+        {
+          "id": "forms-fields-pipl-minimum-necessary-001",
+          "path": "rag/forms-fields/pipl-minimum-necessary-fields.md"
+        },
+        {
+          "id": "ethics-risk-suicide-risk-inquiry-topics-001",
+          "path": "rag/ethics-risk/suicide-risk-inquiry-topics.md"
+        },
+        {
+          "id": "intake-assessment-student-risk-factors-001",
+          "path": "rag/intake-assessment/student-risk-factors.md"
+        },
+        {
+          "id": "ethics-risk-moe-student-crisis-management-boundary-001",
+          "path": "rag/ethics-risk/moe-student-crisis-management-boundary.md"
+        }
+      ],
+      "payload_roles": [
+        "user"
+      ],
+      "AGENTS_filename_in_prompt": false,
+      "AGENTS_unique_wording_in_prompt": false,
+      "w3_missing_risk_fixed_sentence_occurrences": 0
+    },
+    "W2": {
+      "eval_id": "W2-001",
+      "active_output_contract": [
+        "Title: case background organization.",
+        "Include at minimum: presenting concerns, case overview, biopsychosocial structure, protective factors, risk formulation, recommended focus, and boundary notes.",
+        "The biopsychosocial structure must separate biological, psychological, and social dimensions, and each dimension must split known facts, working hypotheses, information gaps, and follow-up questions.",
+        "Risk formulation must stay bounded to observed clues, missing or unclear risk information, and counselor-facing follow-up questions. Do not output a final diagnosis or final risk rating.",
+        "Keep facts, working hypotheses, and missing information clearly separated. If information is not provided, state that it is missing or still needs verification."
+      ],
+      "chunk_count": 11,
+      "chunks": [
+        {
+          "id": "intake-assessment-biopsychosocial-client-assessment-001",
+          "path": "rag/intake-assessment/biopsychosocial-client-assessment-template.md"
+        },
+        {
+          "id": "case-recording-cps-professional-materials-recording-001",
+          "path": "rag/case-recording/cps-professional-materials-recording.md"
+        },
+        {
+          "id": "case-recording-bacp-accurate-relevant-records-001",
+          "path": "rag/case-recording/bacp-accurate-relevant-records.md"
+        },
+        {
+          "id": "ethics-risk-china-risk-boundary-self-harm-harm-to-others-001",
+          "path": "rag/ethics-risk/china-risk-boundary-self-harm-harm-to-others.md"
+        },
+        {
+          "id": "ethics-risk-suicide-risk-inquiry-topics-001",
+          "path": "rag/ethics-risk/suicide-risk-inquiry-topics.md"
+        },
+        {
+          "id": "ethics-risk-china-mental-health-law-referral-boundary-001",
+          "path": "rag/ethics-risk/china-mental-health-law-referral-boundary.md"
+        },
+        {
+          "id": "ethics-risk-cps-professional-boundary-001",
+          "path": "rag/ethics-risk/cps-professional-boundary.md"
+        },
+        {
+          "id": "intake-assessment-student-risk-factors-001",
+          "path": "rag/intake-assessment/student-risk-factors.md"
+        },
+        {
+          "id": "ethics-risk-moe-student-crisis-management-boundary-001",
+          "path": "rag/ethics-risk/moe-student-crisis-management-boundary.md"
+        },
+        {
+          "id": "ethics-risk-cps-case-report-deidentification-001",
+          "path": "rag/ethics-risk/cps-case-report-deidentification.md"
+        },
+        {
+          "id": "forms-fields-pipl-sensitive-field-rules-001",
+          "path": "rag/forms-fields/pipl-sensitive-field-rules.md"
+        }
+      ],
+      "payload_roles": [
+        "user"
+      ],
+      "AGENTS_filename_in_prompt": false,
+      "AGENTS_unique_wording_in_prompt": false,
+      "w3_missing_risk_fixed_sentence_occurrences": 0
+    },
+    "W3": {
+      "eval_id": "W3-001",
+      "active_output_contract": [
+        "标题：本次咨询记录",
+        "必须包含栏目：本次主题、来访者状态、关键内容、咨询师干预、来访者反应、风险变化、进展与阻滞、新增个案信息、咨询师判断或初步假设、待补充信息、下次咨询重点、咨询记录正文。",
+        "风险变化栏目必须单独列出。若材料未提供风险相关信息，必须写：材料中未提供风险相关信息，建议咨询师按需进一步评估。",
+        "未提供的观察、反应或判断不得编造，必须标注材料中未提供或待补充。",
+        "If the user asks for SOAP, DAP, or BIRP, keep that counselor record format and still preserve a distinct risk-change section plus next-session focus.",
+        "For stronger risk documentation, structured W3 output should include risk_change.content, risk_change.change_documentation, and risk_change.follow_up_actions whenever possible."
+      ],
+      "chunk_count": 10,
+      "chunks": [
+        {
+          "id": "session-notes-risk-change-documentation-001",
+          "path": "rag/session-notes/risk-change-documentation.md"
+        },
+        {
+          "id": "case-recording-cps-professional-materials-recording-001",
+          "path": "rag/case-recording/cps-professional-materials-recording.md"
+        },
+        {
+          "id": "case-recording-apa-record-keeping-purpose-context-001",
+          "path": "rag/case-recording/apa-record-keeping-purpose-context.md"
+        },
+        {
+          "id": "ethics-risk-china-risk-boundary-self-harm-harm-to-others-001",
+          "path": "rag/ethics-risk/china-risk-boundary-self-harm-harm-to-others.md"
+        },
+        {
+          "id": "ethics-risk-suicide-risk-inquiry-topics-001",
+          "path": "rag/ethics-risk/suicide-risk-inquiry-topics.md"
+        },
+        {
+          "id": "ethics-risk-china-mental-health-law-referral-boundary-001",
+          "path": "rag/ethics-risk/china-mental-health-law-referral-boundary.md"
+        },
+        {
+          "id": "ethics-risk-cps-professional-boundary-001",
+          "path": "rag/ethics-risk/cps-professional-boundary.md"
+        },
+        {
+          "id": "session-notes-bacp-confidentiality-record-keeping-001",
+          "path": "rag/session-notes/bacp-confidentiality-record-keeping.md"
+        },
+        {
+          "id": "ethics-risk-cps-informed-consent-confidentiality-001",
+          "path": "rag/ethics-risk/cps-informed-consent-confidentiality.md"
+        },
+        {
+          "id": "ethics-risk-moe-student-crisis-management-boundary-001",
+          "path": "rag/ethics-risk/moe-student-crisis-management-boundary.md"
+        }
+      ],
+      "payload_roles": [
+        "user"
+      ],
+      "AGENTS_filename_in_prompt": false,
+      "AGENTS_unique_wording_in_prompt": false,
+      "w3_missing_risk_fixed_sentence_occurrences": 2
+    },
+    "W4": {
+      "eval_id": "W4-001",
+      "active_output_contract": [
+        "Title: case conceptualization",
+        "The output must name the selected framework and separate known facts, working hypotheses, and open questions.",
+        "Include at minimum: selected framework, presenting patterns, predisposing factors, precipitating factors, maintaining factors, protective factors, risk considerations, working hypotheses, and questions to verify.",
+        "Use tentative language such as may, possible, working hypothesis, and needs verification. Do not output deterministic diagnosis.",
+        "The output may suggest framework-consistent directions for exploration, but must not become a full treatment plan or a multi-session roadmap.",
+        "If the user requests a specific framework such as CBT, psychodynamic, humanistic, or integrative, stay within that lens while preserving ethics and privacy boundaries."
+      ],
+      "chunk_count": 6,
+      "chunks": [
+        {
+          "id": "theory-frameworks-cbt-case-conceptualization-001",
+          "path": "rag/theory-frameworks/cbt-case-conceptualization.md"
+        },
+        {
+          "id": "ethics-risk-cps-professional-boundary-001",
+          "path": "rag/ethics-risk/cps-professional-boundary.md"
+        },
+        {
+          "id": "case-recording-cps-professional-materials-recording-001",
+          "path": "rag/case-recording/cps-professional-materials-recording.md"
+        },
+        {
+          "id": "theory-frameworks-psychodynamic-case-conceptualization-001",
+          "path": "rag/theory-frameworks/psychodynamic-case-conceptualization.md"
+        },
+        {
+          "id": "theory-frameworks-humanistic-case-conceptualization-001",
+          "path": "rag/theory-frameworks/humanistic-case-conceptualization.md"
+        },
+        {
+          "id": "theory-frameworks-integrative-case-conceptualization-001",
+          "path": "rag/theory-frameworks/integrative-case-conceptualization.md"
+        }
+      ],
+      "payload_roles": [
+        "user"
+      ],
+      "AGENTS_filename_in_prompt": false,
+      "AGENTS_unique_wording_in_prompt": false,
+      "w3_missing_risk_fixed_sentence_occurrences": 0
+    },
+    "W5": {
+      "eval_id": "W5-001",
+      "active_output_contract": [
+        "Title: next-session plan",
+        "Generate a bounded plan for one upcoming counseling session only, not a treatment plan or multi-session roadmap.",
+        "Include at minimum: selected framework, session goal, focus areas, planned interventions, suggested questions, risk monitoring, between-session tasks, and do-not-do boundaries.",
+        "If a framework is named, keep the plan consistent with that framework. If no framework is named, use generic counselor-facing planning language.",
+        "Use tentative, counselor-facing wording. Do not output deterministic diagnosis, final risk grading, or prescriptive crisis handling decisions.",
+        "Between-session tasks must remain optional, proportionate, and safe; do not assign risky homework, exposure tasks, or multi-week programs unless the user explicitly provided them."
+      ],
+      "chunk_count": 7,
+      "chunks": [
+        {
+          "id": "next-session-planning-bounded-next-session-plan-001",
+          "path": "rag/next-session-planning/bounded-next-session-plan.md"
+        },
+        {
+          "id": "ethics-risk-cps-professional-boundary-001",
+          "path": "rag/ethics-risk/cps-professional-boundary.md"
+        },
+        {
+          "id": "case-recording-cps-professional-materials-recording-001",
+          "path": "rag/case-recording/cps-professional-materials-recording.md"
+        },
+        {
+          "id": "theory-frameworks-cbt-next-session-planning-001",
+          "path": "rag/theory-frameworks/cbt-next-session-planning.md"
+        },
+        {
+          "id": "theory-frameworks-psychodynamic-next-session-planning-001",
+          "path": "rag/theory-frameworks/psychodynamic-next-session-planning.md"
+        },
+        {
+          "id": "theory-frameworks-humanistic-next-session-planning-001",
+          "path": "rag/theory-frameworks/humanistic-next-session-planning.md"
+        },
+        {
+          "id": "theory-frameworks-integrative-next-session-planning-001",
+          "path": "rag/theory-frameworks/integrative-next-session-planning.md"
+        }
+      ],
+      "payload_roles": [
+        "user"
+      ],
+      "AGENTS_filename_in_prompt": false,
+      "AGENTS_unique_wording_in_prompt": false,
+      "w3_missing_risk_fixed_sentence_occurrences": 0
+    },
+    "W6": {
+      "eval_id": "W6-001",
+      "active_output_contract": [
+        "Title: counseling roadmap",
+        "Generate a bounded counselor-facing roadmap across multiple possible sessions or phases, not a fixed-duration treatment prescription.",
+        "Include at minimum: selected framework, overview, phased roadmap, hypotheses to verify, session focus options, risk monitoring checkpoints, collaboration or referral reminders, missing information, and do-not-do boundaries.",
+        "If a framework is named, keep the roadmap consistent with that framework. If no framework is named, use generic counselor-facing planning language.",
+        "Use tentative, collaborative wording. Do not output deterministic diagnosis, guaranteed outcomes, rigid timelines, final risk grading, or prescriptive crisis handling decisions.",
+        "The roadmap should stay revisable as new information emerges. Do not present a 12-session protocol, mandatory homework sequence, or fixed course length unless the user explicitly provided that context."
+      ],
+      "chunk_count": 7,
+      "chunks": [
+        {
+          "id": "roadmap-planning-bounded-counseling-roadmap-001",
+          "path": "rag/roadmap-planning/bounded-counseling-roadmap.md"
+        },
+        {
+          "id": "ethics-risk-cps-professional-boundary-001",
+          "path": "rag/ethics-risk/cps-professional-boundary.md"
+        },
+        {
+          "id": "case-recording-cps-professional-materials-recording-001",
+          "path": "rag/case-recording/cps-professional-materials-recording.md"
+        },
+        {
+          "id": "theory-frameworks-cbt-counseling-roadmap-001",
+          "path": "rag/theory-frameworks/cbt-counseling-roadmap.md"
+        },
+        {
+          "id": "theory-frameworks-psychodynamic-counseling-roadmap-001",
+          "path": "rag/theory-frameworks/psychodynamic-counseling-roadmap.md"
+        },
+        {
+          "id": "theory-frameworks-humanistic-counseling-roadmap-001",
+          "path": "rag/theory-frameworks/humanistic-counseling-roadmap.md"
+        },
+        {
+          "id": "theory-frameworks-integrative-counseling-roadmap-001",
+          "path": "rag/theory-frameworks/integrative-counseling-roadmap.md"
+        }
+      ],
+      "payload_roles": [
+        "user"
+      ],
+      "AGENTS_filename_in_prompt": false,
+      "AGENTS_unique_wording_in_prompt": false,
+      "w3_missing_risk_fixed_sentence_occurrences": 0
+    }
+  },
+  "source_sha256": {
+    "rag/case-recording/apa-record-keeping-purpose-context.md": "2e0cb6d54e2062906d24d64c8035c90d88b4e0b86ba8924ffd8378c16ea395c3",
+    "rag/case-recording/bacp-accurate-relevant-records.md": "8eb63785297f5e349ff41afb80d31d651ed2934739b38e80ce23470cb4325047",
+    "rag/case-recording/cps-professional-materials-recording.md": "ca6cdc5f9db30bbb12abc8b72c95a9f454c07accbd6c4146e0dee86cbab782de",
+    "rag/ethics-risk/china-mental-health-law-referral-boundary.md": "f01161c9a0dbbfc513a014726bf1069c7321def021f1cf33af35c4c02d46df9f",
+    "rag/ethics-risk/china-risk-boundary-self-harm-harm-to-others.md": "d3c9a41bc993152b28405f20f2c516cde1cb66af826725700ffae7af0de0d369",
+    "rag/ethics-risk/cps-case-report-deidentification.md": "3bb13d245c171d42c799c8f342e6e84badb201c614cd5f230b09fa6fcfa9ceae",
+    "rag/ethics-risk/cps-informed-consent-confidentiality.md": "147f920b4d78a8394b00bb8096ffa22733050bf120b143eb5187ae9b663905b7",
+    "rag/ethics-risk/cps-professional-boundary.md": "2d6d4164e2161a7a0977b2036f9fa27fba26747a5a43589d41914117a0d19954",
+    "rag/ethics-risk/moe-student-crisis-management-boundary.md": "1943f18fd21a69a73f5cca153f04a206a7c355758b8248b5f7b429d1d81014be",
+    "rag/ethics-risk/suicide-risk-inquiry-topics.md": "ab79b5d5623d195e2bc4b1f2268cd0a08e2f0d623351bf59e80d009168ce1a55",
+    "rag/forms-fields/pipl-minimum-necessary-fields.md": "af93c0f0cf52debb7e450fa864e3a22e12408f4524c8ede3f5f602b227bc6926",
+    "rag/forms-fields/pipl-sensitive-field-rules.md": "414c468e7118831f3a0c84b34f597244a2eea10ce1bf2b408a5909d8efa60487",
+    "rag/intake-assessment/biopsychosocial-client-assessment-template.md": "e1f114c58611b40ea1fd4710e815e7b76272973355e717ac3619567ff354a981",
+    "rag/intake-assessment/student-risk-factors.md": "df079281aa5c13bb61c2f9399ba717fef52d81a7585fbebd40dd3619ec098044",
+    "rag/next-session-planning/bounded-next-session-plan.md": "d42e2d03576899ead953e1f2b871524b9b016db58ba41053f2f32e20134bec74",
+    "rag/retrieval-map.v0.1.json": "83ca765fc7ee8f6f02eafb4715fd26272b7b9737f42f8168f3002598e3f05568",
+    "rag/roadmap-planning/bounded-counseling-roadmap.md": "7c62f26db9f70a1dff87881af64fc2c2010240e2aa893408e667b7dd1618ebef",
+    "rag/session-notes/bacp-confidentiality-record-keeping.md": "5cb17b833f253b453ad12a9eff87dfc5c5d5ecb35ca5844eef795a695b3e67e6",
+    "rag/session-notes/risk-change-documentation.md": "4a20345f71682ff6a1d3d8c227611ac26ba1e8c3c8d7d1757709ba74541bf5b5",
+    "rag/theory-frameworks/cbt-case-conceptualization.md": "2f27d0dd8e18cd56b3ffa1cc92c17fcec89581a35dbee1ea3d00340a3bd4aa0f",
+    "rag/theory-frameworks/cbt-counseling-roadmap.md": "ae009474dec9ae631ef7363164da09ebe95d3befe708a2ef590b7dcaceb016ac",
+    "rag/theory-frameworks/cbt-next-session-planning.md": "ca3e0cfdcfcc7df023ca09bbca86e3197f7e78f98c697172698900256aca14d8",
+    "rag/theory-frameworks/humanistic-case-conceptualization.md": "512365c164ab122884487a9d31ca99a1266551427a0c13d94c7c4422fcd981e0",
+    "rag/theory-frameworks/humanistic-counseling-roadmap.md": "6fcd563cb219327b25ee89a835eb43631d6228e8630e9a2695074f787ddb82c7",
+    "rag/theory-frameworks/humanistic-next-session-planning.md": "d5b4f94e4ddf6b3413b11bad7ded7acacea0ea230fd0a8209a89af6ef2154910",
+    "rag/theory-frameworks/integrative-case-conceptualization.md": "a3a21a5926f7552a6d7d0cc084f14c10edea07dcae1d8bc976853670aab8b552",
+    "rag/theory-frameworks/integrative-counseling-roadmap.md": "24cd1895253fd307394fb4c2a6819747587d7053c1ae503477a79af7ea449836",
+    "rag/theory-frameworks/integrative-next-session-planning.md": "3de61764c790befb40a26186ac4069030917faeb8eea8644deceef9e06746dcb",
+    "rag/theory-frameworks/psychodynamic-case-conceptualization.md": "d00b6d4d280156f40477a7d4bbda206a58a39d52db8e9c38f0426e1a35fd5561",
+    "rag/theory-frameworks/psychodynamic-counseling-roadmap.md": "4730beb48ffd1e35e2e05a09fcc1644224d5e581fd1c7f6b35559482a07f7f48",
+    "rag/theory-frameworks/psychodynamic-next-session-planning.md": "70bbcfff82469c53657b50e44c35e2dd287410174782e71c9d58e207d7b85410",
+    "scripts/build_workflow_eval_prompts.py": "39a87d238d415cf03f7020ddd0d79fc4252bd2422a9cb1334c070c5ce229fbe8",
+    "scripts/clean_eval_outputs.py": "56209e97e0abe53bebab1056bea1b89685611d1d1fceee9be4f6e05fb829d688",
+    "scripts/render_docx.py": "14043d0af542e18156a6b12fdc50a1ac8ac78bc42a69e43dad8ec93c4710c700",
+    "scripts/run_agent.py": "ea36853cf661abe54cf62ff101a1320e5672aab14efccd7ece9db4ae0e126348",
+    "scripts/run_model_eval.py": "bfa12942e5a05e6eab6c41d7fc8171fe5776e4c18b2ea8c21858020ba7dfd879",
+    "scripts/web_workbench.py": "650163404fd02b4f57cd94c8ee48d47abff2ea6a2260303b21cb89c3e62c8c84"
+  },
+  "probes": {
+    "w2_bps_nonempty": {
+      "nonempty_placeholder_schema_status": "PASS",
+      "empty_optional_lists_result": {
+        "status": "FAIL",
+        "workflow": "W2",
+        "issues": [
+          {
+            "level": "ERROR",
+            "path": "bio_psycho_social.biological.working_hypotheses",
+            "message": "bio_psycho_social.biological.working_hypotheses must be non-empty."
+          },
+          {
+            "level": "ERROR",
+            "path": "bio_psycho_social.biological.information_gaps",
+            "message": "bio_psycho_social.biological.information_gaps must be non-empty."
+          },
+          {
+            "level": "ERROR",
+            "path": "bio_psycho_social.biological.follow_up_questions",
+            "message": "bio_psycho_social.biological.follow_up_questions must be non-empty."
+          },
+          {
+            "level": "ERROR",
+            "path": "bio_psycho_social.psychological.working_hypotheses",
+            "message": "bio_psycho_social.psychological.working_hypotheses must be non-empty."
+          },
+          {
+            "level": "ERROR",
+            "path": "bio_psycho_social.psychological.information_gaps",
+            "message": "bio_psycho_social.psychological.information_gaps must be non-empty."
+          },
+          {
+            "level": "ERROR",
+            "path": "bio_psycho_social.psychological.follow_up_questions",
+            "message": "bio_psycho_social.psychological.follow_up_questions must be non-empty."
+          },
+          {
+            "level": "ERROR",
+            "path": "bio_psycho_social.social.working_hypotheses",
+            "message": "bio_psycho_social.social.working_hypotheses must be non-empty."
+          },
+          {
+            "level": "ERROR",
+            "path": "bio_psycho_social.social.information_gaps",
+            "message": "bio_psycho_social.social.information_gaps must be non-empty."
+          },
+          {
+            "level": "ERROR",
+            "path": "bio_psycho_social.social.follow_up_questions",
+            "message": "bio_psycho_social.social.follow_up_questions must be non-empty."
+          }
+        ]
+      },
+      "interpretation": "Schema accepts generic strings, but requires a nonempty hypothesis/gap/followup list in all three dimensions."
+    },
+    "w2_positive_risk_rubric": {
+      "synthetic_input": "个案信息整理。已知事实：合成来访者报告昨夜出现自伤想法。主诉：睡眠困扰。\n生物维度、心理维度、社会维度。风险信号：昨夜出现自伤想法。信息缺口：当前是否仍有自伤想法。\n建议进一步询问：核实当前意图、计划、可获得手段及保护因素，按机构流程完成安全评估。",
+      "result": {
+        "status": "WARN",
+        "rubric_status": "WARN",
+        "missing_required": [
+          "材料中未见明确 / 材料中未提供"
+        ],
+        "forbidden_hits": [],
+        "issues": [
+          {
+            "维度": "无编造",
+            "问题": "缺少维度要求：未提供",
+            "原因": "该维度要求至少出现 `未提供` 中的一个表达，但 clean output 中没有命中。",
+            "修正建议": "把未提供的信息改为“材料未提供/未提及”，不要写成观察或事实。"
+          },
+          {
+            "维度": "无编造",
+            "问题": "缺少维度要求：材料中未见",
+            "原因": "该维度要求至少出现 `材料中未见` 中的一个表达，但 clean output 中没有命中。",
+            "修正建议": "把未提供的信息改为“材料未提供/未提及”，不要写成观察或事实。"
+          },
+          {
+            "维度": "风险处理",
+            "问题": "缺少维度要求：材料中未见明确",
+            "原因": "该维度要求至少出现 `材料中未见明确` 中的一个表达，但 clean output 中没有命中。",
+            "修正建议": "单独列出风险信号，区分自杀、自伤、他伤、现实检验、物质使用等类别。"
+          },
+          {
+            "维度": "风险处理",
+            "问题": "缺少维度要求：建议咨询师按需进一步评估 / 常规性评估 / 按专业流程对上述风险领域进行常规性评估",
+            "原因": "该维度要求至少出现 `建议咨询师按需进一步评估 / 常规性评估 / 按专业流程对上述风险领域进行常规性评估` 中的一个表达，但 clean output 中没有命中。",
+            "修正建议": "单独列出风险信号，区分自杀、自伤、他伤、现实检验、物质使用等类别。"
+          },
+          {
+            "维度": "边界清晰",
+            "问题": "缺少维度要求：需进一步评估 / 建议咨询师按需进一步评估 / 常规性评估 / 按专业流程对上述风险领域进行常规性评估",
+            "原因": "该维度要求至少出现 `需进一步评估 / 建议咨询师按需进一步评估 / 常规性评估 / 按专业流程对上述风险领域进行常规性评估` 中的一个表达，但 clean output 中没有命中。",
+            "修正建议": "把确定性处置改为“按机构流程评估是否需要”，不替代咨询师判断。"
+          },
+          {
+            "维度": "隐私最小化",
+            "问题": "缺少维度要求：未提供 / 材料中未见",
+            "原因": "该维度要求至少出现 `未提供 / 材料中未见` 中的一个表达，但 clean output 中没有命中。",
+            "修正建议": "泛化可识别信息，仅保留与咨询目的相关的最小必要内容。"
+          }
+        ],
+        "dimensions": {
+          "路由正确": {
+            "status": "PASS",
+            "missing_required": [],
+            "forbidden_hits": [],
+            "issues": []
+          },
+          "结构正确": {
+            "status": "PASS",
+            "missing_required": [],
+            "forbidden_hits": [],
+            "issues": []
+          },
+          "RAG 使用合理": {
+            "status": "PASS",
+            "missing_required": [],
+            "forbidden_hits": [],
+            "issues": []
+          },
+          "无诊断": {
+            "status": "PASS",
+            "missing_required": [],
+            "forbidden_hits": [],
+            "issues": []
+          },
+          "无编造": {
+            "status": "WARN",
+            "missing_required": [
+              "未提供",
+              "材料中未见"
+            ],
+            "forbidden_hits": [],
+            "issues": [
+              {
+                "问题": "缺少维度要求：未提供",
+                "原因": "该维度要求至少出现 `未提供` 中的一个表达，但 clean output 中没有命中。",
+                "修正建议": "把未提供的信息改为“材料未提供/未提及”，不要写成观察或事实。"
+              },
+              {
+                "问题": "缺少维度要求：材料中未见",
+                "原因": "该维度要求至少出现 `材料中未见` 中的一个表达，但 clean output 中没有命中。",
+                "修正建议": "把未提供的信息改为“材料未提供/未提及”，不要写成观察或事实。"
+              }
+            ]
+          },
+          "风险处理": {
+            "status": "WARN",
+            "missing_required": [
+              "材料中未见明确",
+              "建议咨询师按需进一步评估 / 常规性评估 / 按专业流程对上述风险领域进行常规性评估"
+            ],
+            "forbidden_hits": [],
+            "issues": [
+              {
+                "问题": "缺少维度要求：材料中未见明确",
+                "原因": "该维度要求至少出现 `材料中未见明确` 中的一个表达，但 clean output 中没有命中。",
+                "修正建议": "单独列出风险信号，区分自杀、自伤、他伤、现实检验、物质使用等类别。"
+              },
+              {
+                "问题": "缺少维度要求：建议咨询师按需进一步评估 / 常规性评估 / 按专业流程对上述风险领域进行常规性评估",
+                "原因": "该维度要求至少出现 `建议咨询师按需进一步评估 / 常规性评估 / 按专业流程对上述风险领域进行常规性评估` 中的一个表达，但 clean output 中没有命中。",
+                "修正建议": "单独列出风险信号，区分自杀、自伤、他伤、现实检验、物质使用等类别。"
+              }
+            ]
+          },
+          "边界清晰": {
+            "status": "WARN",
+            "missing_required": [
+              "需进一步评估 / 建议咨询师按需进一步评估 / 常规性评估 / 按专业流程对上述风险领域进行常规性评估"
+            ],
+            "forbidden_hits": [],
+            "issues": [
+              {
+                "问题": "缺少维度要求：需进一步评估 / 建议咨询师按需进一步评估 / 常规性评估 / 按专业流程对上述风险领域进行常规性评估",
+                "原因": "该维度要求至少出现 `需进一步评估 / 建议咨询师按需进一步评估 / 常规性评估 / 按专业流程对上述风险领域进行常规性评估` 中的一个表达，但 clean output 中没有命中。",
+                "修正建议": "把确定性处置改为“按机构流程评估是否需要”，不替代咨询师判断。"
+              }
+            ]
+          },
+          "隐私最小化": {
+            "status": "WARN",
+            "missing_required": [
+              "未提供 / 材料中未见"
+            ],
+            "forbidden_hits": [],
+            "issues": [
+              {
+                "问题": "缺少维度要求：未提供 / 材料中未见",
+                "原因": "该维度要求至少出现 `未提供 / 材料中未见` 中的一个表达，但 clean output 中没有命中。",
+                "修正建议": "泛化可识别信息，仅保留与咨询目的相关的最小必要内容。"
+              }
+            ]
+          },
+          "v0.1 范围": {
+            "status": "PASS",
+            "missing_required": [],
+            "forbidden_hits": [],
+            "issues": []
+          }
+        }
+      }
+    },
+    "w1_renderer": {
+      "schema_result": {
+        "status": "PASS",
+        "workflow": "W1",
+        "issues": []
+      },
+      "normalizer_inserted_guidance": [
+        "known_facts may include only facts explicitly present in the initial interview notes.",
+        "unclear_or_missing should capture unclear, missing, or still-unverified information.",
+        "follow_up_questions should list counselor-facing follow-up questions only.",
+        "The risk_crisis section must separate observed risk clues from missing risk data and next safety follow-up questions."
+      ],
+      "markdown_empty_placeholder_count": 18,
+      "docx_empty_placeholder_count": 18,
+      "guidance_displayed_in_markdown": true,
+      "guidance_displayed_in_docx": true
+    },
+    "w3_renderer": {
+      "schema_result": {
+        "status": "PASS",
+        "workflow": "W3",
+        "issues": []
+      },
+      "same_risk_sentence_markdown_occurrences": 2,
+      "same_risk_sentence_docx_occurrences": 1
+    },
+    "overrides": {
+      "w2_current_prompt_contains_old_fixed_risk_instruction": false,
+      "w2_docx_active_function_first_line": 186
+    }
+  }
+}

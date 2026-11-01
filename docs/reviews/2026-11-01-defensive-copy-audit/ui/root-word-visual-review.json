@@ -1,0 +1,12 @@
+{
+  "reviewer": "root",
+  "review_method": "Viewed every page PNG using view_image; read DOCX text separately",
+  "samples": [
+    "W2-missing",
+    "W3-risk",
+    "W5-missing",
+    "2026-10-29-152018-W2"
+  ],
+  "pages_reviewed": 10,
+  "findings": "Text readable, no clipping or overlaps observed. Repeated risk and boundary language visible. Original fixed-renderer output retained; actual download comparison separate."
+}

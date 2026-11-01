@@ -1,0 +1,11 @@
+# Keep historical evidence byte-identical on Windows and other platforms.
+* text eol=lf
+generation/** -text
+rules/** -text
+ui-static/** -text
+ui/** -text
+issues.json -text
+source-hashes-before.json -text
+source-integrity.json -text
+*.png binary
+*.docx binary

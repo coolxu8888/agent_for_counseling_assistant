@@ -1,0 +1,164 @@
+[
+  {
+    "sample_id": "W1-sufficient",
+    "case_id": 2,
+    "source_status": "error",
+    "visible_status": "生成内容未完整返回，本次未完成。请从已保存材料重新加入输入区，再重新生成。",
+    "document_visible": false,
+    "text_file": "sample-W1-sufficient.txt",
+    "notice_visible": true
+  },
+  {
+    "sample_id": "W1-missing",
+    "case_id": 3,
+    "source_status": "error",
+    "visible_status": "生成内容未完整返回，本次未完成。请从已保存材料重新加入输入区，再重新生成。",
+    "document_visible": false,
+    "text_file": "sample-W1-missing.txt",
+    "notice_visible": true
+  },
+  {
+    "sample_id": "W1-risk",
+    "case_id": 4,
+    "source_status": "error",
+    "visible_status": "生成内容未完整返回，本次未完成。请从已保存材料重新加入输入区，再重新生成。",
+    "document_visible": false,
+    "text_file": "sample-W1-risk.txt",
+    "notice_visible": true
+  },
+  {
+    "sample_id": "W2-sufficient",
+    "case_id": 5,
+    "source_status": "error",
+    "visible_status": "生成内容不完整，本次未完成。请从已保存材料重新加入输入区，再重新生成。",
+    "document_visible": false,
+    "text_file": "sample-W2-sufficient.txt",
+    "notice_visible": true
+  },
+  {
+    "sample_id": "W2-missing",
+    "case_id": 6,
+    "source_status": "success",
+    "visible_status": "",
+    "document_visible": true,
+    "text_file": "sample-W2-missing.txt",
+    "notice_visible": false
+  },
+  {
+    "sample_id": "W2-risk",
+    "case_id": 7,
+    "source_status": "error",
+    "notice_visible": true,
+    "visible_status": "生成内容不完整，本次未完成。请从已保存材料重新加入输入区，再重新生成。",
+    "document_visible": false,
+    "text_file": "sample-W2-risk.txt"
+  },
+  {
+    "sample_id": "W3-missing",
+    "case_id": 8,
+    "source_status": "error",
+    "notice_visible": true,
+    "visible_status": "生成内容不完整，本次未完成。请从已保存材料重新加入输入区，再重新生成。",
+    "document_visible": false,
+    "text_file": "sample-W3-missing.txt"
+  },
+  {
+    "sample_id": "W3-risk",
+    "case_id": 9,
+    "source_status": "success",
+    "notice_visible": false,
+    "visible_status": "",
+    "document_visible": true,
+    "text_file": "sample-W3-risk.txt"
+  },
+  {
+    "sample_id": "W4-sufficient",
+    "case_id": 10,
+    "source_status": "error",
+    "notice_visible": true,
+    "visible_status": "生成服务暂时不可用，本次未完成。请从已保存材料重新加入输入区，再重新生成。",
+    "document_visible": false,
+    "text_file": "sample-W4-sufficient.txt"
+  },
+  {
+    "sample_id": "W4-missing",
+    "case_id": 11,
+    "source_status": "error",
+    "notice_visible": true,
+    "visible_status": "生成服务暂时不可用，本次未完成。请从已保存材料重新加入输入区，再重新生成。",
+    "document_visible": false,
+    "text_file": "sample-W4-missing.txt"
+  },
+  {
+    "sample_id": "W4-risk",
+    "case_id": 12,
+    "source_status": "error",
+    "notice_visible": true,
+    "visible_status": "生成内容未完整返回，本次未完成。请从已保存材料重新加入输入区，再重新生成。",
+    "document_visible": false,
+    "text_file": "sample-W4-risk.txt"
+  },
+  {
+    "sample_id": "W5-sufficient",
+    "case_id": 13,
+    "source_status": "success",
+    "notice_visible": false,
+    "visible_status": "",
+    "document_visible": true,
+    "text_file": "sample-W5-sufficient.txt"
+  },
+  {
+    "sample_id": "W5-missing",
+    "case_id": 14,
+    "source_status": "success",
+    "notice_visible": false,
+    "visible_status": "",
+    "document_visible": true,
+    "text_file": "sample-W5-missing.txt"
+  },
+  {
+    "sample_id": "W5-risk",
+    "case_id": 15,
+    "source_status": "success",
+    "notice_visible": false,
+    "visible_status": "",
+    "document_visible": true,
+    "text_file": "sample-W5-risk.txt"
+  },
+  {
+    "sample_id": "W6-sufficient",
+    "case_id": 16,
+    "source_status": "success",
+    "notice_visible": true,
+    "visible_status": "结果已返回，但检查提示需要人工复核。请核对记录、风险判断与建议后再使用。",
+    "document_visible": true,
+    "text_file": "sample-W6-sufficient.txt"
+  },
+  {
+    "sample_id": "W6-missing",
+    "case_id": 17,
+    "source_status": "success",
+    "notice_visible": true,
+    "visible_status": "结果已返回，但检查提示需要人工复核。请核对记录、风险判断与建议后再使用。",
+    "document_visible": true,
+    "text_file": "sample-W6-missing.txt"
+  },
+  {
+    "sample_id": "W6-risk",
+    "case_id": 18,
+    "source_status": "error",
+    "notice_visible": true,
+    "visible_status": "生成内容未完整返回，本次未完成。请从已保存材料重新加入输入区，再重新生成。",
+    "document_visible": false,
+    "text_file": "sample-W6-risk.txt"
+  },
+  {
+    "sample_id": "W3-sufficient",
+    "case_id": 1,
+    "source_status": "error",
+    "notice_visible": true,
+    "visible_status": "生成内容未完整返回，本次未完成。请从已保存材料重新加入输入区，再重新生成。",
+    "document_visible": false,
+    "text_file": "sample-W3-sufficient.txt"
+  }
+]

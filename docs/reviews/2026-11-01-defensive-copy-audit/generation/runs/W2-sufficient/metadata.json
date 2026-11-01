@@ -1,0 +1,97 @@
+{
+  "attempt_count": 1,
+  "automatic_retry_count": 0,
+  "completion_marker_found": false,
+  "created_at": "2026-10-29T15:19:05.219238+08:00",
+  "error_code": "response_incomplete",
+  "error_message": "接收生成结果时连接中断，未收到完整结果。可手动重试；重试会重新调用模型。",
+  "error_type": "api_error",
+  "finish_reason": null,
+  "latency_seconds": 41.39099999982864,
+  "model": "deepseek-v4-flash",
+  "output_complete": false,
+  "provider": "deepseek",
+  "rag_chunks": [
+    {
+      "chunk_id": "intake-assessment-biopsychosocial-client-assessment-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\intake-assessment\\biopsychosocial-client-assessment-template.md",
+      "rag_section": "intake-assessment"
+    },
+    {
+      "chunk_id": "case-recording-cps-professional-materials-recording-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\case-recording\\cps-professional-materials-recording.md",
+      "rag_section": "case-recording"
+    },
+    {
+      "chunk_id": "case-recording-bacp-accurate-relevant-records-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\case-recording\\bacp-accurate-relevant-records.md",
+      "rag_section": "case-recording"
+    },
+    {
+      "chunk_id": "ethics-risk-china-risk-boundary-self-harm-harm-to-others-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\china-risk-boundary-self-harm-harm-to-others.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "ethics-risk-suicide-risk-inquiry-topics-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\suicide-risk-inquiry-topics.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "ethics-risk-china-mental-health-law-referral-boundary-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\china-mental-health-law-referral-boundary.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "ethics-risk-cps-professional-boundary-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\cps-professional-boundary.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "intake-assessment-student-risk-factors-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\intake-assessment\\student-risk-factors.md",
+      "rag_section": "intake-assessment"
+    },
+    {
+      "chunk_id": "ethics-risk-moe-student-crisis-management-boundary-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\moe-student-crisis-management-boundary.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "ethics-risk-cps-case-report-deidentification-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\cps-case-report-deidentification.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "forms-fields-pipl-sensitive-field-rules-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\forms-fields\\pipl-sensitive-field-rules.md",
+      "rag_section": "forms-fields"
+    }
+  ],
+  "retryable": true,
+  "selected_rag_chunks": [
+    "intake-assessment-biopsychosocial-client-assessment-001",
+    "case-recording-cps-professional-materials-recording-001",
+    "case-recording-bacp-accurate-relevant-records-001",
+    "ethics-risk-china-risk-boundary-self-harm-harm-to-others-001",
+    "ethics-risk-suicide-risk-inquiry-topics-001",
+    "ethics-risk-china-mental-health-law-referral-boundary-001",
+    "ethics-risk-cps-professional-boundary-001",
+    "intake-assessment-student-risk-factors-001",
+    "ethics-risk-moe-student-crisis-management-boundary-001",
+    "ethics-risk-cps-case-report-deidentification-001",
+    "forms-fields-pipl-sensitive-field-rules-001"
+  ],
+  "status": "error",
+  "structured": true,
+  "usage_normalized": {
+    "input_tokens": null,
+    "output_tokens": null,
+    "status": "unavailable",
+    "total_source": null,
+    "total_tokens": null
+  },
+  "w1_mode": null,
+  "workflow": "W2",
+  "workflow_name": "个案信息整理"
+}

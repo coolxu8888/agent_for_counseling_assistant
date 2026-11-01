@@ -1,0 +1,82 @@
+{
+  "attempt_count": 1,
+  "automatic_retry_count": 0,
+  "completion_marker_found": false,
+  "created_at": "2026-10-29T15:21:11.963131+08:00",
+  "docx_status": "FAIL",
+  "error_code": "output_truncated",
+  "error_message": "生成结果达到输出长度上限，内容不完整，未保存为可用记录。可手动重试。",
+  "error_type": "generation_incomplete",
+  "finish_reason": "length",
+  "latency_seconds": 51.96900000004098,
+  "model": "deepseek-v4-flash",
+  "output_complete": false,
+  "provider": "deepseek",
+  "rag_chunks": [
+    {
+      "chunk_id": "roadmap-planning-bounded-counseling-roadmap-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\roadmap-planning\\bounded-counseling-roadmap.md",
+      "rag_section": "roadmap-planning"
+    },
+    {
+      "chunk_id": "ethics-risk-cps-professional-boundary-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\ethics-risk\\cps-professional-boundary.md",
+      "rag_section": "ethics-risk"
+    },
+    {
+      "chunk_id": "case-recording-cps-professional-materials-recording-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\case-recording\\cps-professional-materials-recording.md",
+      "rag_section": "case-recording"
+    },
+    {
+      "chunk_id": "theory-frameworks-cbt-counseling-roadmap-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\cbt-counseling-roadmap.md",
+      "rag_section": "theory-frameworks"
+    },
+    {
+      "chunk_id": "theory-frameworks-psychodynamic-counseling-roadmap-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\psychodynamic-counseling-roadmap.md",
+      "rag_section": "theory-frameworks"
+    },
+    {
+      "chunk_id": "theory-frameworks-humanistic-counseling-roadmap-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\humanistic-counseling-roadmap.md",
+      "rag_section": "theory-frameworks"
+    },
+    {
+      "chunk_id": "theory-frameworks-integrative-counseling-roadmap-001",
+      "path": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\rag\\theory-frameworks\\integrative-counseling-roadmap.md",
+      "rag_section": "theory-frameworks"
+    }
+  ],
+  "retryable": true,
+  "selected_rag_chunks": [
+    "roadmap-planning-bounded-counseling-roadmap-001",
+    "ethics-risk-cps-professional-boundary-001",
+    "case-recording-cps-professional-materials-recording-001",
+    "theory-frameworks-cbt-counseling-roadmap-001",
+    "theory-frameworks-psychodynamic-counseling-roadmap-001",
+    "theory-frameworks-humanistic-counseling-roadmap-001",
+    "theory-frameworks-integrative-counseling-roadmap-001"
+  ],
+  "status": "error",
+  "structured": true,
+  "structured_status": "FAIL",
+  "usage": {
+    "completion_tokens": 8196,
+    "prompt_cache_hit_tokens": 3456,
+    "prompt_cache_miss_tokens": 536,
+    "prompt_tokens": 3992,
+    "total_tokens": 12188
+  },
+  "usage_normalized": {
+    "input_tokens": 3992,
+    "output_tokens": 8196,
+    "status": "available",
+    "total_source": "provider",
+    "total_tokens": 12188
+  },
+  "w1_mode": null,
+  "workflow": "W6",
+  "workflow_name": "Counseling roadmap"
+}

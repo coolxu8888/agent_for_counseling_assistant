@@ -1,0 +1,254 @@
+```json
+{
+  "workflow": "W1",
+  "document_type": "intake_form",
+  "title": "初访信息收集表（咨询师访谈辅助版）",
+  "sections": [
+    {
+      "id": "basic_information",
+      "heading": "基本信息",
+      "fields": [
+        {
+          "id": "client_identifier",
+          "label": "来访者识别信息",
+          "value": "来访者编号SYN-A；合成个案，不含真实来访资料。",
+          "suggested_questions": [
+            "核对编号与联系资料是否分离保存？"
+          ],
+          "required": true,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "遵循最小必要原则；联系方式未在材料中重复。",
+          "known_clues_used": [
+            "来访者编号SYN-A",
+            "审查用合成个案，不含真实来访资料",
+            "联系资料存于独立联络表，本材料不重复"
+          ]
+        },
+        {
+          "id": "age_gender",
+          "label": "年龄与性别",
+          "value": "29岁，女性。",
+          "suggested_questions": [
+            "年龄与性别是否属于本次服务所需信息？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "按最小必要原则使用。",
+          "known_clues_used": [
+            "29岁女性"
+          ]
+        },
+        {
+          "id": "education_occupation",
+          "label": "教育背景与职业",
+          "value": "本科；产品设计师。",
+          "suggested_questions": [
+            "职业压力与工作安排是否需要进一步了解？"
+          ],
+          "required": false,
+          "sensitive": false,
+          "risk_signal": false,
+          "notes": "用于理解工作场景与压力来源。",
+          "known_clues_used": [
+            "本科，产品设计师"
+          ]
+        },
+        {
+          "id": "marital_residence",
+          "label": "婚姻与居住",
+          "value": "已婚，与伴侣同住。",
+          "suggested_questions": [
+            "伴侣对咨询的了解与支持程度如何？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "家庭关系信息按敏感信息保护。",
+          "known_clues_used": [
+            "已婚，与伴侣同住"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "presenting_concern",
+      "heading": "来访原因与当前困扰",
+      "fields": [
+        {
+          "id": "main_concern",
+          "label": "主要困扰/主诉",
+          "value": "8周前负责新项目后，睡前反复检查工作消息、担心出错；自述“只要别人挑一点问题，我就觉得整个人都不合格”。",
+          "suggested_questions": [
+            "反复检查最常出现在什么情境？不检查时最担心发生什么？"
+          ],
+          "required": true,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "记录来访者原话优先，区分事实与咨询师假设。",
+          "known_clues_used": [
+            "8周前负责新项目后开始睡前反复检查工作消息、担心出错",
+            "自述“只要别人挑一点问题，我就觉得整个人都不合格”"
+          ]
+        },
+        {
+          "id": "onset_trigger_course",
+          "label": "起病、触发事件与病程",
+          "value": "8周前项目负责人调离后出现/加重；上司仅要求每周汇报一次，但来访者会额外发送进展消息求放心。两年前换岗时有两周类似担忧，之后自然缓解。",
+          "suggested_questions": [
+            "项目负责人调离后，工作责任和汇报关系发生了哪些变化？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "关注起病时间、诱因与既往类似经历。",
+          "known_clues_used": [
+            "压力事件为8周前项目负责人调离",
+            "上司只要求每周汇报一次，来访者会额外发送进展消息以求放心",
+            "两年前换岗时有两周类似担忧，之后自然缓解"
+          ]
+        },
+        {
+          "id": "sleep_and_somatic",
+          "label": "睡眠与躯体线索",
+          "value": "多数工作日入睡需50分钟，平均睡5.5小时，周末约7小时；心悸只在临近汇报时发生约5分钟。",
+          "suggested_questions": [
+            "睡眠变化与工作汇报周期之间有什么关系？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "记录睡眠与躯体症状的频率、持续时间。",
+          "known_clues_used": [
+            "多数工作日入睡需50分钟，平均睡5.5小时，周末约7小时",
+            "心悸只在临近汇报时发生约5分钟"
+          ]
+        },
+        {
+          "id": "functional_impact",
+          "label": "学习/工作、人际与功能影响",
+          "value": "仍能上班；每周约两次拖到晚上11点修改方案；近一个月与伴侣争执三次。",
+          "suggested_questions": [
+            "加班修改方案和伴侣争执分别对工作、关系造成哪些影响？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "关注功能受损、人际冲突和压力循环。",
+          "known_clues_used": [
+            "仍能上班，但每周约两次拖到晚上11点修改方案",
+            "近一个月与伴侣争执三次"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "goals_needs",
+      "heading": "咨询目的与个人需求",
+      "fields": [
+        {
+          "id": "consulting_goals",
+          "label": "咨询期待与目标",
+          "value": "减少无必要的反复检查；每周至少两天按时离开电脑；恢复更稳定睡眠；优先处理“别人一指出问题就彻底否定自己”。",
+          "suggested_questions": [
+            "这些目标中哪一个最优先？如何判断有改善？"
+          ],
+          "required": true,
+          "sensitive": false,
+          "risk_signal": false,
+          "notes": "用于帮助咨询师理解来访动机和合作目标。",
+          "known_clues_used": [
+            "咨询目标是减少无必要的反复检查",
+            "每周至少两天按时离开电脑，并恢复更稳定的睡眠",
+            "优先想处理“别人一指出问题就彻底否定自己”"
+          ]
+        },
+        {
+          "id": "motivation_expectation",
+          "label": "求助动机与期待",
+          "value": "主动求助；期待完成下个月旅行计划。",
+          "suggested_questions": [
+            "旅行计划对当前生活安排和安全支持有什么意义？"
+          ],
+          "required": false,
+          "sensitive": false,
+          "risk_signal": false,
+          "notes": "可作为合作动机和保护因素线索。",
+          "known_clues_used": [
+            "主动求助并期待完成下个月旅行计划"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bio_psycho_social",
+      "heading": "生物-心理-社会信息",
+      "fields": [
+        {
+          "id": "biological_status",
+          "label": "生物/身体状态",
+          "value": "无慢性躯体疾病；无当前处方药；近半年体检未报告异常；日饮咖啡1杯，基本不饮酒，无其他物质使用。睡眠及心悸见上。食欲、精力、体重变化未提及。",
+          "suggested_questions": [
+            "近期食欲、精力、体重有无变化？体检异常是否需要进一步医学确认？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "仅收集与咨询目标和风险评估相关的信息。",
+          "known_clues_used": [
+            "无慢性躯体疾病，无当前处方药",
+            "近半年体检未报告异常",
+            "日饮咖啡1杯，基本不饮酒，无其他物质使用"
+          ]
+        },
+        {
+          "id": "psychological_status",
+          "label": "情绪、认知与行为状态",
+          "value": "担心出错、反复检查工作消息、额外发送进展消息求放心；存在“别人挑问题=整个人不合格”的自我评价；谈到工作时双手握紧并流泪一次；未报告幻觉。",
+          "suggested_questions": [
+            "自我否定出现时通常伴随哪些情绪、想法和行为？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "避免诊断化措辞。",
+          "known_clues_used": [
+            "睡前反复检查工作消息、担心出错",
+            "额外发送进展消息以求放心",
+            "别人挑一点问题，我就觉得整个人都不合格",
+            "谈到工作时双手握紧且流泪一次"
+          ]
+        },
+        {
+          "id": "social_status",
+          "label": "家庭、人际、学习/工作与支持系统",
+          "value": "已婚，与伴侣同住，伴侣愿意倾听且支持咨询；同事一人可商量任务；与父母每周通话；近一个月与伴侣争执三次；仍能上班。",
+          "suggested_questions": [
+            "伴侣、同事和父母分别能提供哪些支持？冲突时如何求助？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "关注支持资源、压力源与功能受损情况。",
+          "known_clues_used": [
+            "伴侣愿意倾听且支持咨询",
+            "同事一人可商量任务",
+            "与父母每周通话",
+            "近一个月与伴侣争执三次"
+          ]
+        },
+        {
+          "id": "history",
+          "label": "个人史、既往史与家族史",
+          "value": "无精神科诊断、无住院或心理治疗史；两年前换岗时有两周类似担忧并自然缓解；儿童期父母关注成绩，母亲在考低分时批评“怎么这么粗心”，父亲会陪她散步；未报告虐待或重大创伤；家族无已知精神障碍或自杀史。",
+          "suggested_questions": [
+            "既往类似担忧自然缓解的因素是什么？童年经历如何影响当前自我评价？"
+          ],
+          "required": false,
+          "sensitive": true,
+          "risk_signal": false,
+          "notes": "记录事实，不将成长经历直接推断为诊断。",
+          "known_clues_used": [
+            "无精神科诊断、无住院或心理治疗史",
+            "两年前换岗

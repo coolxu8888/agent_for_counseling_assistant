@@ -1,0 +1,76 @@
+[
+  {
+    "sample": "W2-missing",
+    "source": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\generation\\runs\\W2-missing\\output.docx",
+    "exit_code": 0,
+    "pages": [
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W2-missing\\page-1.png",
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W2-missing\\page-2.png",
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W2-missing\\page-3.png"
+    ]
+  },
+  {
+    "sample": "W3-risk",
+    "source": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\generation\\runs\\W3-risk\\output.docx",
+    "exit_code": 0,
+    "pages": [
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W3-risk\\page-1.png",
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W3-risk\\page-2.png",
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W3-risk\\page-3.png"
+    ]
+  },
+  {
+    "sample": "W5-missing",
+    "source": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\generation\\runs\\W5-missing\\output.docx",
+    "exit_code": 0,
+    "pages": [
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W5-missing\\page-1.png",
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W5-missing\\page-2.png"
+    ]
+  },
+  {
+    "sample": "W5-risk",
+    "source": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\generation\\runs\\W5-risk\\output.docx",
+    "exit_code": 0,
+    "pages": [
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W5-risk\\page-1.png",
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W5-risk\\page-2.png"
+    ]
+  },
+  {
+    "sample": "W5-sufficient",
+    "source": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\generation\\runs\\W5-sufficient\\output.docx",
+    "exit_code": 0,
+    "pages": [
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W5-sufficient\\page-1.png",
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W5-sufficient\\page-2.png"
+    ]
+  },
+  {
+    "sample": "W6-missing",
+    "source": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\generation\\runs\\W6-missing\\output.docx",
+    "exit_code": 0,
+    "pages": [
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W6-missing\\page-1.png",
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W6-missing\\page-2.png"
+    ]
+  },
+  {
+    "sample": "W6-sufficient",
+    "source": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\generation\\runs\\W6-sufficient\\output.docx",
+    "exit_code": 0,
+    "pages": [
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W6-sufficient\\page-1.png",
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\W6-sufficient\\page-2.png"
+    ]
+  },
+  {
+    "sample": "2026-10-29-152018-W2",
+    "source": "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\runs\\2026-10-29-152018-W2\\output.docx",
+    "exit_code": 0,
+    "pages": [
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\2026-10-29-152018-W2\\page-1.png",
+      "C:\\Users\\win\\Documents\\Codex\\2026-05-15\\agent\\audit-output\\2026-10-29-defensive-copy\\ui\\word-renders\\2026-10-29-152018-W2\\page-2.png"
+    ]
+  }
+]

@@ -1,0 +1,435 @@
+{
+  "audit_date": "2026-10-29",
+  "scope": "read_only_static_user_flow_copy",
+  "workspace": "C:/Users/win/Documents/Codex/2026-05-15/agent",
+  "browser_verification": "pending_parent",
+  "source_sha256": {
+    "web-workbench/app.js": "90FF8B39FB8CD88DC5350B67D481D047AA2D89D010549C97B1F548E352E3E804",
+    "web-workbench/document-editor.js": "B5211849E90E70BBF770D2295785D55FD6923F35DAE2D35C5671379FDCCF3E8B",
+    "web-workbench/index.html": "BB63290B0F76E9F67D3E724C8CD7C4D9A6799FADD0479B295CA5035FF9716E23",
+    "web-workbench/document-import.js": "0C84770319EA66CB7CCF30CFA02199B90CB7D21F84064BF327DD782D79BB4751",
+    "scripts/web_workbench.py": "650163404FD02B4F57CD94C8EE48D47ABFF2EA6A2260303B21CB89C3E62C8C84",
+    "scripts/workbench_document_parser.py": "555ED0F2ED824A7BDD9EBF63E01BEE0B674ED40F3443E6C27AA60F824E55039D"
+  },
+  "issues": [
+    {
+      "id": "UI-S01",
+      "priority": "P2",
+      "stage": "历史重开",
+      "classification": "无条件重复复核",
+      "original": "这是从个案历史重新打开的结果。请继续复核下方内容。",
+      "location": "web-workbench/app.js:2473",
+      "trigger": "openSavedRun 返回非 error；success 与 review 都经过该句。",
+      "evidence": [
+        "web-workbench/app.js:2468-2475：仅 error 先返回，未按检查状态区分本句。",
+        "web-workbench/app.js:1977-2007：review 已有独立提醒，success 无检查失败条件。"
+      ],
+      "problem": "没有新增问题的成功历史也追加复核指令；检查失败时又与红色提醒重复。正文先在 updateRunResult 追加，本句随后追加，“下方”还可能与实际顺序不符。",
+      "suggested": "成功历史仅用已有状态“已重新打开”。有检查项时保留一处与具体检查项相连的提示。",
+      "disposition": "删除",
+      "verification": "静态确认；浏览器待观察消息顺序及重复程度"
+    },
+    {
+      "id": "UI-S02",
+      "priority": "P1",
+      "stage": "生成/历史检查失败",
+      "classification": "有依据但缺少可操作细节",
+      "original": "结果已返回，但检查提示需要人工复核。请核对记录、风险判断与建议后再使用。",
+      "location": "web-workbench/app.js:1979；scripts/web_workbench.py:1848-1850",
+      "trigger": "status=needs_review，或 safety_status/rubric_status 为 FAIL；结构/完整性失败走 error。",
+      "evidence": [
+        "web-workbench/app.js:1990-2005：FAIL 分类条件。",
+        "scripts/web_workbench.py:1810-1851：只生成检查状态汇总。",
+        "scripts/web_workbench.py:1867-1889：普通结果 API 不返回 safety_check/structured_check 细节。",
+        "scripts/web_workbench.py:1701-1706：普通下载仅 Word、模板、个案导出、工作台备份。",
+        "scripts/web_workbench.py:3852-3866：个案导出包可含检查文件，故不是所有出口都没有细节。"
+      ],
+      "problem": "FAIL 有真实条件，不能直接删掉提醒；但普通结果界面没有具体失败条目，用户不知道复核哪一处及为何。泛指记录、风险、建议把检查任务扩成全文通读。",
+      "suggested": "已生成。检查发现以下待处理项：[检查项、对应片段、处理动作]。目前仅有状态时，应先补可解释条目；不能仅换一句更温和的泛化文案。",
+      "disposition": "改写",
+      "verification": "静态确认普通结果路径不展示检查条目；浏览器待观察 WARN/FAIL 和历史重开"
+    },
+    {
+      "id": "UI-S03",
+      "priority": "P1",
+      "stage": "Word 编辑/保存/重新生成失败",
+      "classification": "恢复指引不足",
+      "original": "文档操作没有完成，请稍后重试。",
+      "location": "web-workbench/app.js:1841",
+      "trigger": "document-editor 的 onError；保存失败、重新生成请求失败或编辑解析失败共用。冲突另走 onConflict。",
+      "evidence": [
+        "web-workbench/app.js:1783-1844：保存与重新生成共用 onError。",
+        "web-workbench/document-editor.js:296-330：保存 catch 停止保存循环并 reportError，未清空 current。",
+        "web-workbench/document-editor.js:442-444：保存、重新生成、下载各有独立按钮。"
+      ],
+      "problem": "没有说明失败的是保存还是导出 Word，也未说明编辑仍在及该点哪个按钮。用户无法从这句话判断是否需要重做文本。",
+      "suggested": "保存失败：当前编辑仍保留在此页面。请点击“保存当前内容”重试。重新生成失败：按实际保存结果说明文本状态，并指向“重新生成 Word”。编辑解析失败另给对应动作。",
+      "disposition": "改写",
+      "verification": "静态确认分支与状态保留；浏览器待观察保存失败后文本、按钮和提示"
+    },
+    {
+      "id": "UI-S04",
+      "priority": "P1",
+      "stage": "上传识别/保存/材料重开异常",
+      "classification": "通用错误覆盖恢复动作",
+      "original": "服务暂时不可用，请稍后重试。",
+      "location": "web-workbench/app.js:661-662",
+      "trigger": "safeErrorMessage 接到未在错误码表中的 HTTP 5xx；包含上传保存 502、材料预览 503。",
+      "evidence": [
+        "web-workbench/app.js:636-664：HTTP 5xx 优先于调用方 fallback。",
+        "web-workbench/app.js:3319：图片保存 fallback 原有“图片和修订内容仍在”。",
+        "web-workbench/document-import.js:181、217、244：识别/保存/重开 fallback 原有已完成页面、修订及下载出口。",
+        "scripts/web_workbench.py:5148、5161、5184：相关接口实际可返回 502/503。"
+      ],
+      "problem": "原本有行动价值的保留状态和恢复出口被通用句覆盖。文档材料 404 还可能命中 app.js:633 的“图片材料”通用映射，称谓不匹配。",
+      "suggested": "保留安全的服务原因，再附当前流程动作：如“保存未完成，当前修订仍在。请点击‘确认保存并加入输入区’重试”；材料重开失败则说明“可从关联文件下载原文件”。",
+      "disposition": "改写",
+      "verification": "静态确认覆盖优先级；浏览器待观察 502 保存与 503 材料重开"
+    },
+    {
+      "id": "UI-S05",
+      "priority": "P2",
+      "stage": "空输入",
+      "classification": "条件错配",
+      "original": "这次生成没有完成。请检查材料后重试，已输入的内容仍保留在输入区。",
+      "location": "web-workbench/app.js:2199；触发 web-workbench/app.js:2267-2270",
+      "trigger": "输入为空点击生成；showRunError 传入字符串而非 input_required 错误对象，落入默认 fallback。",
+      "evidence": [
+        "web-workbench/app.js:2267-2270：空输入未请求服务。",
+        "web-workbench/app.js:615-620：已有 input_required 的准确提示，但此处未使用。",
+        "web-workbench/app.js:636-664、2196-2210：字符串错误最终落入默认句。"
+      ],
+      "problem": "实际还未发起生成，却提示生成未完成并要求检查已输入材料。不是必要谨慎，是状态不准确。",
+      "suggested": "请先填写咨询材料或要完成的任务。",
+      "disposition": "改写",
+      "verification": "静态确认；浏览器待观察空输入点击"
+    },
+    {
+      "id": "UI-S06",
+      "priority": "P2",
+      "stage": "图片转写核对",
+      "classification": "泛化保证声明重复",
+      "original": "请特别核对小字、数字和否定词；转写不保证准确。",
+      "location": "web-workbench/index.html:106",
+      "trigger": "图片转写复核区展示；包括新转写和已保存只读转写。",
+      "evidence": [
+        "web-workbench/app.js:3254-3261：新草稿展示原图与可编辑转写，并提示尚未保存、修订后确认。",
+        "web-workbench/app.js:3165-3195、3349-3352：同一复核区复用于已保存只读材料。"
+      ],
+      "problem": "前半句已指出需要核对的内容；末尾“不保证准确”没有增加检查方法。只读重开还展示同一修订提醒，当前入口无法直接修改。",
+      "suggested": "新草稿：请对照图片核对小字、数字和否定词，修订后点击“确认并保存”。只读重开仅保留材料状态与追加动作。",
+      "disposition": "合并或移位",
+      "verification": "静态确认共享面板；浏览器待观察只读时固定提示是否仍可见"
+    },
+    {
+      "id": "UI-S07",
+      "priority": "P3",
+      "stage": "首次输入",
+      "classification": "复核原则重复出现",
+      "original": "先整理事实与问题，再由你复核生成结果。／我会先自动识别工作流，再把结果放在这里供你复核。",
+      "location": "web-workbench/index.html:89-90；web-workbench/app.js:522",
+      "trigger": "初始欢迎状态或无会话内容。",
+      "evidence": [
+        "web-workbench/index.html:89-90：紧邻的标题说明和欢迎气泡。",
+        "web-workbench/app.js:283：顶栏中文文案也含“可复核”。"
+      ],
+      "problem": "并非每句都无依据，但同屏重复说明责任分工，没有增加输入动作；与历史重开及检查失败提示叠加后易形成泛化提醒。",
+      "suggested": "保留一次工作流说明；欢迎语可用“粘贴首访材料、会谈笔记，或写下要完成的任务。工作台会识别工作流并生成结果。”",
+      "disposition": "合并或移位",
+      "verification": "静态确认文本来源；浏览器待观察同屏密度"
+    },
+    {
+      "id": "UI-S08",
+      "priority": "P2",
+      "stage": "生成截断",
+      "classification": "原因存在但恢复动作被弱化",
+      "original": "生成内容未完整返回，本次未完成。输入材料已保留。可点击重试重新生成。",
+      "location": "web-workbench/app.js:603、2207",
+      "trigger": "error_code=output_truncated 且可重试。",
+      "evidence": [
+        "scripts/web_workbench.py:1797：后端已有“超过本次输出长度…可缩小整理范围后重试”。",
+        "web-workbench/app.js:2202-2207：前端按 code 重组文案，不使用后端特定恢复建议。"
+      ],
+      "problem": "告知不完整有充分依据；但只让原样重试忽略输出长度这个已知原因，可能重复失败。",
+      "suggested": "生成内容超出本次输出长度。输入材料仍保留；请缩小本次整理范围后重新生成。",
+      "disposition": "改写",
+      "verification": "静态确认前后端差异；浏览器待观察截断分支"
+    },
+    {
+      "id": "UI-S09",
+      "priority": "P2",
+      "stage": "模板生成",
+      "classification": "有计数但缺少对象",
+      "original": "还有 {reviewCount} 项需要复核。",
+      "location": "web-workbench/app.js:1244-1246",
+      "trigger": "skipped_fields、unfilled_fields、issues 任一非空。",
+      "evidence": [
+        "web-workbench/app.js:1234-1246：把跳过、未填、问题数量相加。",
+        "web-workbench/app.js:2228-2241：模板摘要仅展示此计数并追加下载链接。"
+      ],
+      "problem": "三种不同状态合成复核数，界面没有列出字段名和原因；用户需自行在下载文档定位。此数也不是已去重的字段数。",
+      "suggested": "已填 X 项；Y 个字段未填、Z 个字段跳过。列出对应字段及原因；有问题项再指向具体内容。无报告时的“可下载结果并继续复核”可缩为“模板处理已完成，可下载结果”。",
+      "disposition": "改写",
+      "verification": "静态确认；浏览器待观察模板报告有多类条目"
+    },
+    {
+      "id": "UI-S10",
+      "priority": "P2",
+      "stage": "Word 编辑冲突",
+      "classification": "必要冲突提示可提前给恢复动作",
+      "original": "文档已在别处更新。你的当前编辑仍保留；加载最新内容后再继续。",
+      "location": "web-workbench/app.js:1770",
+      "trigger": "保存返回当前 document 冲突对象，documentConflictNotice 被调用。",
+      "evidence": [
+        "web-workbench/app.js:1895-1910：加载最新前有“替换当前未保存编辑”的确认；确认后 setDocument(current)。",
+        "web-workbench/document-editor.js:319-327：冲突保存 attempted 与 current。"
+      ],
+      "problem": "冲突提醒必要，但第一步直接引导加载，文本保全动作只在随后确认才显现。按钮实际会替换本页编辑。",
+      "suggested": "文档已在别处更新。当前未保存编辑仍在此页；如需保留，请先复制，再点击“加载最新内容”。保留随后覆盖确认。",
+      "disposition": "改写",
+      "verification": "静态确认覆盖前有确认；浏览器待观察冲突提示、复制机会及确认"
+    },
+    {
+      "id": "UI-K11",
+      "priority": "保留",
+      "stage": "上传前/转换/停止识别",
+      "classification": "实际限制与可操作核对",
+      "original": "单个 .doc、.docx 或 .pdf，不超过 8 MiB、12 页；先预览、逐页复核，再明确保存。扫描页识别需单独启动。／Word 转换预览，版式可能与原文件不同，请核对正文。／已停止后续识别；正在处理的一页可能已发送。已完成页面与修订内容仍在。",
+      "location": "web-workbench/index.html:95、99；web-workbench/document-import.js:189",
+      "trigger": "文档入口；Word 转换预览；用户停止逐页识别。",
+      "evidence": [
+        "web-workbench/document-import.js:4-9、57-65、139-143：文件/页数/确认条件。",
+        "web-workbench/document-import.js:97：Word notice 只对 .doc/.docx 展示。",
+        "scripts/workbench_document_parser.py:459-467：转换、文字顺序或混合扫描均有条件化 warnings。",
+        "web-workbench/document-import.js:162-189：逐页请求，停止后 abort 且保留已完成页面。"
+      ],
+      "problem": "不是无依据防御语；它们会改变选文件、核对和取消动作。Word 固定提示与后端转换 warning 可能同屏重复，需浏览器看实际密度。",
+      "suggested": "保留限制、正文核对与停止后的发送状态；如 Word 两条相同提示同屏，仅合并重复句，保留具体转换条件。",
+      "disposition": "保留",
+      "verification": "静态确认触发依据；Word 提示重复待浏览器观察"
+    },
+    {
+      "id": "UI-K12",
+      "priority": "保留",
+      "stage": "隐私/外部转写",
+      "classification": "上传决策所需信息",
+      "original": "仅使用去标识化材料。／选择后会发送至已配置的 DeepSeek 进行转写；结果需由你核对。／正式隐私政策尚未发布。请勿在演示环境中上传真实姓名、联系方式或其他可识别个人身份的材料。",
+      "location": "web-workbench/index.html:89、106；web-workbench/app.js:277",
+      "trigger": "输入和图片上传入口；登录页隐私政策弹窗。",
+      "evidence": [
+        "web-workbench/app.js:3242-3248：选择图片后请求 OCR preview。",
+        "web-workbench/app.js:3274-3309：另一步确认后才保存并追加输入。",
+        "web-workbench/index.html:52：有隐私政策入口。"
+      ],
+      "problem": "这些提示改变可上传材料和提交决策，不应以含‘请勿’或‘需核对’为由删除。当前部署/政策发布事实未在本静态任务验证，不能据本审查改隐私承诺。",
+      "suggested": "保留；若另立任务优化隐私文本，应先核对部署和数据处理事实。本轮不改隐私文案。",
+      "disposition": "保留",
+      "verification": "静态确认入口与提交时点；未验证实时部署及政策发布状态"
+    },
+    {
+      "id": "UI-K13",
+      "priority": "保留",
+      "stage": "核对保存/只读重开",
+      "classification": "用户动作与持久化边界",
+      "original": "识别草稿尚未保存。请对照图片修订，再明确确认。／文档已保存并加入输入区；生成结果仍需手动点击。／已保存文字只读展示；追加到输入区不会自动生成结果。",
+      "location": "web-workbench/app.js:3261、3309；web-workbench/document-import.js:149、211、241",
+      "trigger": "转写返回待确认；确认保存成功；从关联材料重开。",
+      "evidence": [
+        "web-workbench/app.js:3274-3309：保存必须明确 confirm，之后追加输入。",
+        "web-workbench/document-import.js:192-218：确认保存与生成分离。",
+        "web-workbench/document-import.js:93-108：已保存材料只读，有追加按钮。"
+      ],
+      "problem": "状态与下一步均具体，不属于无行动价值的防御性提醒。",
+      "suggested": "保留；可将“生成结果仍需手动点击”统一为按钮原名“点击‘生成结果’开始整理”。",
+      "disposition": "保留",
+      "verification": "静态确认；浏览器待观察输入区及按钮"
+    },
+    {
+      "id": "UI-K14",
+      "priority": "保留",
+      "stage": "完整性失败/历史失败",
+      "classification": "有证据的结果使用限制",
+      "original": "生成结果的结构不完整，本次未完成。／这条历史记录的生成未完成，不能作为完整结果使用。／请从已保存材料重新加入输入区，再重新生成。",
+      "location": "web-workbench/app.js:605、2205；scripts/web_workbench.py:1799",
+      "trigger": "结构检查 FAIL、输出不完整、结束标记缺失或历史记录 error。",
+      "evidence": [
+        "web-workbench/app.js:1990-2002：具体失败条件及 error 分类。",
+        "web-workbench/app.js:1955-1963：失败清空当前结果状态。",
+        "web-workbench/app.js:2468-2471：失败历史不按成功结果重开。",
+        "scripts/web_workbench.py:1898-1907：error 状态不提供普通 Word 下载。"
+      ],
+      "problem": "‘不能’来自完整性检查条件，且给出重新加入材料/重生成动作；不能当作防御性禁语删除。",
+      "suggested": "保留失败原因及恢复路径；改进仅限错误码更具体的可操作建议。",
+      "disposition": "保留",
+      "verification": "静态确认；浏览器待观察失败历史不显示成功下载"
+    },
+    {
+      "id": "UI-O15",
+      "priority": "待观察",
+      "stage": "下载正常/异常",
+      "classification": "覆盖边界，非防御性文案结论",
+      "original": "下载 Word／下载模板结果／下载原文件",
+      "location": "web-workbench/app.js:1047-1056、1725-1759；web-workbench/index.html:103",
+      "trigger": "普通链接或编辑器下载按钮；服务可能返回成功文件或 401/404/5xx。",
+      "evidence": [
+        "web-workbench/app.js:1047-1056、1743-1759：直接 a.download/click，没有读取下载响应的 UI 错误分支。",
+        "scripts/web_workbench.py:3281-3315：下载接口有无效标识、无文档、服务不可用等错误。"
+      ],
+      "problem": "静态只能确认链接及服务错误条件，不能确认浏览器失败呈现、文件是否真正落盘，亦不能据此声称已有下载失败提示。",
+      "suggested": "浏览器用合成成功文件与模拟失败响应核对提示和恢复路径；本项暂不判防御性，也不据静态检查提出删除文案。",
+      "disposition": "保留",
+      "verification": "静态部分确认；下载完成/错误页面待观察"
+    }
+  ],
+  "coverage": [
+    {
+      "stage": "输入",
+      "normal": "初始欢迎、去标识化提示",
+      "exception": "空输入未发请求却显示生成失败默认句",
+      "references": "UI-S05、S07、K12",
+      "verification": "待浏览器"
+    },
+    {
+      "stage": "图片上传转写",
+      "normal": "选图后请求；草稿可编辑，确认保存",
+      "exception": "格式/大小、识别失败、保存失败、凭据过期",
+      "references": "UI-S04、S06、K12、K13",
+      "verification": "待浏览器"
+    },
+    {
+      "stage": "Word/PDF 上传",
+      "normal": "预览、逐页编辑、扫描页另启动、确认保存",
+      "exception": "格式、页数、识别中止、保存502、凭据过期",
+      "references": "UI-S04、K11、K13",
+      "verification": "待浏览器"
+    },
+    {
+      "stage": "生成",
+      "normal": "success 结果正文、可选Word",
+      "exception": "完整性error；safety/rubric FAIL为review；截断",
+      "references": "UI-S02、S08、K14",
+      "verification": "待浏览器"
+    },
+    {
+      "stage": "模板",
+      "normal": "扫描/起草/填充、下载",
+      "exception": "缺输入/模板、缺结构化结果、报告待复核项",
+      "references": "UI-S09；app.js:2341-2345、2415-2419",
+      "verification": "待浏览器"
+    },
+    {
+      "stage": "编辑",
+      "normal": "Word编辑器、自动保存、手动保存",
+      "exception": "编辑异常、保存错误、版本冲突",
+      "references": "UI-S03、S10",
+      "verification": "待浏览器"
+    },
+    {
+      "stage": "保存/重生成",
+      "normal": "已保存；Word重新生成PASS",
+      "exception": "通用操作错误、render FAIL文字保留",
+      "references": "UI-S03；app.js:1823-1827",
+      "verification": "待浏览器"
+    },
+    {
+      "stage": "历史重开",
+      "normal": "success与review重开；材料只读、追加",
+      "exception": "error不按成功结果展示；打开失败、材料503",
+      "references": "UI-S01、S02、S04、K13、K14",
+      "verification": "待浏览器"
+    },
+    {
+      "stage": "下载",
+      "normal": "普通Word、模板、原文件链接",
+      "exception": "服务端错误存在；前端无下载响应展示逻辑",
+      "references": "UI-O15",
+      "verification": "文件落盘与失败表现未验证"
+    }
+  ],
+  "priority_ui_states": [
+    {
+      "order": 1,
+      "state": "成功历史重开",
+      "setup": "合成 status=success、完整性PASS、clean_output",
+      "observe": "看无失败状态仍追加通用复核；检查消息先后",
+      "issues": "UI-S01"
+    },
+    {
+      "order": 2,
+      "state": "安全或评分检查FAIL",
+      "setup": "合成 needs_review，并让两个FAIL条件分别出现",
+      "observe": "看红色提示、正文、具体检查条目是否存在；再从历史重开",
+      "issues": "UI-S02"
+    },
+    {
+      "order": 3,
+      "state": "Word保存502",
+      "setup": "合成可编辑文档，输入独特无个资短句，保存响应502",
+      "observe": "看文本仍在、通用提示、按钮恢复；不得真实保存",
+      "issues": "UI-S03"
+    },
+    {
+      "order": 4,
+      "state": "上传保存502",
+      "setup": "合成图片/文档转写草稿，确认响应502",
+      "observe": "看恢复动作被5xx通用句覆盖、修订内容仍在",
+      "issues": "UI-S04"
+    },
+    {
+      "order": 5,
+      "state": "材料重开503",
+      "setup": "合成document_source关联记录；materials返回503",
+      "observe": "看原文件下载入口仍在但提示未说；检查“图片材料”错称",
+      "issues": "UI-S04"
+    },
+    {
+      "order": 6,
+      "state": "空输入",
+      "setup": "清空输入后点生成；关闭自动续写或全拦截网络",
+      "observe": "验证默认失败句且无真实模型请求",
+      "issues": "UI-S05"
+    },
+    {
+      "order": 7,
+      "state": "截断输出",
+      "setup": "合成 error_code=output_truncated、retryable=true",
+      "observe": "看是否仅要求原样重试，未说明缩小范围",
+      "issues": "UI-S08"
+    },
+    {
+      "order": 8,
+      "state": "只读图片转写重开",
+      "setup": "合成已保存OCR材料",
+      "observe": "看“不保证准确”及修订指令是否仍留在只读视图",
+      "issues": "UI-S06"
+    },
+    {
+      "order": 9,
+      "state": "文档上传及Word转换",
+      "setup": "纯合成Word/PDF预览响应含conversion warning",
+      "observe": "看核对、保存、扫描触发顺序；Word重复提示",
+      "issues": "UI-K11、K13"
+    },
+    {
+      "order": 10,
+      "state": "Word冲突",
+      "setup": "合成409含current document；本页保留修改",
+      "observe": "看提示和覆盖确认；不接受覆盖真实文本",
+      "issues": "UI-S10"
+    },
+    {
+      "order": 11,
+      "state": "模板待复核",
+      "setup": "合成report含 skipped/unfilled/issues",
+      "observe": "看只计数还是有字段明细",
+      "issues": "UI-S09"
+    },
+    {
+      "order": 12,
+      "state": "下载成功与404/503",
+      "setup": "仅合成下载数据或拦截的响应",
+      "observe": "看成功文件提示/失败界面；不要打开或下载真实个案",
+      "issues": "UI-O15"
+    }
+  ]
+}
