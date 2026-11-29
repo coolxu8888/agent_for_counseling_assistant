@@ -162,13 +162,16 @@ class RunAgentTest(unittest.TestCase):
         result = run_continuation(
             "当前输入",
             context="最近一次会谈",
-            config=DeepSeekConfig(api_key="secret-key", model="deepseek-test", timeout_seconds=9),
+            config=DeepSeekConfig(
+                api_key="secret-key", model="deepseek-test", timeout_seconds=9, max_output_tokens=65536
+            ),
             http_post_json=fake_post_json,
         )
 
         self.assertEqual(result["completion"], "下一步可以先记录变化。")
         self.assertEqual(result["usage_normalized"]["total_tokens"], 28)
         self.assertEqual(calls[0][2]["model"], "deepseek-test")
+        self.assertEqual(calls[0][2]["max_tokens"], 512)
         self.assertEqual(calls[0][3], 9)
         self.assertNotIn("secret-key", json.dumps(result, ensure_ascii=False))
 
@@ -499,6 +502,7 @@ class RunAgentTest(unittest.TestCase):
         self.assertIn('"selected_framework"', prompt)
         self.assertIn('"working_hypotheses"', prompt)
         self.assertIn('"questions_to_verify"', prompt)
+        self.assertIn("selected_framework must use exactly one of: cbt, psychodynamic, humanistic, integrative", prompt)
         self.assertIn("AGENT_DONE_W4", prompt)
 
     def test_build_prompt_package_w5_mentions_single_session_plan_boundaries(self):
@@ -562,9 +566,10 @@ class RunAgentTest(unittest.TestCase):
             structured=True,
         )
 
-        self.assertIn("known_facts", prompt)
-        self.assertIn("unclear_or_missing", prompt)
-        self.assertIn("follow_up_questions", prompt)
+        self.assertIn('"document_type": "intake_form"', prompt)
+        self.assertIn('"suggested_questions"', prompt)
+        self.assertIn('"known_clues_used"', prompt)
+        self.assertNotIn('"document_type": "initial_session_summary"', prompt)
         for label in [
             "初访信息收集表（咨询师访谈辅助版）",
             "咨询目的与个人需求",
@@ -722,7 +727,7 @@ class RunAgentTest(unittest.TestCase):
 
         self.assertEqual(clean, "正文\n")
 
-    def test_extract_structured_json_parses_last_fenced_json_block(self):
+    def test_extract_structured_json_rejects_multiple_fenced_json_blocks(self):
         workflow = normalize_workflow("W3")
         raw = """
 正文
@@ -738,9 +743,9 @@ AGENT_DONE_W3
 
         data, check = extract_structured_json(raw, workflow)
 
-        self.assertEqual(data["workflow"], "W3")
-        self.assertEqual(data["document_type"], "session_note")
-        self.assertEqual(check["status"], "PASS")
+        self.assertIsNone(data)
+        self.assertEqual(check["status"], "FAIL")
+        self.assertIn("exactly one", check["issues"][0]["message"])
 
     def test_extract_structured_json_handles_markdown_wrapped_marker(self):
         workflow = normalize_workflow("W3")
@@ -1672,9 +1677,10 @@ AGENT_DONE_W3
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             rag_root, retrieval_map_path = self.make_rag_fixture(tmp_path)
+            calls = []
 
             def fake_post_json(_url, _headers, _payload, _timeout):
-                self.assertEqual(_payload["max_tokens"], 8192)
+                calls.append(_payload)
                 return {
                     "choices": [
                         {
@@ -1722,6 +1728,7 @@ AGENT_DONE_W3
                 http_post_json=fake_post_json,
             )
 
+            self.assertEqual(calls[0]["max_tokens"], 32768)
             structured = json.loads((result.run_dir / "structured_output.json").read_text(encoding="utf-8"))
             structured_check = json.loads((result.run_dir / "structured_check.json").read_text(encoding="utf-8"))
             metadata = json.loads((result.run_dir / "metadata.json").read_text(encoding="utf-8"))
@@ -1729,6 +1736,57 @@ AGENT_DONE_W3
         self.assertEqual(structured["workflow"], "W3")
         self.assertEqual(structured_check["status"], "PASS")
         self.assertEqual(metadata["structured_status"], "PASS")
+        self.assertEqual(metadata["max_tokens"], 32768)
+
+    def test_structured_output_budget_override_survives_model_override_and_length_is_rejected(self):
+        for model_override in (None, "synthetic-model-override"):
+            with self.subTest(model_override=model_override), tempfile.TemporaryDirectory() as tmp:
+                tmp_path = Path(tmp)
+                rag_root, retrieval_map_path = self.make_rag_fixture(tmp_path)
+                calls = []
+
+                def fake_post_json(_url, _headers, payload, _timeout):
+                    calls.append(payload)
+                    return {
+                        "choices": [{
+                            "message": {
+                                "content": "合成截断内容\nAGENT_DONE_W3\n",
+                                "reasoning_content": "synthetic-private-reasoning",
+                            },
+                            "finish_reason": "length",
+                        }],
+                        "usage": {"prompt_tokens": 20, "completion_tokens": 65536, "total_tokens": 65556},
+                    }
+
+                result = run_agent_once(
+                    workflow_value="W3",
+                    inline_input="合成会谈材料。",
+                    run_root=tmp_path / "runs",
+                    retrieval_map_path=retrieval_map_path,
+                    rag_root=rag_root,
+                    structured=True,
+                    model_override=model_override,
+                    config=DeepSeekConfig(
+                        api_key="synthetic-secret-key", model="synthetic-model", max_output_tokens=65536
+                    ),
+                    http_post_json=fake_post_json,
+                )
+                metadata_text = (result.run_dir / "metadata.json").read_text(encoding="utf-8")
+                metadata = json.loads(metadata_text)
+
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0]["max_tokens"], 65536)
+                self.assertEqual(calls[0]["model"], model_override or "synthetic-model")
+                self.assertEqual(metadata["max_tokens"], 65536)
+                self.assertEqual(metadata["error_code"], "output_truncated")
+                self.assertEqual(metadata["automatic_retry_count"], 0)
+                self.assertEqual(metadata["finish_reason"], "length")
+                self.assertEqual(result.status, "error")
+                self.assertFalse(metadata["output_complete"])
+                self.assertFalse((result.run_dir / "structured_output.json").exists())
+                self.assertFalse((result.run_dir / "clean_output.md").exists())
+                self.assertNotIn("synthetic-secret-key", metadata_text)
+                self.assertNotIn("synthetic-private-reasoning", metadata_text)
 
     def test_run_agent_once_docx_writes_output_docx_and_check(self):
         with tempfile.TemporaryDirectory() as tmp:

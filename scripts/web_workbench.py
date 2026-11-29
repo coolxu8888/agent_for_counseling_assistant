@@ -35,6 +35,7 @@ from run_agent import (
     run_agent_once,
     run_continuation,
 )
+from model_attribution import configured_model_attribution, run_model_attribution
 from fill_docx_template import (
     extract_template_slots,
     fill_docx_template,
@@ -698,6 +699,24 @@ def describe_workflow_mode(payload):
     known_clues = structured_output.get("known_clues") if isinstance(structured_output, dict) else None
     if not isinstance(known_clues, list):
         known_clues = []
+    clue_summaries = []
+    for clue in known_clues:
+        if isinstance(clue, str):
+            text = clue.strip()
+        elif isinstance(clue, dict):
+            content = clue.get("content")
+            if not isinstance(content, str) or not content.strip():
+                continue
+            text = content.strip()
+            source = clue.get("source")
+            if isinstance(source, str) and source.strip():
+                text += " (source: " + source.strip() + ")"
+        else:
+            continue
+        if text:
+            clue_summaries.append(text)
+        if len(clue_summaries) == 3:
+            break
 
     if w1_mode == "initial_interview_summary":
         return {
@@ -707,8 +726,8 @@ def describe_workflow_mode(payload):
         }
 
     notice = "Using the pre-interview intake guide mode."
-    if known_clues:
-        notice = "Using the pre-interview intake guide mode with prefill from known clues: " + ", ".join(known_clues[:3]) + "."
+    if clue_summaries:
+        notice = "Using the pre-interview intake guide mode with prefill from known clues: " + ", ".join(clue_summaries) + "."
     return {
         "workflow_mode": "intake_prep",
         "workflow_mode_label": "Initial interview prep",
@@ -1676,6 +1695,7 @@ def load_run_payload(result):
         },
         "issues": issues,
     }
+    payload.update(run_validation_summary(payload))
     mode_summary = describe_workflow_mode(payload)
     if mode_summary:
         payload.update(mode_summary)
@@ -1716,7 +1736,7 @@ def find_web_run_record(user_id, run_id):
     run_id = _web_run_id(run_id)
     if not run_id:
         return None
-    for record in STORE.list_run_artifacts(user_id, limit=1000):
+    for record in STORE.list_run_artifacts(user_id, limit=None):
         run_dir = Path(str(record.get("run_dir") or "")).resolve()
         if run_dir.name == run_id and is_relative_to(run_dir, RUN_ROOT):
             return record
@@ -1759,6 +1779,14 @@ def visible_run_downloads(run_dir, run_id, record=None):
 def summarize_run_artifact(record):
     run_dir = Path(record["run_dir"]).resolve()
     downloads, filenames = visible_run_downloads(run_dir, run_dir.name, record=record)
+    validation = run_validation_summary({
+        "metadata": read_json_artifact(run_dir / "metadata.json", []),
+        "structured_check": read_json_artifact(run_dir / "structured_check.json", []),
+        "structured_output": read_json_artifact(run_dir / "structured_output.json", []),
+        "safety_check": read_json_artifact(run_dir / "safety_check.json", []),
+    })
+    if validation["status"] == "error":
+        downloads, filenames = {}, []
     return {
         "run_id": run_dir.name,
         "case_id": record.get("case_id"),
@@ -1766,6 +1794,7 @@ def summarize_run_artifact(record):
         "created_at": record.get("created_at"),
         "available_files": filenames,
         "download_files": downloads,
+        **validation,
     }
 
 
@@ -1781,6 +1810,74 @@ def load_saved_run_payload(run_record):
     payload["run_name"] = run_dir.name
     payload["run_id"] = run_dir.name
     return payload
+
+
+RUN_ERROR_MESSAGES = {
+    "output_truncated": "生成内容超过本次输出长度，结果未完整保存。输入仍保留，可缩小整理范围后重试。",
+    "completion_marker_missing": "模型返回内容不完整，未确认生成结束。输入仍保留，可以重试。",
+    "structured_output_invalid": "生成结果未通过完整性校验，尚不能作为完整记录使用。输入仍保留，可以重试。",
+    "response_incomplete": "接收模型回复时连接中断，本次未取得完整结果。输入仍保留，可以重试。",
+    "request_timeout": "等待模型回复超时，本次未取得完整结果。输入仍保留，可以稍后重试。",
+    "api_error": "模型服务暂时未能完成请求。输入仍保留，可以稍后重试。",
+    "malformed_response": "模型服务返回了无法读取的结果。输入仍保留，可以重试。",
+    "provider_incomplete": "模型服务未完成本次输出，尚无完整记录。请检查输入或稍后再试。",
+    "validation_failed": "结果检查未能完成，尚不能作为完整记录使用。请联系维护人员检查。",
+    "output_empty": "模型未返回正文，尚无可用结果。输入仍保留，可以重试。",
+}
+
+
+def run_validation_summary(payload):
+    """Use retained validation evidence for both new responses and old history."""
+    metadata = payload.get("metadata") if isinstance(payload.get("metadata"), dict) else {}
+    structured = payload.get("structured_check") if isinstance(payload.get("structured_check"), dict) else {}
+    safety = payload.get("safety_check") if isinstance(payload.get("safety_check"), dict) else {}
+    validation = {
+        "structured_status": structured.get("status", metadata.get("structured_status")),
+        "safety_status": safety.get("status", metadata.get("safety_status")),
+        "rubric_status": safety.get("rubric_status", metadata.get("rubric_status")),
+        "output_complete": metadata.get("output_complete"),
+        "completion_marker_found": metadata.get("completion_marker_found"),
+    }
+    status = str(metadata.get("status") or payload.get("status") or "success")
+    code = metadata.get("error_code")
+    if code not in RUN_ERROR_MESSAGES:
+        code = None
+    if metadata.get("finish_reason") == "length":
+        code = "output_truncated"
+    elif validation["structured_status"] == "FAIL":
+        code = code or "structured_output_invalid"
+    elif validation["completion_marker_found"] is False:
+        code = code or "completion_marker_missing"
+    elif validation["output_complete"] is False:
+        code = code or "structured_output_invalid"
+    elif metadata.get("structured") and status == "success" and not isinstance(payload.get("structured_output"), dict):
+        code = "structured_output_invalid"
+    if status == "validating":
+        code = code or "validation_failed"
+    if status in {"error", "api_error"}:
+        code = code or "api_error"
+    if code:
+        validation["output_complete"] = False
+        retryable = bool(metadata.get("retryable", code != "validation_failed"))
+        message = RUN_ERROR_MESSAGES[code]
+        if code == "api_error" and not retryable:
+            message = "模型服务未接受本次请求。输入仍保留，请检查服务配置或联系维护人员。"
+        return {"status": "error", "validation": validation, "error_code": code,
+                "retryable": retryable, "message": message}
+    if "FAIL" in (validation["safety_status"], validation["rubric_status"]):
+        return {"status": "needs_review", "validation": validation, "retryable": False,
+                "message": "结果已生成，但检查发现需要人工复核的内容；请核对后再使用。"}
+    return {"status": status, "validation": validation, "retryable": False}
+
+
+def run_output_is_incomplete(run_dir):
+    """Apply retained generation evidence without rejecting unknown legacy runs."""
+    root = Path(run_dir)
+    return run_validation_summary({
+        "metadata": read_json_artifact(root / "metadata.json", []),
+        "structured_check": read_json_artifact(root / "structured_check.json", []),
+        "structured_output": read_json_artifact(root / "structured_output.json", []),
+    })["status"] == "error"
 
 
 def product_run_payload(payload):
@@ -1804,8 +1901,13 @@ def product_run_payload(payload):
         "w1_summary_brief",
         "w3_record_brief",
         "created_at",
+        "validation",
+        "error_code",
+        "retryable",
+        "message",
     )
     result = {key: source[key] for key in allowed_fields if key in source}
+    result["model_attribution"] = run_model_attribution(source.get("metadata"))
 
     run_id = _web_run_id(source.get("run_id"))
     if run_id:
@@ -1814,7 +1916,7 @@ def product_run_payload(payload):
         result.pop("run_id", None)
     docx = source.get("docx") if isinstance(source.get("docx"), dict) else {}
     filename = str(docx.get("filename") or "").strip()
-    if filename != RUN_ARTIFACT_FILE_NAMES["docx"]:
+    if filename != RUN_ARTIFACT_FILE_NAMES["docx"] or result.get("status") == "error":
         filename = None
     result["docx"] = {
         "status": str(docx.get("status") or "skipped"),
@@ -1829,7 +1931,7 @@ def product_run_payload(payload):
     internal_files = source.get("available_files")
     if isinstance(internal_files, dict):
         keys = set(internal_files)
-        visible_keys = [key for key in WEB_DOWNLOAD_ARTIFACT_KEYS if key in keys]
+        visible_keys = [key for key in WEB_DOWNLOAD_ARTIFACT_KEYS if key in keys and result.get("status") != "error"]
         result["available_files"] = [RUN_ARTIFACT_FILE_NAMES[key] for key in visible_keys]
         result["download_files"] = {
             key: f"/api/runs/{quote(run_id, safe='')}/artifacts/{key}"
@@ -1882,6 +1984,7 @@ def handle_api_run(payload):
             structured=structured or render_docx,
             docx=render_docx,
         )
+        response_payload = load_run_payload(result)
         if payload.get("user_id"):
             user_id = int(payload["user_id"])
             STORE.register_run_artifact(
@@ -1912,14 +2015,14 @@ def handle_api_run(payload):
                     "requested_workflow": requested_workflow,
                     "routing_reasons": route_details.get("reasons", []),
                     "routing_reasons_summary": route_details.get("routing_reasons_summary", ""),
-                    "status": result.status,
+                    "status": response_payload["status"],
                     "run_dir": path_for_ui(result.run_dir),
                     "structured": structured or render_docx,
                     "render_docx": render_docx,
                     "dry_run": dry_run,
                 },
             )
-            if result.status == "success":
+            if response_payload["status"] in {"success", "needs_review"}:
                 try:
                     initialize_current_document_for_registered_run(
                         user_id, result.run_dir
@@ -1928,7 +2031,6 @@ def handle_api_run(payload):
                     # The workflow result remains usable; GET /api/documents can retry
                     # initialization from the retained clean text.
                     pass
-        response_payload = load_run_payload(result)
         response_payload["run_id"] = Path(result.run_dir).resolve().name
         response_payload["case_id"] = resolved_case_id
         response_payload["detected_workflow"] = workflow
@@ -1976,6 +2078,8 @@ def handle_render_docx(payload):
         else:
             run_dir, structured_path = require_run_file(payload.get("run_dir"), "structured_output.json")
         require_run_dir_access(payload.get("user_id"), run_dir)
+        if run_output_is_incomplete(run_dir):
+            return error_response(404, "Document not found.")
         data = json.loads(structured_path.read_text(encoding="utf-8"))
         output_path = run_dir / "output.docx"
         check_path = run_dir / "docx_check.json"
@@ -2016,6 +2120,8 @@ def handle_fill_template(payload):
                 payload.get("run_dir"), "structured_output.json"
             )
         require_run_dir_access(payload.get("user_id"), run_dir)
+        if run_output_is_incomplete(run_dir):
+            return error_response(404, "Document not found.")
         template_path = resolve_template_path(
             payload.get("template_path"),
             user_id=payload.get("user_id"),
@@ -2358,6 +2464,7 @@ def handle_login(payload, handler=None):
             "auth_config": auth_config(),
             "workspace_policy": workspace_policy(),
             "deployment_readiness": deployment_readiness(),
+            "model_attribution": configured_model_attribution(),
         },
         {"Set-Cookie": cookie_header(auth["token"], secure=request_is_https(handler))},
     )
@@ -2549,7 +2656,7 @@ def valid_mobile_run_id(run_id):
 def find_mobile_run_record(user_id, run_id):
     if not valid_mobile_run_id(run_id):
         return None
-    for record in STORE.list_run_artifacts(user_id, limit=1000):
+    for record in STORE.list_run_artifacts(user_id, limit=None):
         if Path(record["run_dir"]).name == run_id:
             return record
     return None
@@ -2574,8 +2681,9 @@ def mobile_run_artifacts(run_dir):
 
 def mobile_safe_run_payload(result, case_id, run_id):
     run_dir = Path(str(result.get("run_dir") or ""))
+    validation = run_validation_summary(result)
     return {
-        "status": "success",
+        **validation,
         "case_id": case_id,
         "run_id": run_id,
         "detected_workflow": result.get("detected_workflow"),
@@ -2587,7 +2695,7 @@ def mobile_safe_run_payload(result, case_id, run_id):
         "structured_check": result.get("structured_check"),
         "safety_check": result.get("safety_check"),
         "issues": result.get("issues") or [],
-        "artifacts": mobile_run_artifacts(run_dir),
+        "artifacts": [] if validation["status"] == "error" else mobile_run_artifacts(run_dir),
     }
 
 
@@ -2619,6 +2727,8 @@ def handle_mobile_artifact_download(user, run_id, artifact_key):
     target = run_dir / RUN_ARTIFACT_FILE_NAMES[artifact_key]
     try:
         require_run_dir_access(user["id"], run_dir)
+        if run_output_is_incomplete(run_dir):
+            raise FileNotFoundError("Artifact not found.")
         if not target.is_file():
             raise FileNotFoundError(target)
     except (FileNotFoundError, PermissionError, ValueError):
@@ -2753,6 +2863,7 @@ def handle_recover(payload, handler=None):
             "expires_at": auth["expires_at"],
             "auth_config": auth_config(),
             "workspace_policy": workspace_policy(),
+            "model_attribution": configured_model_attribution(),
         },
         {"Set-Cookie": cookie_header(auth["token"], secure=request_is_https(handler))},
     )
@@ -2830,7 +2941,7 @@ def _authorized_document_run(user, run_id):
     run_id = _document_run_id(run_id)
     if not run_id:
         return None, None
-    for record in STORE.list_run_artifacts(user["id"], limit=1000):
+    for record in STORE.list_run_artifacts(user["id"], limit=None):
         run_dir = Path(str(record.get("run_dir") or "")).resolve()
         if run_dir.name != run_id or not is_relative_to(run_dir, RUN_ROOT):
             continue
@@ -2980,6 +3091,8 @@ def legacy_text_to_document_blocks(text):
 
 
 def load_or_initialize_current_document(module, run_dir, run_id):
+    if run_output_is_incomplete(run_dir):
+        return None
     current = module.load_current_document(run_dir)
     if isinstance(current, dict):
         return current
@@ -3077,6 +3190,8 @@ def handle_documents(user, payload=None, _lock_held=False):
                 return contract_error_response(404, "document_not_found", "Document not found.")
             return handle_documents(user, payload, _lock_held=True)
     if not _document_run_still_authorized(user, run_dir):
+        return contract_error_response(404, "document_not_found", "Document not found.")
+    if run_output_is_incomplete(run_dir):
         return contract_error_response(404, "document_not_found", "Document not found.")
     expected_revision, revision_error = _document_expected_revision(payload)
     if revision_error:
@@ -3198,6 +3313,8 @@ def handle_document_download(user, run_id):
     with locked_document_run(run_dir):
         if not _document_run_still_authorized(user, run_dir):
             return contract_error_response(404, "document_not_found", "Document not found.")
+        if run_output_is_incomplete(run_dir):
+            return contract_error_response(404, "document_not_found", "Document not found.")
         try:
             document = module.load_current_document(run_dir)
         except (ValueError, TypeError, json.JSONDecodeError):
@@ -3288,7 +3405,7 @@ def build_case_usage_payload(user, case_id):
         return None, error_response(404, "Case not found.")
     records = []
     for record in STORE.list_run_artifacts(
-        user["id"], case_id=resolved_case_id, limit=500
+        user["id"], case_id=resolved_case_id, limit=None
     ):
         run_dir = Path(str(record.get("run_dir") or "")).resolve()
         if not run_dir.is_dir() or not is_relative_to(run_dir, RUN_ROOT):
@@ -3391,6 +3508,7 @@ def handle_signup(payload, handler=None):
             "auth_config": config,
             "workspace_policy": workspace_policy(),
             "deployment_readiness": deployment_readiness(),
+            "model_attribution": configured_model_attribution(),
         },
         {"Set-Cookie": cookie_header(auth["token"], secure=request_is_https(handler))},
     )
@@ -3419,6 +3537,7 @@ def handle_session(handler):
             "auth_config": auth_config(),
             "workspace_policy": workspace_policy(),
             "deployment_readiness": deployment_readiness(),
+            "model_attribution": configured_model_attribution(),
         }
     )
 
@@ -3505,6 +3624,7 @@ def product_recent_activity(user_id, entries):
                     "run_id": summary["run_id"],
                     "available_files": summary["available_files"],
                     "download_files": summary["download_files"],
+                    **{key: summary[key] for key in ("status", "validation", "error_code", "retryable", "message") if key in summary},
                 }
             )
         safe_entries.append(
@@ -3715,9 +3835,9 @@ def store_lifecycle_operation(function):
 @store_lifecycle_operation
 def build_case_export_bundle(user, case_record):
     uploads = STORE.list_uploads(user["id"], case_id=case_record["id"])
-    audit_logs = [parse_audit_log_entry(item) for item in STORE.list_audit_logs(user["id"], limit=200, case_id=case_record["id"])]
-    recent_runs = list_recent_runs(user["id"], case_id=case_record["id"], limit=50)
-    run_artifacts = STORE.list_run_artifacts(user["id"], case_id=case_record["id"], limit=50)
+    audit_logs = [parse_audit_log_entry(item) for item in STORE.list_audit_logs(user["id"], limit=None, case_id=case_record["id"])]
+    recent_runs = list_recent_runs(user["id"], case_id=case_record["id"], limit=None)
+    run_artifacts = STORE.list_run_artifacts(user["id"], case_id=case_record["id"], limit=None)
 
     export_dir = create_run_dir(run_root=RUN_ROOT, workflow_id=f"CASE-EXPORT-{case_record['id']}")
     export_dir = Path(export_dir).resolve()
@@ -3821,16 +3941,38 @@ def workspace_backup_file_name():
     return f"workspace-backup-{stamp}.zip"
 
 
+def workspace_backup_activity(user_id):
+    """Read the owner's complete activity stream without the UI's recent filter."""
+    if not RUN_LOG_PATH.exists():
+        return []
+    entries = []
+    with RUN_LOG_PATH.open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError("Workspace activity log is invalid.") from exc
+            if not isinstance(entry, dict):
+                raise ValueError("Workspace activity log is invalid.")
+            if entry.get("user_id") == user_id:
+                entries.append(entry)
+    entries.sort(key=lambda item: item.get("timestamp", ""), reverse=True)
+    return entries
+
+
 @store_lifecycle_operation
 def build_workspace_backup_bundle(user):
     cases = STORE.list_cases(user["id"])
     uploads = STORE.list_uploads(user["id"])
-    audit_logs = [parse_audit_log_entry(item) for item in STORE.list_audit_logs(user["id"], limit=1000)]
-    recent_activity = list_recent_runs(user["id"], limit=500)
-    run_artifacts = STORE.list_run_artifacts(user["id"], limit=500)
+    audit_logs = [parse_audit_log_entry(item) for item in STORE.list_audit_logs(user["id"], limit=None)]
+    recent_activity = workspace_backup_activity(user["id"])
+    run_artifacts = STORE.list_run_artifacts(user["id"], limit=None)
 
     export_dir = create_run_dir(run_root=RUN_ROOT, workflow_id="WORKSPACE-BACKUP")
     bundle_path = export_dir / workspace_backup_file_name()
+    staged_path = export_dir / ".workspace-backup.partial"
     workspace_payload = {
         "cases": cases,
         "uploads": [],
@@ -3839,13 +3981,7 @@ def build_workspace_backup_bundle(user):
         "recent_activity": recent_activity,
     }
 
-    with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for upload in uploads:
-            archive_path = workspace_upload_archive_name(upload)
-            if add_file_to_zip(archive, upload["stored_path"], archive_path):
-                workspace_payload["uploads"].append({**upload, "archive_path": archive_path})
-
-        artifact_names = [
+    artifact_names = [
             "input.json",
             "prompt_package.txt",
             "metadata.json",
@@ -3860,36 +3996,94 @@ def build_workspace_backup_bundle(user):
             "filled_template.docx",
             "template_draft.json",
             "template_fill_report.json",
-        ]
-        for record in run_artifacts:
-            run_dir = Path(record["run_dir"])
-            if not run_dir.is_dir() or not is_relative_to(run_dir, RUN_ROOT):
-                continue
-            files = []
-            with locked_document_run(run_dir):
-                if not run_dir.is_dir() or not STORE.get_run_artifact(
-                    user["id"], str(run_dir)
-                ):
-                    continue
-                for artifact_name in artifact_names:
-                    archive_path = f"runs/{run_dir.name}/{artifact_name}"
-                    if add_file_to_zip(archive, run_dir / artifact_name, archive_path):
-                        files.append(artifact_name)
-            workspace_payload["run_artifacts"].append({**record, "run_name": run_dir.name, "files": files})
+    ]
+    max_entries = workspace_backup_resource_limit("WORKBENCH_BACKUP_MAX_ENTRIES", WORKSPACE_BACKUP_MAX_ENTRIES)
+    max_entry_bytes = workspace_backup_resource_limit("WORKBENCH_BACKUP_MAX_ENTRY_BYTES", WORKSPACE_BACKUP_MAX_ENTRY_BYTES)
+    max_total_bytes = workspace_backup_resource_limit("WORKBENCH_BACKUP_MAX_TOTAL_BYTES", WORKSPACE_BACKUP_MAX_TOTAL_BYTES)
+    source_count = 2  # manifest.json and workspace.json also consume archive entries.
+    source_bytes = 0
 
-        manifest = {
-            "version": WORKSPACE_BACKUP_VERSION,
-            "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "counts": {
-                "cases": len(workspace_payload["cases"]),
-                "uploads": len(workspace_payload["uploads"]),
-                "audit_logs": len(workspace_payload["audit_logs"]),
-                "runs": len(workspace_payload["run_artifacts"]),
-                "recent_activity": len(workspace_payload["recent_activity"]),
-            },
-        }
-        archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-        archive.writestr("workspace.json", json.dumps(workspace_payload, ensure_ascii=False, indent=2))
+    def write_source(archive, source, archive_path, approved_root):
+        nonlocal source_count, source_bytes
+        source = Path(source)
+        if not source.is_file() or not is_relative_to(source, approved_root):
+            raise ValueError("Workspace backup source is missing or unavailable.")
+        size = source.stat().st_size
+        source_count += 1
+        source_bytes += size
+        if source_count > max_entries or size > max_entry_bytes or source_bytes > max_total_bytes:
+            raise ValueError("Workspace backup exceeds configured resource limits.")
+        archive.write(source, archive_path)
+
+    try:
+        with zipfile.ZipFile(staged_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+            for upload in uploads:
+                archive_path = workspace_upload_archive_name(upload)
+                write_source(archive, upload["stored_path"], archive_path, STORE.upload_root)
+                workspace_payload["uploads"].append({**upload, "archive_path": archive_path})
+
+            for record in run_artifacts:
+                run_dir = Path(record["run_dir"])
+                files = []
+                with locked_document_run(run_dir):
+                    if (not run_dir.is_dir() or not is_relative_to(run_dir, RUN_ROOT)
+                            or not STORE.get_run_artifact(user["id"], str(run_dir))):
+                        raise ValueError("Workspace backup run source is missing or unavailable.")
+                    for artifact_name in artifact_names:
+                        source = run_dir / artifact_name
+                        if source.exists():
+                            write_source(archive, source, f"runs/{run_dir.name}/{artifact_name}", RUN_ROOT)
+                            files.append(artifact_name)
+                    # Older exports retain their registry metadata, but never embed ZIPs recursively.
+                    if not files and record.get("workflow") not in {"WORKSPACE-BACKUP", "CASE-EXPORT"}:
+                        raise ValueError("Workspace backup run source is missing or unavailable.")
+                    metadata = read_json_artifact(run_dir / "metadata.json", [])
+                    docx_check = read_json_artifact(run_dir / "docx_check.json", [])
+                    safety_check = read_json_artifact(run_dir / "safety_check.json", [])
+                    metadata = metadata if isinstance(metadata, dict) else {}
+                    docx_check = docx_check if isinstance(docx_check, dict) else {}
+                    safety_check = safety_check if isinstance(safety_check, dict) else {}
+                    if ((metadata.get("docx_status") == "PASS" or docx_check.get("status") == "PASS")
+                            and "output.docx" not in files):
+                        raise ValueError("Workspace backup is missing a generated DOCX source.")
+                    # --no-clean also produces status=success. Require clean text only
+                    # when recorded checks establish that the cleaning stage ran.
+                    if (metadata.get("status") == "success"
+                            and (metadata.get("safety_status") in ("PASS", "WARN", "FAIL")
+                                 or safety_check.get("status") in ("PASS", "WARN", "FAIL"))
+                            and "clean_output.md" not in files):
+                        raise ValueError("Workspace backup is missing a generated clean-text source.")
+                workspace_payload["run_artifacts"].append({**record, "run_name": run_dir.name, "files": files})
+
+            manifest = {
+                "version": WORKSPACE_BACKUP_VERSION,
+                "exported_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "counts": {
+                    "cases": len(workspace_payload["cases"]),
+                    "uploads": len(workspace_payload["uploads"]),
+                    "audit_logs": len(workspace_payload["audit_logs"]),
+                    "runs": len(workspace_payload["run_artifacts"]),
+                    "recent_activity": len(workspace_payload["recent_activity"]),
+                },
+            }
+            archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+            archive.writestr("workspace.json", json.dumps(workspace_payload, ensure_ascii=False, indent=2))
+
+        compressed_bytes = staged_path.stat().st_size
+        encoded_bytes = ((compressed_bytes + 2) // 3) * 4
+        if (compressed_bytes > workspace_backup_resource_limit(
+                "WORKBENCH_BACKUP_MAX_COMPRESSED_BYTES", WORKSPACE_BACKUP_MAX_COMPRESSED_BYTES)
+                or encoded_bytes > workspace_backup_resource_limit(
+                    "WORKBENCH_BACKUP_MAX_BASE64_BYTES", WORKSPACE_BACKUP_MAX_BASE64_BYTES)):
+            raise ValueError("Workspace backup exceeds configured resource limits.")
+        with zipfile.ZipFile(staged_path) as archive:
+            validate_workspace_backup_archive(archive, manifest, workspace_payload)
+        os.replace(staged_path, bundle_path)
+    except Exception as exc:
+        safe_rmtree(export_dir, RUN_ROOT)
+        if isinstance(exc, (OSError, zipfile.BadZipFile)):
+            raise ValueError("Workspace backup source is missing or unavailable.") from exc
+        raise
 
     STORE.register_run_artifact(
         user["id"],
@@ -4025,8 +4219,11 @@ def validate_backup_document_source(upload, raw):
         if not isinstance(manifest_json, str):
             raise ValueError()
         source_manifest = json.loads(manifest_json)
-        if (not isinstance(source_manifest, dict) or set(source_manifest) != {"schema", "pages", "warnings"}
-                or source_manifest["schema"] != "document-source/v1"):
+        if (not isinstance(source_manifest, dict)
+                or set(source_manifest) not in ({"schema", "pages", "warnings"},
+                                                {"schema", "pages", "warnings", "review_status"})
+                or source_manifest["schema"] != "document-source/v1"
+                or source_manifest.get("review_status", "reviewed") not in ("reviewed", "unreviewed")):
             raise ValueError()
         pages = source_manifest["pages"]
         warnings = source_manifest["warnings"]
@@ -4429,7 +4626,7 @@ def summarize_workspace_status(user):
     recent_activity_count = len(list_recent_runs(user["id"], limit=500))
     upload_bytes = summary.pop("upload_bytes", 0)
     run_bytes = 0
-    for record in STORE.list_run_artifacts(user["id"], limit=1000):
+    for record in STORE.list_run_artifacts(user["id"], limit=None):
         run_dir = Path(record["run_dir"])
         if run_dir.is_dir() and is_relative_to(run_dir, RUN_ROOT):
             run_bytes += directory_size(run_dir)
@@ -4446,9 +4643,9 @@ def summarize_workspace_status(user):
 def reset_workspace_data(user):
     cases = STORE.list_cases(user["id"])
     uploads = STORE.list_uploads(user["id"])
-    run_artifacts = STORE.list_run_artifacts(user["id"], limit=1000)
-    audit_logs = STORE.list_audit_logs(user["id"], limit=1000)
-    recent_activity_count = len(list_recent_runs(user["id"], limit=500))
+    run_artifacts = STORE.list_run_artifacts(user["id"], limit=None)
+    audit_logs = STORE.list_audit_logs(user["id"], limit=None)
+    recent_activity_count = len(workspace_backup_activity(user["id"]))
 
     with locked_document_runs(run_artifacts):
         delete_current_documents_for_runs(run_artifacts)
@@ -4494,7 +4691,7 @@ def prune_workspace_retention(user):
     if not retention_days:
         raise ValueError("WORKBENCH_RETENTION_DAYS is not configured for this deployment.")
     cutoff = utc_now() - timedelta(days=retention_days)
-    run_records = STORE.list_run_artifacts(user["id"], limit=1000)
+    run_records = STORE.list_run_artifacts(user["id"], limit=None)
     with locked_document_runs(run_records):
         pruned = STORE.prune_workspace_data(user["id"], cutoff)
     prune_run_log_before(user["id"], cutoff)
@@ -4550,7 +4747,7 @@ def restore_workspace_backup_bundle(user, backup_path):
         upload_safe_names = validated_backup["upload_safe_names"]
         run_archive_paths = validated_backup["run_archive_paths"]
 
-        existing_run_records = STORE.list_run_artifacts(user["id"], limit=1000)
+        existing_run_records = STORE.list_run_artifacts(user["id"], limit=None)
         with locked_document_runs(existing_run_records):
             delete_current_documents_for_runs(existing_run_records)
             for record in existing_run_records:
@@ -4674,7 +4871,13 @@ def handle_workspace(user, payload=None):
             }
         )
     if action == "export":
-        return json_response({"status": "success", **build_workspace_backup_bundle(user)})
+        try:
+            return json_response({"status": "success", **build_workspace_backup_bundle(user)})
+        except (ValueError, OSError, zipfile.BadZipFile):
+            return contract_error_response(
+                400, "workspace_backup_failed",
+                "工作区备份未完成，请检查来源文件或备份资源限制后重试。",
+            )
     if action == "restore":
         backup_b64 = str(payload.get("backup_base64") or "").strip()
         if not backup_b64:
@@ -4781,6 +4984,8 @@ def handle_run_artifact_download(user, run_id, artifact_key):
         if target is None:
             raise FileNotFoundError("Artifact not found.")
         require_run_dir_access(user["id"], run_dir)
+        if artifact_key in {"docx", "filled_template"} and run_output_is_incomplete(run_dir):
+            raise FileNotFoundError("Artifact not found.")
         if not target.is_file():
             raise FileNotFoundError(target)
     except (FileNotFoundError, PermissionError, ValueError):
@@ -4879,7 +5084,7 @@ def handle_cases(user, payload=None):
         if not STORE.get_case(user["id"], case_id):
             return error_response(404, "Case not found.")
         run_records = STORE.list_run_artifacts(
-            user["id"], case_id=case_id, limit=1000
+            user["id"], case_id=case_id, limit=None
         )
         with locked_document_runs(run_records):
             if not STORE.get_case(user["id"], case_id):
@@ -4932,8 +5137,10 @@ def ocr_error(error):
 
 
 def serialize_document_upload(upload):
+    manifest = json.loads(upload["source_manifest"])
+    manifest.setdefault("review_status", "reviewed")
     return {**serialize_upload(upload), "confirmed_text": upload["confirmed_text"],
-            "source_manifest": json.loads(upload["source_manifest"])}
+            "source_manifest": manifest}
 
 
 def document_error(error):
@@ -4968,6 +5175,16 @@ def handle_document_import_confirm(user, payload):
         return document_error(exc)
     except Exception:
         return document_error(DocumentError("save_failed", "保存失败，请稍后重试。", 502))
+
+
+def handle_document_import_attach(user, payload):
+    try:
+        upload = DOCUMENT_IMPORT_SERVICE.attach(STORE, user["id"], payload)
+        return ocr_json({"status": "success", "upload": serialize_document_upload(upload)})
+    except (DocumentError, OcrError) as exc:
+        return document_error(exc)
+    except Exception:
+        return document_error(DocumentError("save_failed", "附件导入失败，请稍后重试。", 502))
 
 
 def handle_document_import_material(user, upload_id):
@@ -5190,6 +5407,10 @@ def handle_file_download(request_path, user=None):
     try:
         target = resolve_download_path(unquote(encoded_path), allowed_roots=allowed_roots)
         authorize_download_path(target, user=user)
+        if (is_relative_to(target, RUN_ROOT)
+                and target.name in {"output.docx", "filled_template.docx"}
+                and run_output_is_incomplete(target.parent)):
+            return error_response(404, "Artifact not found.")
     except PermissionError as exc:
         return error_response(403, str(exc))
     body = target.read_bytes()
@@ -5365,7 +5586,7 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if path in {"/api/documents/preview", "/api/documents/recognize-page", "/api/documents/confirm"}:
+        if path in {"/api/documents/preview", "/api/documents/recognize-page", "/api/documents/confirm", "/api/documents/attach"}:
             user, error = require_user(self)
             if error:
                 self.close_connection = True
@@ -5375,7 +5596,8 @@ class WorkbenchHandler(BaseHTTPRequestHandler):
                 payload = read_ocr_json_body(self, MAX_DOCUMENT_BODY_BYTES)
                 handler = {"/api/documents/preview": handle_document_import_preview,
                            "/api/documents/recognize-page": handle_document_import_recognize_page,
-                           "/api/documents/confirm": handle_document_import_confirm}[path]
+                           "/api/documents/confirm": handle_document_import_confirm,
+                           "/api/documents/attach": handle_document_import_attach}[path]
                 response = handler(user, payload)
             except OcrError as exc:
                 self.close_connection = True

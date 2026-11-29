@@ -1,6 +1,31 @@
 (function installWorkbenchCompletion(root) {
   "use strict";
 
+  const HTTP_ERROR_REASONS = {
+    400: "输入内容不符合续写要求。",
+    401: "尚未登录，请先登录。",
+    403: "当前账号无权使用续写。",
+    404: "当前个案不存在或无法访问。",
+    429: "续写请求过于频繁，请稍后再试。",
+    502: "续写服务未成功返回内容。",
+    503: "尚未配置续写服务。",
+    504: "等待续写服务响应超时。",
+  };
+  const ERROR_CODE_STATUS = {
+    authentication_required: 401, forbidden: 403, case_not_found: 404,
+    rate_limited: 429, invalid_input: 400, invalid_request: 400,
+    continuation_unconfigured: 503, request_timeout: 504, upstream_error: 502,
+  };
+
+  function errorReason(error) {
+    const httpStatus = Number(error && error.status);
+    if (Object.prototype.hasOwnProperty.call(HTTP_ERROR_REASONS, httpStatus)) return HTTP_ERROR_REASONS[httpStatus];
+    const code = error && (error.code || error.data?.code || error.data?.error_code);
+    if (Object.prototype.hasOwnProperty.call(ERROR_CODE_STATUS, code)) return HTTP_ERROR_REASONS[ERROR_CODE_STATUS[code]];
+    if (!Number.isInteger(httpStatus) && error && error.name === "TypeError") return "连接续写服务失败。";
+    return "服务未提供具体原因。";
+  }
+
   function createAbortController() {
     if (typeof AbortController === "function") {
       return new AbortController();
@@ -15,6 +40,7 @@
     const enabledControl = options.enabled;
     const pauseMs = Number.isFinite(Number(options.delay)) ? Math.max(0, Number(options.delay)) : 650;
     const onChange = typeof options.onChange === "function" ? options.onChange : () => {};
+    const onStatus = typeof options.onStatus === "function" ? options.onStatus : () => {};
     const request = typeof options.request === "function"
       ? options.request
       : typeof root.WorkbenchContinuationRequest === "function"
@@ -35,14 +61,12 @@
     let suggestion = "";
     let lastAcceptance = null;
 
-    function setStatus(message, kind = "idle") {
-      if (!status) {
-        return;
+    function setStatus(message, kind = "idle", reason = "") {
+      if (status) {
+        status.textContent = message || "";
+        if (status.dataset) status.dataset.state = kind;
       }
-      status.textContent = message || "";
-      if (status.dataset) {
-        status.dataset.state = kind;
-      }
+      onStatus({ message: message || "", kind, reason });
     }
 
     function setGhost(value) {
@@ -76,9 +100,7 @@
     function dismiss(message = "") {
       invalidate();
       setGhost("");
-      if (message) {
-        setStatus(message, "idle");
-      }
+      setStatus(message, "idle");
     }
 
     async function requestSuggestion(requestId, value) {
@@ -104,7 +126,7 @@
           return;
         }
         setGhost("");
-        setStatus("续写暂时不可用", "error");
+        setStatus("续写暂时不可用", "error", errorReason(error));
       } finally {
         if (requestId === sequence) {
           controller = null;
@@ -117,7 +139,7 @@
       setGhost("");
       if (!enabled || composing || !String(input.value || "").trim() || !request) {
         if (enabled && !request) {
-          setStatus("续写服务尚未接通", "idle");
+          setStatus("续写服务尚未接通", "idle", "尚未连接续写请求接口。");
         } else if (!enabled) {
           setStatus("续写已关闭", "idle");
         } else {
@@ -127,6 +149,7 @@
       }
       const requestId = sequence;
       const value = String(input.value || "");
+      setStatus("", "idle");
       timer = setTimeout(() => {
         timer = null;
         requestSuggestion(requestId, value);
@@ -240,6 +263,8 @@
     if (ghost) {
       ghost.hidden = true;
     }
+    if (enabled && !request) setStatus("续写服务尚未接通", "idle", "尚未连接续写请求接口。");
+    else setStatus(enabled ? "" : "续写已关闭", "idle");
 
     return {
       accept,
@@ -263,6 +288,7 @@
           enabledControl.removeEventListener("change", onEnabledChange);
         }
         setGhost("");
+        setStatus("", "idle");
       },
     };
   }

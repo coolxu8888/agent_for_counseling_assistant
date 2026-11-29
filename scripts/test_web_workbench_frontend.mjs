@@ -140,6 +140,7 @@ const documentStub = {
 const localStorageState = new Map();
 const context = vm.createContext({
   console,
+  URLSearchParams,
   document: documentStub,
   window: { location: { search: "" }, addEventListener: () => {} },
   localStorage: {
@@ -148,6 +149,7 @@ const context = vm.createContext({
     removeItem: (key) => localStorageState.delete(String(key)),
   },
 });
+vm.runInContext(fs.readFileSync(path.resolve(scriptDir, "../web-workbench/demo-locales.js"), "utf8"), context);
 vm.runInContext(source.slice(0, bootstrapStart), context, { filename: appPath });
 
 const indexSource = fs.readFileSync(path.resolve(scriptDir, "../web-workbench/index.html"), "utf8");
@@ -584,6 +586,147 @@ assert.equal(getElement("docxDownloadAction").hidden, true, "a 200/error respons
 assert.equal(getElement("inputText").value, "新运行材料", "a 200/error response must preserve the submitted material");
 assert.equal(getElement("runErrorNotice").textContent, "这次生成没有完成。请检查材料后重试，已输入的内容仍保留在输入区。", "run failures must use a stable safe message");
 
+// A transport success is not a usable generation when validation failed.
+for (const failedResult of [
+  { status: "success", structured_check: { status: "FAIL" } },
+  { status: "success", validation: { output_complete: false }, error_code: "output_truncated" },
+  { status: "success", validation: { completion_marker_found: false } },
+  { status: "error", error_code: "request_timeout", retryable: true },
+]) {
+  let requests = 0;
+  context.fetch = async () => {
+    requests += 1;
+    return { ok: true, status: 200, json: async () => ({
+      run_id: "failed-validation", clean_output: "不完整结果不可当作完成", ...failedResult,
+      docx: { download_url: "/invalid-result.docx" },
+    }) };
+  };
+  vm.runInContext('state.conversation = []; state.lastRequest = null;', context);
+  getElement("inputText").value = "验证失败后仍保留的材料";
+  await vm.runInContext("runAgent()", context);
+  assert.equal(getElement("runStatus").textContent, "生成失败", "failed validation must never show completed status");
+  assert.equal(vm.runInContext("state.lastRunData", context), null, "invalid output must not become the current result");
+  assert.equal(getElement("docxDownloadAction").hidden, true, "invalid output must not offer a successful document");
+  assert.equal(getElement("retryRunButton").hidden, false, "failed generation preserves an explicit retry");
+  assert.equal(getElement("inputText").value, "验证失败后仍保留的材料");
+  assert.equal(requests, 1, "a failed generation must not automatically call the model again");
+  assert.equal(getElement("messageList").children.some((item) => /不完整结果/.test(item.dataset?.message || "")), false);
+  await vm.runInContext("retryRun()", context);
+  assert.equal(requests, 2, "one explicit retry must make exactly one additional request");
+}
+
+for (const [code, reason] of [
+  ["output_empty", /未返回正文|正文为空/],
+  ["malformed_response", /无法读取/],
+  ["provider_incomplete", /服务未完成|服务没有完成/],
+  ["validation_failed", /检查未能完成|检查没有完成/],
+]) {
+  context.__nonRetryableFailure = {
+    status: "error", error_code: code, retryable: false,
+    message: "C:\\private\\trace\\must-not-render", validation: { output_complete: false },
+  };
+  vm.runInContext("updateRunResult(__nonRetryableFailure)", context);
+  assert.match(getElement("runErrorNotice").textContent, reason, `${code} must explain its safe failure reason`);
+  assert.doesNotMatch(getElement("runErrorNotice").textContent, /重试|重新生成|private|trace/, `${code} must not advise a blocked paid retry or copy raw errors`);
+  assert.match(getElement("runErrorNotice").textContent, /维护|联系/, "non-retryable errors must give an appropriate next step");
+  assert.equal(getElement("retryRunButton").hidden, true);
+}
+context.__truncatedFailure = {
+  status: "error", error_code: "output_truncated", retryable: true,
+  validation: { output_complete: false, structured_status: "FAIL", completion_marker_found: false },
+};
+vm.runInContext("updateRunResult(__truncatedFailure)", context);
+assert.match(getElement("runErrorNotice").textContent, /内容未完整返回/, "an explicit truncation error must retain priority over downstream structure errors");
+assert.equal(getElement("retryRunButton").hidden, false);
+context.__unknownFailure = { status: "error", error_code: "authentication_required", validation: { structured_status: "FAIL" } };
+vm.runInContext("updateRunResult(__unknownFailure)", context);
+assert.match(getElement("runErrorNotice").textContent, /结构不完整/, "only generation error codes may override derived validation failures");
+
+context.__nonRetryableHistory = { status: "error", error_code: "validation_failed", retryable: false };
+vm.runInContext("state.lastRequest = null; updateRunResult(__nonRetryableHistory)", context);
+assert.doesNotMatch(getElement("runErrorNotice").textContent, /重试|重新生成|重新提交/, "non-retryable history must not advise regeneration");
+assert.match(getElement("runErrorNotice").textContent, /维护|联系/);
+
+let nonRetryableHistoryReads = 0;
+context.fetch = async (url) => {
+  assert.equal(url, "/api/runs", "opening failed history must only read the saved run");
+  nonRetryableHistoryReads += 1;
+  return { ok: true, status: 200, json: async () => ({
+    status: "error", run_id: "non-retryable-history", error_code: "validation_failed", retryable: false,
+    validation: { output_complete: false },
+  }) };
+};
+await vm.runInContext('openSavedRun("non-retryable-history")', context);
+assert.equal(getElement("runStatus").textContent, "生成失败");
+assert.doesNotMatch(getElement("workspaceNotice").textContent, /重试|重新生成|重新提交/, "opening non-retryable history must not advise another paid generation");
+assert.match(getElement("workspaceNotice").textContent, /维护|联系/);
+assert.doesNotMatch(getElement("runErrorNotice").textContent, /重试|重新生成|重新提交/);
+assert.equal(getElement("retryRunButton").hidden, true);
+assert.equal(nonRetryableHistoryReads, 1);
+
+context.fetch = async () => ({ ok: true, status: 200, json: async () => ({
+  status: "success", run_id: "review-run", clean_output: "需要复核的可见内容", safety_check: { status: "FAIL" },
+}) });
+await vm.runInContext("runAgent()", context);
+assert.equal(getElement("runStatus").textContent, "需要复核", "legacy safety failures must carry a review state");
+assert.equal(getElement("runErrorNotice").hidden, false, "review-required output needs a visible warning");
+assert.match(getElement("runErrorNotice").textContent, /复核/);
+assert.equal(getElement("retryRunButton").hidden, true, "safety review must not suggest a paid regeneration");
+assert.equal(getElement("messageList").children.some((item) => /需要复核的可见内容/.test(item.dataset?.message || "")), true);
+context.__rubricResult = { status: "success", clean_output: "待人工核对的记录", validation: { rubric_status: "FAIL" } };
+vm.runInContext("updateRunResult(__rubricResult)", context);
+assert.equal(getElement("runStatus").textContent, "需要复核", "rubric failures must not claim the output is complete and approved");
+
+context.__historyResults = [
+  { workflow: "W3", run_id: "history-failed", status: "success", structured_check: { status: "FAIL" }, download_files: { docx: "/invalid.docx" } },
+  { workflow: "W3", run_id: "history-review", status: "needs_review" },
+  { workflow: "W3", run_id: "history-ok", status: "success" },
+];
+vm.runInContext("renderSavedRuns(__historyResults)", context);
+assert.match(getElement("runArtifactList").children[0].children[0].textContent, /生成失败/);
+assert.equal(getElement("runArtifactList").children[0].children.some((node) => node.tagName === "A"), false, "failed history must not advertise a completed document");
+assert.match(getElement("runArtifactList").children[1].children[0].textContent, /需要复核/);
+context.fetch = async () => ({ ok: true, status: 200, json: async () => ({
+  status: "success", run_id: "history-failed", clean_output: "历史无效输出", validation: { structured_status: "FAIL" },
+}) });
+await vm.runInContext('openSavedRun("history-failed")', context);
+assert.equal(getElement("runStatus").textContent, "生成失败", "reopening a failed history must retain the failed generation state");
+assert.equal(getElement("retryRunButton").hidden, true, "history without original request must not retry another case's material");
+assert.match(getElement("runErrorNotice").textContent, /重新生成|重新提交/);
+assert.equal(getElement("messageList").children.some((item) => /历史无效输出/.test(item.dataset?.message || "")), false);
+
+// History refresh is a separate read after the persisted generation succeeded.
+for (const [status, label] of [["success", "已完成"], ["needs_review", "需要复核"]]) {
+  let generationCalls = 0;
+  let historyCalls = 0;
+  getElement("caseSelect").value = "42";
+  getElement("inputText").value = "已成功生成的合成材料";
+  vm.runInContext('state.caseId = "42"; state.conversation = [];', context);
+  context.fetch = async (url) => {
+    if (url === "/api/run") {
+      generationCalls += 1;
+      return { ok: true, status: 200, json: async () => ({
+        status, run_id: "persisted-before-refresh", clean_output: "已保存且可复核的成功结果", structured_output: { workflow: "W3" },
+      }) };
+    }
+    assert.equal(url, "/api/cases", "only the separate history read should follow generation");
+    historyCalls += 1;
+    return { ok: false, status: 500, json: async () => ({ message: "private history refresh traceback" }) };
+  };
+  await vm.runInContext("runAgent()", context);
+  assert.equal(getElement("runStatus").textContent, label, "a failed history refresh must not relabel a persisted result as generation failure");
+  assert.equal(vm.runInContext("state.runId", context), "persisted-before-refresh", "a failed follow-up read must preserve the saved run id");
+  assert.equal(vm.runInContext("state.lastRunData.clean_output", context), "已保存且可复核的成功结果");
+  assert.equal(getElement("retryRunButton").hidden, true, "history refresh errors must not offer another paid generation");
+  assert.match(getElement("workspaceNotice").textContent, /历史.*刷新失败|刷新.*历史.*失败/);
+  assert.doesNotMatch(getElement("workspaceNotice").textContent, /private|traceback|点击重试/);
+  assert.equal(generationCalls, 1);
+  assert.equal(historyCalls, 1);
+  assert.equal(getElement("runButton").disabled, false);
+}
+getElement("caseSelect").value = "";
+vm.runInContext('state.caseId = "";', context);
+
 console.log("web-workbench frontend DOM contract: PASS");
 
 class EventTargetStub {
@@ -934,7 +1077,7 @@ await delayedLogout;
 assert.equal(getElement("loginOverlay").classList.contains("hidden"), true, "late logout failure must not cover a newer login");
 
 context.window.confirm = () => true;
-context.window.prompt = () => "DELETE WORKSPACE";
+context.window.prompt = () => vm.runInContext('t("workspace.clearPhrase")', context);
 for (const action of ["createCase", "deleteCase", "exportCasePackage", "exportWorkspaceBackup", "inspectTemplate", "draftTemplate", "fillTemplateFromStructured", "changeWorkspacePassword", "pruneWorkspaceRetention", "resetWorkspace"]) {
   const pending = deferredResponse();
   let calls = 0;
@@ -1183,7 +1326,7 @@ console.log("continuation interaction contract: PASS");
 vm.runInContext('state.user = {id: 41, username: "ocr-a"}; state.caseId = "41";', context);
 getElement("caseSelect").value = "41";
 getElement("inputText").value = "现有材料";
-getElement("ocrImageInput").files = [{name: "notes.png", type: "image/png", size: 12}];
+getElement("materialFileInput").files = [{name: "notes.png", type: "image/png", size: 12}];
 const ocrCalls = [];
 context.__ocrRead = async () => "original-base64";
 vm.runInContext('fileToBase64 = __ocrRead', context);
@@ -1232,7 +1375,7 @@ getElement("inputText").value = "B 个案手写材料";
 getElement("caseSelect").value = "41";
 vm.runInContext('resetSelectedCaseContext()', context);
 assert.equal(getElement("inputText").value, "现有材料\n\n人工修订稿，继续手工编辑", "an empty selection between cases must not allow the next case's text to replace OCR-owned text");
-getElement("ocrImageInput").files = [{name: "notes.png", type: "image/png", size: 12}];
+getElement("materialFileInput").files = [{name: "notes.png", type: "image/png", size: 12}];
 const pendingOcrPreview = deferredResponse();
 context.fetch = async (url) => url === "/api/ocr/preview" ? pendingOcrPreview.promise : jsonResponse({});
 getElement("ocrStopButton").hidden = true;
@@ -1248,7 +1391,7 @@ console.log("OCR preview, save, reopen, and case ownership: PASS");
 
 // Failure and race cases: a failed transport never saves draft material, and
 // a late response never crosses an account or case boundary.
-getElement("ocrImageInput").files = [{name: "notes.png", type: "image/png", size: 12}];
+getElement("materialFileInput").files = [{name: "notes.png", type: "image/png", size: 12}];
 context.fetch = async (url) => {
   if (url === "/api/ocr/preview") return jsonResponse({status: "error", code: "ocr_unavailable", message: "provider private trace"}, 502);
   throw new Error(`Unexpected route ${url}`);
@@ -1280,7 +1423,7 @@ const staleFileRead = deferredResponse();
 context.__ocrRead = () => staleFileRead.promise;
 vm.runInContext('fileToBase64 = __ocrRead;', context);
 context.fetch = async () => { staleFileNetworkCalls += 1; return jsonResponse({}); };
-getElement("ocrImageInput").files = [{name: "old.png", type: "image/png", size: 12}];
+getElement("materialFileInput").files = [{name: "old.png", type: "image/png", size: 12}];
 const staleFileWork = vm.runInContext('previewOcrImage()', context);
 vm.runInContext('clearLogoutLocalState(); state.user = {id: 99, username: "new-account"};', context);
 staleFileRead.resolve("old-account-image");
@@ -1541,7 +1684,7 @@ context.documentClearCalls = 0;
 context.documentReplaceChecks = 0;
 vm.runInContext('documentImportController = {clear() { documentClearCalls += 1; }, canReplace() { documentReplaceChecks += 1; return false; }};', context);
 context.fetch = async (url) => { throw new Error(`No request allowed during document save: ${url}`); };
-getElement("ocrImageInput").files = [{name: "replacement.png", type: "image/png", size: 10}];
+getElement("materialFileInput").files = [{name: "replacement.png", type: "image/png", size: 10}];
 vm.runInContext('state.ocrDraft = {receipt: "existing-image-draft"};', context);
 await vm.runInContext('previewOcrImage()', context);
 await vm.runInContext('openOcrMaterial(91)', context);
@@ -1553,3 +1696,271 @@ vm.runInContext('resetSelectedCaseContext(); beginAccountTransition();', context
 assert.equal(context.documentClearCalls, 2, "case/account lifecycle invalidation remains unconditional during save");
 vm.runInContext('documentImportController = null;', context);
 console.log("Document save guards competing image imports: PASS");
+
+// One material chooser routes Word/PDF without sending them to image recognition.
+assert.equal(vm.runInContext('typeof previewImportedMaterial', context), "function");
+context.importedDocument = null;
+vm.runInContext('documentImportController = {canReplace() { return true; }, preview(file) { importedDocument = file; }};', context);
+for (const name of ["notes.doc", "notes.docx", "NOTES.PDF"]) {
+  const file = {name, type: "", size: 100};
+  getElement("materialFileInput").files = [file];
+  getElement("materialFileInput").value = name;
+  await vm.runInContext('previewImportedMaterial()', context);
+  assert.equal(context.importedDocument, file);
+  assert.equal(getElement("materialFileInput").value, "", "the same file can be selected again");
+}
+context.importedDocument = null;
+getElement("materialFileInput").files = [{name: "notes.exe", type: "", size: 100}];
+await vm.runInContext('previewImportedMaterial()', context);
+assert.equal(context.importedDocument, null);
+assert.equal(getElement("ocrStatus").dataset.state, "error");
+getElement("materialFileInput").files = [];
+vm.runInContext('state.ocrDraft = {receipt: "keep-on-picker-cancel"};', context);
+await vm.runInContext('previewImportedMaterial()', context);
+assert.equal(vm.runInContext('state.ocrDraft.receipt', context), "keep-on-picker-cancel");
+vm.runInContext('documentImportController = null;', context);
+console.log("Unified material import routing: PASS");
+
+// These exercise the real run/retry and conversation functions with a deferred
+// attachment boundary; attachment text belongs in the request, never the textbox.
+function attachmentScenario({ instruction = "请整理咨询记录。", attachment, prepare } = {}) {
+  const current = attachment || { filename: "notes.docx", status: "ready", pageCount: 2, pendingPages: [] };
+  let active = current;
+  let epoch = 1;
+  let prepares = 0;
+  let clears = 0;
+  const controller = {
+    getAttachmentState: () => active,
+    getAttachmentEpoch: () => epoch,
+    prepareForRun: () => {
+      prepares += 1;
+      return prepare ? prepare() : Promise.resolve({ filename: active.filename, text: "FULL_ATTACHMENT_BODY", uploadId: 701, pageCount: active.pageCount });
+    },
+    clear() { clears += 1; epoch += 1; active = null; },
+    replace(next) { epoch += 1; active = next; },
+  };
+  context.__attachmentController = controller;
+  vm.runInContext('documentImportController = __attachmentController; state.user = {id: 71, username: "attachment-owner"}; state.caseId = "71"; clearRunResultState({clearRequest: true}); state.conversation = [];', context);
+  getElement("caseSelect").value = "71";
+  getElement("inputText").value = instruction;
+  getElement("runButton").disabled = false;
+  const requests = [];
+  context.fetch = async (url, options = {}) => {
+    const body = JSON.parse(options.body || "{}");
+    if (url === "/api/run") {
+      requests.push(body);
+      return jsonResponse({status: "success", run_id: "attachment-run", clean_output: "Synthetic result"});
+    }
+    assert.equal(url, "/api/cases");
+    return jsonResponse({case: {id: Number(body.case_id), title: "Synthetic selected", notes: ""}, uploads: [], recent_runs: [], run_artifacts: []});
+  };
+  return { controller, requests, get prepares() { return prepares; }, get clears() { return clears; } };
+}
+
+{
+  const x = attachmentScenario({ instruction: "", attachment: { filename: "<img src=x onerror=boom>.docx", status: "ready", pageCount: 2, pendingPages: [] } });
+  await vm.runInContext("runAgent()", context);
+  assert.equal(x.prepares, 1, "ready attachments must be saved before the run, including an empty instruction");
+  assert.equal(x.requests.length, 1);
+  assert.match(x.requests[0].input, /请分析附件内容。/);
+  assert.equal(x.requests[0].input.split("FULL_ATTACHMENT_BODY").length - 1, 1);
+  assert.equal(getElement("inputText").value, "", "the full attachment must never be copied to the textbox");
+  const user = getElement("messageList").children.find(node => node._messageRole === "user");
+  assert.equal(user._messageParagraph.textContent, "请分析附件内容。");
+  const cards = user._messageBody.children.find(node => node.className === "message-attachments");
+  assert.ok(cards, "the user message must show a file card");
+  assert.match(cards.children[0].textContent, /<img src=x onerror=boom>\.docx/);
+  assert.equal(cards.children[0].innerHTML, "", "filenames must be rendered with textContent");
+  assert.doesNotMatch(vm.runInContext("JSON.stringify(state.conversation)", context), /FULL_ATTACHMENT_BODY/);
+}
+
+for (const status of ["processing", "error", "needs_ocr"]) {
+  const x = attachmentScenario({ attachment: { filename: "scan.pdf", status, pageCount: 4, pendingPages: [2, 4], text: "PARTIAL_MUST_NOT_RUN" } });
+  await vm.runInContext("runAgent()", context);
+  assert.equal(x.prepares, 0, `${status} attachments must not be prepared as complete`);
+  assert.equal(x.requests.length, 0, `${status} attachments must not reach the model`);
+  assert.equal(getElement("inputText").value, "请整理咨询记录。");
+  assert.equal(getElement("runErrorNotice").hidden, false);
+  assert.doesNotMatch(getElement("runErrorNotice").textContent, /PARTIAL_MUST_NOT_RUN/);
+  if (status === "needs_ocr") assert.match(getElement("runErrorNotice").textContent, /2.*4/);
+}
+
+{
+  const pending = deferredResponse();
+  const x = attachmentScenario({ prepare: () => pending.promise });
+  const first = vm.runInContext("runAgent()", context);
+  assert.equal(getElement("runButton").disabled, true, "attachment saving must lock generation immediately");
+  await vm.runInContext("runAgent()", context);
+  assert.equal(x.prepares, 1, "a repeated click while saving must not save or run twice");
+  assert.equal(x.requests.length, 0);
+  pending.resolve({filename: "notes.docx", text: "FULL_ATTACHMENT_BODY", uploadId: 701, pageCount: 2});
+  await first;
+  assert.equal(x.requests.length, 1);
+  assert.equal(getElement("runButton").disabled, false);
+}
+
+{
+  const x = attachmentScenario({ prepare: async () => { throw new Error("C:\\private\\save\\trace"); } });
+  await vm.runInContext("runAgent()", context);
+  assert.equal(x.requests.length, 0, "failed attachment persistence must stop generation");
+  assert.equal(x.clears, 0, "a save failure must retain the attachment draft");
+  assert.equal(getElement("inputText").value, "请整理咨询记录。");
+  assert.equal(getElement("runButton").disabled, false);
+  assert.equal(vm.runInContext("state.lastRequest", context), null);
+  assert.doesNotMatch(getElement("runErrorNotice").textContent, /private|trace/);
+}
+
+for (const transition of ["case", "account", "clear"]) {
+  const pending = deferredResponse();
+  const x = attachmentScenario({ prepare: () => pending.promise });
+  const work = vm.runInContext("runAgent()", context);
+  if (transition === "case") {
+    getElement("caseSelect").value = "72";
+    vm.runInContext("resetSelectedCaseContext()", context);
+  } else if (transition === "account") {
+    vm.runInContext('beginAccountTransition(); state.user = {id: 72, username: "new-attachment-owner"};', context);
+  } else {
+    vm.runInContext("clearDocumentImport()", context);
+  }
+  getElement("inputText").value = "新页面要求";
+  pending.resolve({filename: "old.docx", text: "OLD_PRIVATE_ATTACHMENT", uploadId: 701, pageCount: 2});
+  await work;
+  assert.equal(x.requests.length, 0, `late attachment saves after ${transition} must not generate`);
+  assert.equal(getElement("inputText").value, "新页面要求");
+  assert.equal(getElement("runButton").disabled, false);
+  assert.doesNotMatch(vm.runInContext("JSON.stringify(state.conversation)", context), /OLD_PRIVATE_ATTACHMENT/);
+}
+
+{
+  const x = attachmentScenario({ instruction: "原始要求" });
+  context.fetch = async (url, options = {}) => {
+    const body = JSON.parse(options.body || "{}");
+    if (url === "/api/run") {
+      x.requests.push(body);
+      return jsonResponse({status: "error", error_code: "request_timeout", retryable: true});
+    }
+    return jsonResponse({case: {id: 71, title: "Synthetic", notes: ""}, uploads: [], recent_runs: [], run_artifacts: []});
+  };
+  await vm.runInContext("runAgent()", context);
+  x.controller.replace({filename: "new.pdf", status: "ready", pageCount: 1, pendingPages: []});
+  getElement("inputText").value = "下一条新要求";
+  await vm.runInContext("retryRun()", context);
+  assert.equal(x.prepares, 1, "retry must reuse the saved attachment snapshot without saving again");
+  assert.equal(x.requests.length, 2);
+  assert.deepEqual(x.requests[1], x.requests[0], "retry must preserve the original instruction, attachment and options");
+  assert.equal(getElement("inputText").value, "下一条新要求", "retry must not paste the frozen attachment back into the textbox");
+  const userMessages = vm.runInContext('state.conversation.filter(item => item.role === "user")', context);
+  assert.ok(userMessages.every(item => item.text === "原始要求"));
+  assert.doesNotMatch(JSON.stringify(userMessages), /FULL_ATTACHMENT_BODY|new\.pdf/);
+}
+{
+  const pending = deferredResponse();
+  const x = attachmentScenario({ prepare: () => pending.promise });
+  const fetchRun = context.fetch;
+  context.fetch = async (url, options) => url === "/api/runs"
+    ? jsonResponse({status: "success", run_id: "saved-history", clean_output: "Synthetic saved result"})
+    : fetchRun(url, options);
+  const work = vm.runInContext("runAgent()", context);
+  await vm.runInContext('openSavedRun("saved-history")', context);
+  pending.resolve({filename: "notes.docx", text: "FULL_ATTACHMENT_BODY", uploadId: 701, pageCount: 2});
+  await work;
+  assert.equal(x.requests.length, 0, "opening history cancels the waiting generation");
+  assert.equal(vm.runInContext("state.preparingAttachment", context), null);
+  assert.equal(getElement("runButton").disabled, false, "opening history must release the attachment preparation lock");
+  await vm.runInContext("runAgent()", context);
+  assert.equal(x.requests.length, 1, "another generate remains possible after history interrupted a save");
+}
+vm.runInContext('documentImportController = null; clearRunResultState({clearRequest: true});', context);
+console.log("Document attachment run, frozen retry and context isolation: PASS");
+
+// Localization must reach both the library and the loaded material, without changing source data.
+const demoSourceBefore = vm.runInContext('JSON.stringify(FALLBACK_DEMO_CATALOG)', context);
+vm.runInContext('applyLocale("zh-CN"); renderDemoCatalog(FALLBACK_DEMO_CATALOG);', context);
+for (const scenario of vm.runInContext('FALLBACK_DEMO_CATALOG.scenarios', context)) {
+  context.__demoId = scenario.id;
+  vm.runInContext('applyDemoScenario(__demoId)', context);
+  const input = getElement("inputText").value;
+  assert.match(input, /[\u3400-\u9fff]/, `${scenario.id} must load Chinese material`);
+  assert.ok((input.match(/[A-Za-z]+/g) || []).every(word => ["BPS", "CBT", "DAP", "BIRP"].includes(word)), `${scenario.id} must not leave English prose in the composer`);
+}
+assert.doesNotMatch(getElement("demoCatalogStatus").innerHTML, /Use de-identified/);
+getElement("inputText").value = "用户已编辑的材料";
+vm.runInContext('applyLocale("en")', context);
+assert.equal(getElement("inputText").value, "用户已编辑的材料", "language switches must preserve the edited draft");
+assert.equal(getElement("demoStarterList").children[0].children[0].textContent, "Recommended demo: W2 case background");
+vm.runInContext('applyLocale("zh-CN")', context);
+assert.equal(vm.runInContext('JSON.stringify(FALLBACK_DEMO_CATALOG)', context), demoSourceBefore);
+assert.match(getElement("demoStarterList").children[0].children[0].textContent, /推荐示例/);
+
+// Confirmations are exercised against a stub only; no workspace data is deleted.
+const originalPostJsonForLocale = vm.runInContext('postJson', context);
+const localeResetCalls = [];
+context.__localePost = async (url, payload) => {
+  localeResetCalls.push({url, payload});
+  throw new Error("Synthetic stop after request capture");
+};
+vm.runInContext('postJson = __localePost;', context);
+const localeDialogs = [];
+try {
+  for (const locale of ["zh-CN", "en"]) {
+    context.__testLocale = locale;
+    vm.runInContext('applyLocale(__testLocale)', context);
+    const callsBefore = localeResetCalls.length;
+    context.window.confirm = text => { localeDialogs.push(text); return false; };
+    context.window.prompt = () => { throw new Error("Prompt must not open after cancellation"); };
+    await vm.runInContext('resetWorkspace()', context);
+    assert.equal(localeResetCalls.length, callsBefore);
+    assert.match(localeDialogs.at(-1), locale === "zh-CN" ? /清空.*个案.*上传文件/ : /Delete all cases/);
+    context.window.confirm = () => true;
+    context.window.prompt = text => { localeDialogs.push(text); return "wrong phrase"; };
+    await vm.runInContext('resetWorkspace()', context);
+    assert.equal(localeResetCalls.length, callsBefore, "wrong confirmation must not send a reset request");
+    assert.match(localeDialogs.at(-1), locale === "zh-CN" ? /请输入“清空工作台”/ : /DELETE WORKSPACE/);
+    context.window.prompt = () => locale === "zh-CN" ? "清空工作台" : "DELETE WORKSPACE";
+    await vm.runInContext('resetWorkspace()', context);
+    assert.equal(localeResetCalls.length, callsBefore + 1);
+    assert.equal(localeResetCalls.at(-1).url, "/api/workspace");
+    assert.equal(localeResetCalls.at(-1).payload.action, "reset");
+    assert.equal(localeResetCalls.at(-1).payload.confirm_text, "DELETE WORKSPACE", "localized confirmation must preserve the server contract");
+  }
+} finally {
+  context.__restorePostJson = originalPostJsonForLocale;
+  vm.runInContext('postJson = __restorePostJson; applyLocale("zh-CN");', context);
+}
+console.log("Chinese demo loading, language switching and reset confirmation: PASS");
+
+const configuredModel = {model_id: "deepseek-flash", display_name: "DeepSeek Flash", source: "configured"};
+const responseModel = {model_id: "deepseek-v4.1-flash-1017", display_name: "DeepSeek V4.1 Flash 1017", source: "response"};
+context.fetch = async (url) => {
+  if (url === "/api/session") return jsonResponse({authenticated: true, user: {id: 901, username: "synthetic"}, model_attribution: configuredModel});
+  if (url === "/api/run") return jsonResponse({status: "success", run_id: "badge-run", clean_output: "合成测试结果", model_attribution: responseModel});
+  if (url === "/api/runs") return jsonResponse({status: "success", run_id: "badge-history", clean_output: "历史结果", model_attribution: {model_id: "older-model", display_name: "Older Model", source: "response"}});
+  return jsonResponse({cases: [], scenarios: [], templates: [], policy: {}, summary: {counts: {}}});
+};
+await vm.runInContext('checkSession()', context);
+assert.equal(getElement("modelAttribution").textContent, "Powered by DeepSeek Flash");
+assert.equal(getElement("modelAttribution").hidden, false);
+getElement("inputText").value = "合成模型标识测试";
+await vm.runInContext('runAgent()', context);
+assert.equal(getElement("modelAttribution").textContent, "Powered by DeepSeek V4.1 Flash 1017");
+await vm.runInContext('openSavedRun("badge-history")', context);
+assert.equal(getElement("modelAttribution").textContent, "Powered by DeepSeek V4.1 Flash 1017", "history must not replace the active model attribution");
+vm.runInContext('applyLocale("en"); applyLocale("zh-CN");', context);
+assert.equal(getElement("modelAttribution").textContent, "Powered by DeepSeek V4.1 Flash 1017");
+vm.runInContext('clearLogoutLocalState()', context);
+assert.equal(getElement("modelAttribution").hidden, true);
+assert.equal(getElement("modelAttribution").textContent, "");
+context.fetch = async () => jsonResponse({authenticated: true, user: {id: 902, username: "no-config"}, cases: []});
+await vm.runInContext('checkSession()', context);
+assert.equal(getElement("modelAttribution").hidden, true, "missing metadata must not invent a model name");
+const lateModelResponse = deferredResponse();
+context.fetch = async () => lateModelResponse.promise;
+getElement("inputText").value = "旧账号合成测试";
+const lateModelRun = vm.runInContext('runAgent()', context);
+vm.runInContext('clearLogoutLocalState(); renderModelAttribution({model_id: "new-model", display_name: "New Model", source: "configured"});', context);
+lateModelResponse.resolve(jsonResponse({status: "success", clean_output: "旧结果", model_attribution: responseModel}));
+await lateModelRun;
+assert.equal(getElement("modelAttribution").textContent, "Powered by New Model", "stale responses must not replace a newer session's model");
+assert.match(indexSource, /id="materialImportHint"[^>]*hidden/);
+assert.doesNotMatch(indexSource, /图片选中后发送至已配置的 DeepSeek/);
+console.log("Configured model attribution, API response update and history isolation: PASS");

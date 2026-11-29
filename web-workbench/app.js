@@ -13,6 +13,7 @@ const state = {
   demoCatalog: null,
   user: null,
   locale: "zh-CN",
+  modelAttribution: null,
   workspaceGovernance: null,
   authConfig: { signup_enabled: false, invite_required: false },
   authMode: "login",
@@ -25,6 +26,9 @@ const state = {
   conversation: [],
   pendingRun: false,
   lastRequest: null,
+  lastRequestPresentation: null,
+  preparingAttachment: null,
+  attachmentDisplayStatus: "",
   documentArtifactKey: "",
   documentPanelClosed: false,
   documentEditor: null,
@@ -233,6 +237,10 @@ const SUPPORTED_LOCALES = ["zh-CN", "en"];
 const MESSAGES = {
   "zh-CN": {
     "common.none": "无",
+    "locale.switch": "切换语言",
+    "intro.label": "产品介绍",
+    "material.formats": "支持 JPG、PNG、WebP、Word、PDF；图片不超过 4 MiB，文档不超过 8 MiB、12 页。",
+    "model.generation": "生成模型",
     "intro.badge": "Counselor Assistant",
     "intro.title": "一次粘贴咨询材料，剩下交给工作台自动分流。",
     "intro.body": "这个产品可以准备首访信息收集提纲、整理已完成的初访记录、组织生物心理社会背景、生成咨询记录、输出理论取向个案概念化，并在可见的隐私与审阅边界下完成 Word 模板填充。",
@@ -250,22 +258,37 @@ const MESSAGES = {
     "intro.open": "进入工作台",
     "intro.skip": "跳过介绍",
     "login.kicker": "中文优先",
-    "login.title": "咨询师工作台登录",
-    "login.body": "先用去标识化材料做验证。默认测试账号可直接进入，后续再替换为正式工作台账户。",
+    "login.title": "欢迎回来",
+    "login.body": "登录以进入 Agent 工作台",
     "login.demo.label": "测试账号",
     "login.demo.value": "demo / demo123",
-    "login.username": "用户名",
-    "login.usernamePlaceholder": "输入用户名",
+    "login.username": "账号",
+    "login.usernamePlaceholder": "请输入账号",
     "login.password": "密码",
-    "login.passwordPlaceholder": "输入密码",
+    "login.passwordPlaceholder": "请输入密码",
     "login.confirmPassword": "确认密码",
     "login.confirmPasswordPlaceholder": "再次输入密码",
     "login.inviteCode": "邀请码",
     "login.inviteCodePlaceholder": "输入邀请码",
     "login.submit": "登录",
     "login.replay": "重新看介绍",
+    "login.remember": "记住我",
+    "login.forgot": "忘记密码",
+    "login.showPassword": "显示密码",
+    "login.hidePassword": "隐藏密码",
+    "login.privacy": "隐私政策",
+    "login.cookies": "Cookie 设置",
+    "login.filing": "ICP 备案信息",
+    "login.info.password.title": "找回密码",
+    "login.info.password.body": "当前工作台暂不支持自助找回密码。请联系工作台管理员处理，请勿向他人发送你的密码。",
+    "login.info.privacy.title": "隐私政策",
+    "login.info.privacy.body": "正式隐私政策尚未发布。请勿在演示环境中上传真实姓名、联系方式或其他可识别个人身份的材料。\n正式上线前，需要公布数据处理、保存期限及用户权利说明。",
+    "login.info.cookies.title": "Cookie 设置",
+    "login.info.cookies.body": "工作台使用必要的会话 Cookie 维持登录状态，并在本机保存语言和界面偏好。\n“记住我”仅记住账号名称，不保存密码，也不会延长服务端登录有效期。此页面没有添加可选的广告或跟踪 Cookie。",
+    "login.info.filing.title": "ICP 备案信息",
+    "login.info.filing.body": "当前尚未配置可展示的备案信息。正式上线后，应在这里显示经核验的真实备案信息，不使用占位备案号。",
     "topbar.brand": "Counselor Assistant",
-    "topbar.caption": "将咨询任务路由成结构化草稿、记录、导出和模板结果。",
+    "topbar.caption": "整理材料 生成可复核的咨询记录",
     "topbar.logout": "退出登录",
     "workflow.AUTO": "自动识别",
     "workflow.W1": "首访准备 / 首访总结",
@@ -293,6 +316,7 @@ const MESSAGES = {
     "demo.loadedScenario": "已加载演示场景：{title}。",
     "demo.sampleLoaded": "{title}\n\n{summary}\n\n示例输入已填入编辑区。检查后点击“运行”即可发起真实模型调用。",
     "demo.templateLoaded": "已选择内置模板：{title}。现在可以扫描槽位或开始起草。",
+    "template.uploaded": "模板已上传，可以扫描字段或开始起草。",
     "demo.loadSample": "加载示例",
     "demo.useTemplate": "使用模板",
     "demo.noneScenario": "当前环境没有可用的演示场景。",
@@ -312,6 +336,16 @@ const MESSAGES = {
     "workspace.prune": "清理过期数据",
     "workspace.clear": "清空工作台",
     "workspace.backupLabel": "工作台备份（.zip）",
+    "workspace.clearConfirm": "清空当前账号的所有个案、上传文件、已保存结果和操作记录？",
+    "workspace.clearPrompt": "请输入“清空工作台”以确认删除。",
+    "workspace.clearPhrase": "清空工作台",
+    "workspace.pruneConfirm": "清理超过 {days} 天的上传文件、已保存结果和操作记录？",
+    "workspace.restoreConfirm": "恢复备份会替换当前账号的个案、上传文件和运行历史。是否继续？",
+    "case.delete": "删除个案",
+    "case.current": "当前个案",
+    "case.deleteConfirm": "删除“{name}”？该个案的笔记、上传文件、已保存结果和相关操作记录将一并删除。",
+    "time.unknown": "时间未记录",
+    "status.loadingSaved": "正在加载已保存的结果",
     "password.loginFirst": "请先登录，再修改工作台密码。",
     "password.fillFields": "请先填写当前密码、新密码和确认密码。",
     "password.updated": "密码已更新。",
@@ -319,6 +353,10 @@ const MESSAGES = {
   },
   en: {
     "common.none": "None",
+    "locale.switch": "Language switch",
+    "intro.label": "Product introduction",
+    "material.formats": "JPG, PNG, WebP, Word and PDF. Images up to 4 MiB; documents up to 8 MiB and 12 pages.",
+    "model.generation": "Generation model",
     "intro.badge": "Counselor Assistant",
     "intro.title": "Paste counselor material once. Let the workspace route the rest.",
     "intro.body": "The product can prepare initial-interview guides, summarize completed intake notes, organize biopsychosocial case backgrounds, draft session records, build framework-based conceptualizations, and fill Word templates while keeping privacy and review boundaries visible.",
@@ -336,8 +374,8 @@ const MESSAGES = {
     "intro.open": "Open workspace",
     "intro.skip": "Skip intro",
     "login.kicker": "Chinese first",
-    "login.title": "Counselor workspace sign-in",
-    "login.body": "Use de-identified materials for validation first. The default demo credentials can enter now, and you can replace them with formal workspace credentials later.",
+    "login.title": "Welcome back",
+    "login.body": "Sign in to your Agent workspace",
     "login.demo.label": "Demo credentials",
     "login.demo.value": "demo / demo123",
     "login.username": "Username",
@@ -350,8 +388,23 @@ const MESSAGES = {
     "login.inviteCodePlaceholder": "Enter invite code",
     "login.submit": "Sign in",
     "login.replay": "Replay intro",
+    "login.remember": "Remember me",
+    "login.forgot": "Forgot password",
+    "login.showPassword": "Show password",
+    "login.hidePassword": "Hide password",
+    "login.privacy": "Privacy policy",
+    "login.cookies": "Cookie settings",
+    "login.filing": "ICP information",
+    "login.info.password.title": "Password help",
+    "login.info.password.body": "Self-service password recovery is not available yet. Contact your workspace administrator. Do not send your password to anyone.",
+    "login.info.privacy.title": "Privacy policy",
+    "login.info.privacy.body": "The formal privacy policy has not been published. Do not upload real names, contact details, or other identifying information into the demo.\nData processing, retention, and user rights must be documented before launch.",
+    "login.info.cookies.title": "Cookie settings",
+    "login.info.cookies.body": "The workspace uses an essential session cookie and stores language and interface preferences locally.\nRemember me stores only your account name, never your password, and does not extend the server session. No optional advertising or tracking cookies have been added to this page.",
+    "login.info.filing.title": "ICP information",
+    "login.info.filing.body": "No verified filing information is configured for display yet. Show verified information here at launch rather than a placeholder registration number.",
     "topbar.brand": "Counselor Assistant",
-    "topbar.caption": "Route counselor tasks into structured drafts, notes, exports, and template outputs.",
+    "topbar.caption": "Organize materials into reviewable counseling records",
     "topbar.logout": "Sign out",
     "workflow.AUTO": "Auto detect",
     "workflow.W1": "Initial interview",
@@ -379,6 +432,7 @@ const MESSAGES = {
     "demo.loadedScenario": "Loaded demo scenario: {title}.",
     "demo.sampleLoaded": "{title}\n\n{summary}\n\nThe sample input has been loaded into the composer. Review it and click Run to start a real model call.",
     "demo.templateLoaded": "Built-in template set to {title}. You can scan slots or start drafting now.",
+    "template.uploaded": "Template uploaded. You can scan slots or start intelligent drafting now.",
     "demo.loadSample": "Load sample",
     "demo.useTemplate": "Use template",
     "demo.noneScenario": "No demo scenarios are available in this environment.",
@@ -398,6 +452,16 @@ const MESSAGES = {
     "workspace.prune": "Prune expired data",
     "workspace.clear": "Clear workspace",
     "workspace.backupLabel": "Workspace backup (.zip)",
+    "workspace.clearConfirm": "Delete all cases, uploads, saved runs, and workspace activity for this account?",
+    "workspace.clearPrompt": "Type \"DELETE WORKSPACE\" to confirm deletion.",
+    "workspace.clearPhrase": "DELETE WORKSPACE",
+    "workspace.pruneConfirm": "Prune uploads, saved runs, and audit activity older than {days} days?",
+    "workspace.restoreConfirm": "Restoring a backup will replace this account's current cases, uploads, and run history. Continue?",
+    "case.delete": "Delete case",
+    "case.current": "this case",
+    "case.deleteConfirm": "Delete {name}? This removes its notes, uploads, saved runs, and case-specific activity from this account.",
+    "time.unknown": "Unknown time",
+    "status.loadingSaved": "Loading saved run",
     "password.loginFirst": "Sign in before changing the workspace password.",
     "password.fillFields": "Enter the current password and confirm the new password first.",
     "password.updated": "Password updated.",
@@ -431,6 +495,12 @@ function applyLocale(locale = DEFAULT_LOCALE) {
   document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
     node.placeholder = t(node.dataset.i18nPlaceholder);
   });
+  document.querySelectorAll("[data-i18n-aria-label]").forEach((node) => {
+    node.setAttribute("aria-label", t(node.dataset.i18nAriaLabel));
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((node) => {
+    node.setAttribute("title", t(node.dataset.i18nTitle));
+  });
   ["localeZhButton", "workspaceLocaleZhButton"].forEach((id) => {
     const button = $(id);
     if (button) button.classList.toggle("active", state.locale === "zh-CN");
@@ -440,8 +510,10 @@ function applyLocale(locale = DEFAULT_LOCALE) {
     if (button) button.classList.toggle("active", state.locale === "en");
   });
   updateAuthModeUi();
+  setLoginPasswordVisibility($("loginPassword").type === "text");
   initializeWorkspaceBackupUi();
   renderAccountSummary(state.user);
+  renderModelAttribution(state.modelAttribution);
   renderWorkspaceGovernance(null);
   renderDeploymentReadiness(state.deploymentReadiness);
   renderWordDownloadAction(state.pendingRun ? null : state.lastRunData);
@@ -465,6 +537,17 @@ function clearNode(node) {
   }
 }
 
+function renderModelAttribution(attribution) {
+  const label = attribution && typeof attribution.display_name === "string"
+    ? attribution.display_name.trim() : "";
+  state.modelAttribution = label ? { ...attribution } : null;
+  const badge = $("modelAttribution");
+  if (!badge) return;
+  badge.textContent = label ? `Powered by ${label}` : "";
+  badge.title = t("model.generation");
+  badge.hidden = !label;
+}
+
 function setElementHidden(id, hidden) {
   const node = $(id);
   if (node) {
@@ -479,16 +562,64 @@ function messageText(data) {
   return String(data);
 }
 
+function renderMessageAttachments(article, attachments = []) {
+  const signature = JSON.stringify(attachments);
+  if (article._attachmentSignature === signature) return;
+  if (article._attachmentContainer) article._messageBody.removeChild(article._attachmentContainer);
+  article._attachmentContainer = null;
+  if (attachments.length) {
+    const container = document.createElement("div");
+    container.className = "message-attachments";
+    attachments.forEach((attachment) => {
+      const card = document.createElement("span");
+      card.className = "message-attachment";
+      card.textContent = `${attachment.filename} · ${attachment.pageCount} 页`;
+      container.appendChild(card);
+    });
+    article._messageBody.appendChild(container);
+    article._attachmentContainer = container;
+  }
+  article._attachmentSignature = signature;
+}
+
+function renderMessageContent(element, message) {
+  const formatted = message.role === "assistant" && !message.pending;
+  element.className = formatted ? "message-content" : message.pending ? "typing-dots" : "";
+  if (formatted && window.WorkbenchMessageFormat) {
+    window.WorkbenchMessageFormat.render(element, messageText(message.text));
+  } else {
+    element.textContent = messageText(message.text);
+  }
+}
+
 function renderConversation() {
   const list = $("messageList");
   if (!list) {
     return;
   }
-  clearNode(list);
+  const previous = Array.from(list.children || []);
+  const retained = new Set();
   const messages = state.conversation.length
     ? state.conversation
     : [{ role: "assistant", text: "你好。把首访材料、会谈笔记或你想完成的咨询任务写在下面，我会先自动识别工作流，再把结果放在这里供你复核。" }];
-  messages.forEach((message) => {
+  messages.forEach((message, index) => {
+    const existing = previous[index];
+    if (existing && existing._messageRole === message.role) {
+      retained.add(existing);
+      existing.className = `message message-${message.role} ui-stable${message.pending ? " message-pending" : ""}`;
+      if (existing._messageText !== messageText(message.text) || existing._messagePending !== Boolean(message.pending)) {
+        const update = () => {
+          renderMessageContent(existing._messageParagraph, message);
+          if (existing.dataset) existing.dataset.message = messageText(message.text);
+        };
+        if (window.WorkbenchMotion) window.WorkbenchMotion.resize(existing._messageBody, update);
+        else update();
+        existing._messageText = messageText(message.text);
+        existing._messagePending = Boolean(message.pending);
+      }
+      renderMessageAttachments(existing, message.attachments);
+      return;
+    }
     const article = document.createElement("article");
     article.className = `message message-${message.role}${message.pending ? " message-pending" : ""}`;
     if (article.dataset) {
@@ -503,15 +634,21 @@ function renderConversation() {
     const role = document.createElement("span");
     role.className = "message-role";
     role.textContent = message.role === "user" ? "你的材料" : "工作台";
-    const paragraph = document.createElement("p");
-    paragraph.textContent = messageText(message.text);
-    if (message.pending) {
-      paragraph.className = "typing-dots";
-    }
+    const paragraph = document.createElement(message.role === "assistant" ? "div" : "p");
+    renderMessageContent(paragraph, message);
     body.append(role, paragraph);
     article.append(avatar, body);
-    list.appendChild(article);
+    article._messageRole = message.role;
+    article._messageText = messageText(message.text);
+    article._messagePending = Boolean(message.pending);
+    article._messageBody = body;
+    article._messageParagraph = paragraph;
+    renderMessageAttachments(article, message.attachments);
+    retained.add(article);
+    if (existing && typeof list.insertBefore === "function") list.insertBefore(article, existing);
+    else list.appendChild(article);
   });
+  previous.forEach(node => { if (!retained.has(node)) list.removeChild(node); });
   list.scrollTop = list.scrollHeight;
 }
 
@@ -521,10 +658,12 @@ function appendConversationMessage(role, text, options = {}) {
     return;
   }
   const last = state.conversation[state.conversation.length - 1];
-  if (!options.pending && last && last.role === role && last.text === normalized) {
+  const attachments = (options.attachments || []).map(({ filename, pageCount, uploadId }) => ({ filename, pageCount, uploadId }));
+  if (!options.pending && last && last.role === role && last.text === normalized
+    && JSON.stringify(last.attachments || []) === JSON.stringify(attachments)) {
     return;
   }
-  state.conversation.push({ role, text: normalized, pending: Boolean(options.pending) });
+  state.conversation.push({ role, text: normalized, pending: Boolean(options.pending), ...(attachments.length ? { attachments } : {}) });
   renderConversation();
 }
 
@@ -542,7 +681,21 @@ function setCaseContext(caseRecord = null) {
     : "未选择个案";
 }
 
+const SAFE_RUN_ERROR_MESSAGES = Object.freeze({
+  output_truncated: "生成内容未完整返回，本次未完成。",
+  completion_marker_missing: "生成结果缺少完整结束信息，本次未完成。",
+  structured_output_invalid: "生成结果的结构不完整，本次未完成。",
+  response_incomplete: "生成内容不完整，本次未完成。",
+  request_timeout: "生成等待超时，本次未完成。",
+  api_error: "生成服务暂时不可用，本次未完成。",
+  output_empty: "模型未返回正文，尚无可用结果。",
+  malformed_response: "生成服务返回了无法读取的结果，本次未完成。",
+  provider_incomplete: "模型服务未完成本次输出，尚无完整记录。",
+  validation_failed: "结果检查未能完成，尚不能作为完整记录使用。",
+});
+
 const SAFE_ERROR_MESSAGES = Object.freeze({
+  ...SAFE_RUN_ERROR_MESSAGES,
   authentication_required: "登录状态已失效，请重新登录。",
   invalid_credentials: "用户名或密码不正确。",
   invite_invalid: "邀请码无效，请检查后重试。",
@@ -769,6 +922,8 @@ function applyAuthConfig(config = {}) {
 
 function updateAuthModeUi() {
   const signupMode = state.authMode === "signup";
+  $("loginOverlay").dataset.authMode = state.authMode;
+  $("authModeSwitch").hidden = !state.authConfig.signup_enabled;
   $("signupConfirmWrap").hidden = !signupMode;
   $("signupInviteWrap").hidden = !signupMode || !state.authConfig.invite_required;
   $("authModeLogin").textContent = t("auth.mode.login");
@@ -792,16 +947,27 @@ function setAuthMode(mode) {
 }
 
 function showLogin(message = "") {
+  if (window.WorkbenchMotion) window.WorkbenchMotion.reset();
+  const shell = document.querySelector(".liquid-shell");
+  if (shell) shell.setAttribute("inert", "");
   $("loginOverlay").classList.remove("hidden");
   setLocaleControlVisibility(false);
   $("loginMessage").textContent = message;
+  setLoginPasswordVisibility(false);
+  if ($("loginRememberAccount").checked) {
+    $("loginUsername").value = localStorage.getItem(LOGIN_USERNAME_KEY) || "";
+  }
   updateAuthModeUi();
 }
 
 function hideLogin() {
+  setLoginPasswordVisibility(false);
+  const shell = document.querySelector(".liquid-shell");
+  if (shell) shell.removeAttribute("inert");
   $("loginOverlay").classList.add("hidden");
   setLocaleControlVisibility(true);
   $("loginMessage").textContent = "";
+  if (window.WorkbenchMotion) window.WorkbenchMotion.revealShell();
 }
 
 function showIntro() {
@@ -825,10 +991,30 @@ function completeIntro() {
 }
 
 function shouldShowIntro() {
-  if (new URLSearchParams(window.location.search).get("intro") === "1") {
-    return true;
-  }
-  return localStorage.getItem(INTRO_KEY) !== "1";
+  // The approved login is the entry screen. The older introduction is opt-in.
+  return new URLSearchParams(window.location.search).get("intro") === "1";
+}
+
+function setLoginPasswordVisibility(visible) {
+  $("loginPassword").type = visible ? "text" : "password";
+  $("loginPasswordToggle").setAttribute("aria-pressed", String(visible));
+  $("loginPasswordToggle").setAttribute("aria-label", t(visible ? "login.hidePassword" : "login.showPassword"));
+}
+
+function toggleLoginPassword() {
+  setLoginPasswordVisibility($("loginPassword").type === "password");
+}
+
+function rememberLoginAccount(username) {
+  if ($("loginRememberAccount").checked) localStorage.setItem(LOGIN_USERNAME_KEY, username);
+  else localStorage.removeItem(LOGIN_USERNAME_KEY);
+}
+
+function openLoginInfo(kind) {
+  if (!["privacy", "cookies", "filing", "password"].includes(kind)) return;
+  $("loginInfoTitle").textContent = t(`login.info.${kind}.title`);
+  $("loginInfoBody").textContent = t(`login.info.${kind}.body`);
+  $("loginInfoDialog").showModal();
 }
 
 function workspace() {
@@ -909,7 +1095,7 @@ function updateTemplateAvailability() {
 
 function formatTimestamp(value) {
   if (!value) {
-    return "Unknown time";
+    return t("time.unknown");
   }
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { hour12: false });
@@ -977,6 +1163,8 @@ function workflowLabel(workflow) {
 function ensureDeleteCaseButton() {
   let button = $("deleteCaseButton");
   if (button) {
+    button.dataset.i18n = "case.delete";
+    button.textContent = t("case.delete");
     return button;
   }
   const exportButton = $("exportCaseButton");
@@ -987,7 +1175,8 @@ function ensureDeleteCaseButton() {
   button.id = "deleteCaseButton";
   button.type = "button";
   button.className = "ghost-button wide danger-button";
-  button.textContent = "Delete case";
+  button.dataset.i18n = "case.delete";
+  button.textContent = t("case.delete");
   exportButton.insertAdjacentElement("afterend", button);
   return button;
 }
@@ -1019,10 +1208,11 @@ function applyDemoTemplate(templateRef, title = "template") {
 }
 
 function applyDemoScenario(scenarioId) {
-  const scenario = (state.demoCatalog && state.demoCatalog.scenarios || []).find((item) => item.id === scenarioId);
-  if (!scenario) {
+  const source = (state.demoCatalog && state.demoCatalog.scenarios || []).find((item) => item.id === scenarioId);
+  if (!source) {
     return;
   }
+  const scenario = window.WorkbenchDemoLocale.localizeScenario(source, state.locale);
   $("inputText").value = scenario.input || "";
   $("outputStyleSelect").value = scenario.output_style || "default";
   $("outputCustomStyle").value = "";
@@ -1032,11 +1222,12 @@ function applyDemoScenario(scenarioId) {
 
 function renderDemoCatalog(payload) {
   state.demoCatalog = payload;
-  $("demoCatalogStatus").innerHTML = `<strong>${t("demo.library")}</strong><span>${payload.privacy_notice || t("demo.privacy")}</span>`;
+  $("demoCatalogStatus").innerHTML = `<strong>${t("demo.library")}</strong><span>${t("demo.privacy")}</span>`;
 
   const starterList = $("demoStarterList");
   clearNode(starterList);
-  (payload.scenarios || []).forEach((scenario) => {
+  (payload.scenarios || []).forEach((source) => {
+    const scenario = window.WorkbenchDemoLocale.localizeScenario(source, state.locale);
     const card = document.createElement("div");
     card.className = "demo-card";
     const title = document.createElement("strong");
@@ -1055,7 +1246,8 @@ function renderDemoCatalog(payload) {
 
   const templateList = $("demoTemplateList");
   clearNode(templateList);
-  (payload.templates || []).forEach((template) => {
+  (payload.templates || []).forEach((source) => {
+    const template = window.WorkbenchDemoLocale.localizeTemplate(source, state.locale);
     const card = document.createElement("div");
     card.className = "demo-card";
     const title = document.createElement("strong");
@@ -1324,6 +1516,11 @@ function invalidateSavedRunLoad() {
 }
 
 function invalidateRunRequest() {
+  if (state.preparingAttachment) {
+    state.preparingAttachment = null;
+    state.pendingRun = false;
+    $("runButton").disabled = false;
+  }
   state.runRequestSequence += 1;
   if (state.runRequestController && typeof state.runRequestController.abort === "function") {
     state.runRequestController.abort();
@@ -1372,7 +1569,7 @@ function clearOcrDraft({ clearStatus = true } = {}) {
   state.ocrDraft = null;
   state.ocrOpenedText = "";
   state.ocrOpenedAppended = false;
-  const file = $("ocrImageInput");
+  const file = $("materialFileInput");
   if (file) file.value = "";
   const stop = $("ocrStopButton");
   if (stop) stop.hidden = true;
@@ -1416,7 +1613,17 @@ function clearOcrComposerDrafts() {
 }
 
 let documentImportController = null;
+function cancelAttachmentPreparation() {
+  if (!state.preparingAttachment) return;
+  state.preparingAttachment = null;
+  invalidateRunRequest();
+  state.pendingRun = false;
+  $("runButton").disabled = false;
+  setStatus(t("status.waiting"), "idle");
+}
+
 function clearDocumentImport() {
+  cancelAttachmentPreparation();
   if (documentImportController) documentImportController.clear();
 }
 
@@ -1438,6 +1645,16 @@ function createDocumentImportController() {
     safeErrorMessage,
     formatBytes,
     clearImageDraft: clearOcrDraft,
+    onAttachmentChange: (attachment) => {
+      const previousStatus = state.attachmentDisplayStatus;
+      state.attachmentDisplayStatus = attachment?.status || "";
+      if (state.preparingAttachment && state.preparingAttachment.epoch !== documentImportController?.getAttachmentEpoch()) {
+        cancelAttachmentPreparation();
+      }
+      if (attachment?.status === "ready" && previousStatus !== "ready" && $("documentReviewPanel").hidden) {
+        $("inputText")?.scrollIntoView?.({ block: "nearest" });
+      }
+    },
   });
 }
 
@@ -1452,6 +1669,7 @@ function switchOcrComposerCase(nextCaseId) {
 }
 
 function beginAccountTransition() {
+  if (window.WorkbenchMotion) window.WorkbenchMotion.reset();
   state.accountGeneration += 1;
   clearOcrDraft();
   clearDocumentImport();
@@ -1531,6 +1749,7 @@ function resetSelectedCaseContext() {
 }
 
 async function changeSelectedCase() {
+  if (window.WorkbenchMotion) window.WorkbenchMotion.reset();
   resetSelectedCaseContext();
   const accountContext = captureAccountContext();
   try {
@@ -1592,6 +1811,7 @@ function clearRunResultState({ clearRequest = false } = {}) {
   state.pendingRun = false;
   if (clearRequest) {
     state.lastRequest = null;
+    state.lastRequestPresentation = null;
   }
   resetDocumentPanel();
   updateTemplateAvailability();
@@ -1845,6 +2065,17 @@ function renderWordDownloadAction(data) {
 }
 
 function updateRunResult(data) {
+  const outcome = runOutcome(data);
+  if (outcome.kind === "error") {
+    clearRunResultState();
+    removePendingConversationMessage();
+    setStatus("生成失败", "error");
+    showRunError({ code: outcome.code, retryable: data?.retryable }, {
+      retry: Boolean(state.lastRequest) && data?.retryable !== false,
+      history: !state.lastRequest,
+    });
+    return outcome;
+  }
   state.lastRunData = data || null;
   state.runId = runReferenceFromData(data) || null;
   state.structuredOutput = data.structured_output || null;
@@ -1857,9 +2088,37 @@ function updateRunResult(data) {
   } else {
     renderConversation();
   }
-  setElementHidden("runErrorNotice", true);
+  setElementHidden("runErrorNotice", outcome.kind !== "review");
+  if (outcome.kind === "review") {
+    $("runErrorNotice").textContent = "结果已返回，但检查提示需要人工复核。请核对记录、风险判断与建议后再使用。";
+  }
+  setStatus(outcome.label, outcome.kind === "review" ? "warning" : "success");
   setRetryVisibility(false);
   updateTemplateAvailability();
+  return outcome;
+}
+
+// Older histories may say success while their stored checks already failed.
+function runOutcome(data) {
+  const value = data || {};
+  const validation = value.validation || {};
+  const failed = (status) => String(status || "").toUpperCase() === "FAIL";
+  const declaredCode = String(value.error_code || value.code || "").trim().toLowerCase();
+  let code = Object.prototype.hasOwnProperty.call(SAFE_RUN_ERROR_MESSAGES, declaredCode) ? declaredCode : "";
+  if (!code) {
+    if (failed(validation.structured_status) || failed(value.structured_check?.status)) code = "structured_output_invalid";
+    else if (validation.output_complete === false) code = "response_incomplete";
+    else if (validation.completion_marker_found === false) code = "completion_marker_missing";
+    else code = "run_failed";
+  }
+  const invalid = failed(validation.structured_status) || failed(value.structured_check?.status)
+    || validation.output_complete === false || validation.completion_marker_found === false;
+  if (value.status === "error" || invalid) return { kind: "error", label: "生成失败", code };
+  if (value.status === "needs_review" || failed(validation.safety_status) || failed(value.safety_check?.status)
+    || failed(validation.rubric_status) || failed(value.safety_check?.rubric_status)) {
+    return { kind: "review", label: "需要复核" };
+  }
+  return { kind: "success", label: "已完成" };
 }
 
 function renderCaseUploads(uploads) {
@@ -1898,7 +2157,7 @@ function renderCaseUploads(uploads) {
       const openButton = createActionButton("查看文档与文字", () => documentImportController?.openMaterial(upload.id));
       openButton.dataset.documentOpenId = String(upload.id);
       item.appendChild(openButton);
-      const appendButton = createActionButton("追加到输入区", () => documentImportController?.appendSavedMaterial(upload.id));
+      const appendButton = createActionButton("用作附件", () => documentImportController?.appendSavedMaterial(upload.id));
       appendButton.dataset.documentAppendId = String(upload.id);
       item.appendChild(appendButton);
     } else if (upload.purpose === "template") {
@@ -1935,7 +2194,7 @@ function renderCaseActivity(entries) {
     const details = entry.details || {};
     detail.textContent =
       details.workflow
-        ? `${workflowLabel(details.workflow)}｜${details.status || "已完成"}`
+        ? `${workflowLabel(details.workflow)}｜${runOutcome(details).label}`
         : details.original_name
           ? `文件：${details.original_name}`
           : details.title || "最近活动";
@@ -1944,12 +2203,12 @@ function renderCaseActivity(entries) {
     if (runReference) {
       item.appendChild(createActionButton("打开结果", () => openSavedRun(runReference)));
     }
-    if (details.download_url) {
+    if (details.download_url && runOutcome(details).kind !== "error") {
       const activityLink = createDownloadLink(details.download_url, "下载");
       if (activityLink) {
         item.appendChild(activityLink);
       }
-    } else if (details.download_files && typeof details.download_files === "object") {
+    } else if (details.download_files && typeof details.download_files === "object" && runOutcome(details).kind !== "error") {
       Object.entries(details.download_files).forEach(([key, url]) => {
         const label = key === "docx" ? "下载 Word" : "下载模板结果";
         const activityLink = createDownloadLink(url, label);
@@ -1998,7 +2257,7 @@ function renderSavedRuns(runs) {
     const item = document.createElement("div");
     item.className = "stack-item";
     const title = document.createElement("strong");
-    title.textContent = `${workflowLabel(run.workflow)}｜已保存结果`;
+    title.textContent = `${workflowLabel(run.workflow)}｜${runOutcome(run).label}`;
     const meta = document.createElement("span");
     const fileCount = Array.isArray(run.available_files) ? run.available_files.length : 0;
     meta.textContent = `${formatTimestamp(run.created_at)}｜${fileCount} 个产物`;
@@ -2007,7 +2266,7 @@ function renderSavedRuns(runs) {
     if (runReference) {
       item.appendChild(createActionButton("打开结果", () => openSavedRun(runReference)));
     }
-    if (run.download_files && run.download_files.docx) {
+    if (run.download_files && run.download_files.docx && runOutcome(run).kind !== "error") {
       item.appendChild(createDownloadLink(run.download_files.docx, "下载 Word"));
     }
     list.appendChild(item);
@@ -2050,15 +2309,25 @@ function clearCaseDetail() {
 
 function showRunError(error, {
   retry = Boolean(state.lastRequest),
+  history = false,
   fallback = "这次生成没有完成。请检查材料后重试，已输入的内容仍保留在输入区。",
 } = {}) {
-  const safeMessage = userFacingError(error, fallback);
+  const retryAllowed = error?.retryable !== false && error?.data?.retryable !== false;
+  const code = String(error?.code || error?.data?.error_code || error?.data?.code || "").trim().toLowerCase();
+  const reason = Object.prototype.hasOwnProperty.call(SAFE_RUN_ERROR_MESSAGES, code) ? SAFE_RUN_ERROR_MESSAGES[code] : "";
+  const safeMessage = history
+    ? `${reason || "这条历史记录的生成未完成，不能作为完整结果使用。"}${retryAllowed ? "请从已保存材料重新加入输入区，再重新生成。" : "请联系维护人员检查。"}`
+    : reason
+      ? `${reason}输入材料已保留。${retryAllowed ? "可点击重试重新生成。" : "请联系维护人员检查。"}`
+      : retryAllowed
+        ? userFacingError(error, fallback)
+        : "这次生成没有完成。输入材料已保留，请联系维护人员检查。";
   const errorNotice = $("runErrorNotice");
   if (errorNotice) {
     errorNotice.textContent = safeMessage;
     errorNotice.hidden = false;
   }
-  setRetryVisibility(retry);
+  setRetryVisibility(retry && retryAllowed);
   renderConversation();
 }
 
@@ -2108,48 +2377,81 @@ function currentRunRequest(input) {
   };
 }
 
-async function runAgent(requestOverride = null) {
-  const input = requestOverride ? String(requestOverride.input || "").trim() : $("inputText").value.trim();
+async function runAgent(requestOverride = null, presentationOverride = null) {
+  if (state.preparingAttachment) return;
+  const attachment = requestOverride ? null : documentImportController?.getAttachmentState?.();
+  if (attachment && attachment.status !== "ready") {
+    const message = attachment.status === "needs_ocr"
+      ? `附件第 ${attachment.pendingPages.join("、")} 页待识别，请先点击“识别扫描页”。`
+      : attachment.status === "processing" ? "附件正在处理，完成后即可生成。"
+        : "附件尚未准备好，请查看附件提示并重新导入。";
+    setStatus("附件待处理", "error");
+    showRunError(null, { retry: false, fallback: message });
+    return;
+  }
+  const input = requestOverride ? String(requestOverride.input || "").trim()
+    : $("inputText").value.trim() || (attachment ? "请分析附件内容。" : "");
   if (!input) {
     setStatus("需要输入", "error");
     showRunError("Input is required.", { retry: false });
     return;
   }
 
-  const request = requestOverride || currentRunRequest(input);
+  const request = requestOverride ? { ...requestOverride } : currentRunRequest(input);
+  let presentation = presentationOverride || { text: input, attachments: [] };
+  const accountContext = captureAccountContext();
+  const caseId = selectedCaseId();
+  const attachmentEpoch = documentImportController?.getAttachmentEpoch?.();
   invalidateRunRequest();
   const requestSequence = state.runRequestSequence;
   invalidateSavedRunLoad();
   clearRunResultState();
-  state.lastRequest = request;
+  state.lastRequest = null;
+  state.lastRequestPresentation = null;
   state.pendingRun = true;
   setElementHidden("runErrorNotice", true);
   setRetryVisibility(false);
-  appendConversationMessage("user", input);
-  appendConversationMessage("assistant", "正在整理你的材料", { pending: true });
-  setStatus("正在生成", "running");
+  setStatus(attachment ? "正在准备附件" : "正在生成", "running");
   $("runButton").disabled = true;
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   state.runRequestController = controller;
 
   try {
+    if (attachment) {
+      state.preparingAttachment = { epoch: attachmentEpoch, sequence: requestSequence };
+      const prepared = await documentImportController.prepareForRun();
+      if (requestSequence !== state.runRequestSequence || !isAccountContextCurrent(accountContext)
+        || accountContext.caseGeneration !== state.caseGeneration || selectedCaseId() !== caseId
+        || attachmentEpoch !== documentImportController?.getAttachmentEpoch?.()) return;
+      state.preparingAttachment = null;
+      request.input = `${input}\n\n【附件：${prepared.filename}】\n${prepared.text}\n【附件结束】`;
+      presentation = { text: input, attachments: [{ filename: prepared.filename, pageCount: prepared.pageCount, uploadId: prepared.uploadId }] };
+    }
+    state.lastRequest = { ...request };
+    state.lastRequestPresentation = { text: presentation.text, attachments: presentation.attachments.map(item => ({ ...item })) };
+    appendConversationMessage("user", presentation.text, { attachments: presentation.attachments });
+    appendConversationMessage("assistant", "正在整理你的材料", { pending: true });
+    setStatus("正在生成", "running");
     const data = await postJson("/api/run", request, { signal: controller && controller.signal });
     if (requestSequence !== state.runRequestSequence) {
       return;
     }
-    if (data && data.status === "error") {
-      const responseError = new Error("The run returned an error response.");
-      responseError.code = data.code || "run_failed";
-      responseError.status = Number(data.status_code || data.http_status || 400);
-      responseError.data = data;
-      throw responseError;
-    }
-    updateRunResult(data);
+    if (data.model_attribution) renderModelAttribution(data.model_attribution);
+    const outcome = updateRunResult(data);
     if (selectedCaseId()) {
-      await loadCaseDetail(selectedCaseId());
+      try {
+        await loadCaseDetail(selectedCaseId());
+      } catch (_refreshError) {
+        if (requestSequence !== state.runRequestSequence) return;
+        setWorkspaceNotice(
+          outcome.kind === "error"
+            ? "个案历史刷新失败。请稍后重新选择该个案刷新历史。"
+            : "结果已保留，但个案历史刷新失败。请稍后重新选择该个案刷新历史，无需重新生成。",
+          "warning",
+        );
+      }
     }
     if (requestSequence !== state.runRequestSequence) return;
-    setStatus(data.status === "success" ? "已完成" : data.status || "已处理", data.status === "error" ? "error" : "success");
   } catch (error) {
     if (requestSequence !== state.runRequestSequence) {
       return;
@@ -2157,9 +2459,15 @@ async function runAgent(requestOverride = null) {
     clearRunResultState();
     removePendingConversationMessage();
     setStatus("生成失败", "error");
-    showRunError(error);
+    showRunError(error, { fallback: state.preparingAttachment
+      ? "附件保存未完成，文字和修订已保留。请再次点击“生成结果”。"
+      : "这次生成没有完成。请检查材料后重试，已输入的内容仍保留在输入区。" });
   } finally {
     if (requestSequence === state.runRequestSequence) {
+      if (state.preparingAttachment) {
+        state.preparingAttachment = null;
+        state.pendingRun = false;
+      }
       state.runRequestController = null;
       $("runButton").disabled = false;
     }
@@ -2170,8 +2478,7 @@ async function retryRun() {
   if (!state.lastRequest) {
     return;
   }
-  $("inputText").value = state.lastRequest.input || $("inputText").value;
-  await runAgent({ ...state.lastRequest });
+  await runAgent({ ...state.lastRequest }, state.lastRequestPresentation);
 }
 
 async function draftTemplate() {
@@ -2297,7 +2604,7 @@ async function openSavedRun(runReference) {
   const controller = typeof AbortController === "function" ? new AbortController() : null;
   state.savedRunLoadController = controller;
   clearRunResultState({ clearRequest: true });
-  setStatus("Loading saved run", "running");
+  setStatus(t("status.loadingSaved"), "running");
   try {
     const data = await postJson("/api/runs", {
       action: "detail",
@@ -2308,10 +2615,14 @@ async function openSavedRun(runReference) {
     }
     state.conversation = [];
     state.lastRequest = null;
-    updateRunResult(data);
+    const outcome = updateRunResult(data);
+    if (outcome.kind === "error") {
+      setWorkspaceNotice($("runErrorNotice").textContent, "error");
+      return;
+    }
     appendConversationMessage("assistant", "这是从个案历史重新打开的结果。请继续复核下方内容。", { pending: false });
     setWorkspaceNotice(`已重新打开${data.run_name ? `：${data.run_name}` : "保存的结果"}。`, "success");
-    setStatus("已重新打开", "success");
+    setStatus(outcome.kind === "review" ? "需要复核" : "已重新打开", outcome.kind === "review" ? "warning" : "success");
   } catch (error) {
     if (sequence !== state.savedRunLoadSequence || error && error.name === "AbortError") {
       return;
@@ -2343,12 +2654,13 @@ async function submitAuthForm(event) {
     clearLogoutLocalState();
     authGeneration = state.accountGeneration;
     state.user = data.user;
+    renderModelAttribution(data.model_attribution);
     applyAuthConfig(data.auth_config || state.authConfig);
     state.workspacePolicy = data.workspace_policy || state.workspacePolicy;
     state.deploymentReadiness = data.deployment_readiness || state.deploymentReadiness;
     renderDeploymentReadiness(state.deploymentReadiness);
     renderAccountSummary(state.user);
-    localStorage.setItem(LOGIN_USERNAME_KEY, data.user.username);
+    rememberLoginAccount(data.user.username);
     hideLogin();
     await Promise.all([loadCases(), loadDemoCatalog(), refreshWorkspaceGovernance()]);
     if (authGeneration !== state.accountGeneration) {
@@ -2365,7 +2677,9 @@ async function submitAuthForm(event) {
 
 function primeLoginForm() {
   $("loginUsername").value = localStorage.getItem(LOGIN_USERNAME_KEY) || "";
+  $("loginRememberAccount").checked = Boolean($("loginUsername").value);
   $("loginPassword").value = "";
+  setLoginPasswordVisibility(false);
   $("signupPasswordConfirm").value = "";
   $("signupInviteCode").value = "";
   setAuthMode("login");
@@ -2385,6 +2699,8 @@ function clearLogoutLocalState() {
 
   // Keep the state reset independent from DOM rendering or editor teardown.
   state.user = null;
+  state.modelAttribution = null;
+  safeLogoutCleanup(() => renderModelAttribution(null));
   state.workflow = "AUTO";
   state.caseId = "";
   state.conversation = [];
@@ -2460,6 +2776,7 @@ function clearLogoutLocalState() {
   });
   safeLogoutCleanup(() => {
     if ($("completionStatus")) $("completionStatus").textContent = "";
+    updateContinuationDetails({ reason: "" });
     if ($("completionGhost")) {
       $("completionGhost").textContent = "";
       $("completionGhost").hidden = true;
@@ -2474,7 +2791,9 @@ function clearLogoutLocalState() {
   safeLogoutCleanup(() => {
     if ($("loginCredentialHint")) $("loginCredentialHint").hidden = false;
   });
-  safeLogoutCleanup(() => localStorage.removeItem(LOGIN_USERNAME_KEY));
+  safeLogoutCleanup(() => {
+    if (!$("loginRememberAccount").checked) localStorage.removeItem(LOGIN_USERNAME_KEY);
+  });
   safeLogoutCleanup(() => clearCaseDetail());
   safeLogoutCleanup(() => clearDemoCatalog());
   safeLogoutCleanup(() => renderAccountSummary(null));
@@ -2546,9 +2865,10 @@ async function checkSession() {
     renderDeploymentReadiness(state.deploymentReadiness);
     if (data.authenticated) {
       state.user = data.user;
+      renderModelAttribution(data.model_attribution);
       hideIntro();
       renderAccountSummary(state.user);
-      localStorage.setItem(LOGIN_USERNAME_KEY, data.user.username);
+      rememberLoginAccount(data.user.username);
       hideLogin();
       await Promise.all([loadCases(), loadDemoCatalog(), refreshWorkspaceGovernance()]);
       if (authGeneration !== state.accountGeneration) {
@@ -2768,10 +3088,10 @@ async function deleteCase() {
     setWorkspaceNotice("请先选择要删除的个案。", "error");
     return;
   }
-  const caseName = selectedCaseTitle() || "this case";
+  const caseName = selectedCaseTitle() || t("case.current");
   if (
     !window.confirm(
-      `Delete ${caseName}? This removes its notes, uploads, saved runs, and case-specific activity from this account.`,
+      t("case.deleteConfirm", { name: caseName }),
     )
   ) {
     return;
@@ -2875,7 +3195,7 @@ async function pruneWorkspaceRetention() {
     setWorkspaceNotice("当前部署没有配置数据保留期限。", "error");
     return;
   }
-  if (!window.confirm(`Prune uploads, saved runs, and audit activity older than ${retentionDays} days?`)) {
+  if (!window.confirm(t("workspace.pruneConfirm", { days: retentionDays }))) {
     return;
   }
   $("pruneWorkspaceButton").disabled = true;
@@ -2900,11 +3220,11 @@ async function pruneWorkspaceRetention() {
 async function resetWorkspace() {
   const accountContext = captureAccountContext();
   const isCurrent = () => isAccountContextCurrent(accountContext);
-  if (!window.confirm("Delete all cases, uploads, saved runs, and workspace activity for this account?")) {
+  if (!window.confirm(t("workspace.clearConfirm"))) {
     return;
   }
-  const confirmText = window.prompt('Type "DELETE WORKSPACE" to continue.');
-  if (confirmText !== "DELETE WORKSPACE") {
+  const confirmText = window.prompt(t("workspace.clearPrompt"));
+  if (confirmText !== t("workspace.clearPhrase")) {
     setWorkspaceNotice("已取消清空工作台。", "idle");
     return;
   }
@@ -2913,7 +3233,7 @@ async function resetWorkspace() {
   try {
     const payload = await postJson("/api/workspace", {
       action: "reset",
-      confirm_text: confirmText,
+      confirm_text: "DELETE WORKSPACE",
     });
     if (!isCurrent()) return;
     clearOcrDraft();
@@ -2944,7 +3264,7 @@ async function restoreWorkspaceBackup() {
     setWorkspaceNotice("请先选择工作台备份 .zip 文件。", "error");
     return;
   }
-  if (!window.confirm("Restoring a backup will replace this account's current cases, uploads, and run history. Continue?")) {
+  if (!window.confirm(t("workspace.restoreConfirm"))) {
     return;
   }
   $("restoreWorkspaceButton").disabled = true;
@@ -3051,9 +3371,24 @@ function appendOcrText(text) {
   return true;
 }
 
-async function previewOcrImage() {
+async function previewImportedMaterial() {
+  const input = $("materialFileInput");
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file) return;
   if (documentImportController && !documentImportController.canReplace()) return;
-  const file = $("ocrImageInput").files && $("ocrImageInput").files[0];
+  const extension = String(file.name || "").split(".").pop().toLowerCase();
+  if (["doc", "docx", "pdf"].includes(extension)) {
+    if (documentImportController) return documentImportController.preview(file);
+    setOcrStatus("文档导入暂时不可用，请刷新页面后重试。", "error");
+    return;
+  }
+  if (["jpg", "jpeg", "png", "webp"].includes(extension)) return previewOcrImage(file);
+  setOcrStatus("请选择 JPG、PNG、WebP 图片或 Word、PDF 文档。", "error");
+}
+
+async function previewOcrImage(file = $("materialFileInput").files?.[0]) {
+  if (documentImportController && !documentImportController.canReplace()) return;
   clearDocumentImport();
   clearOcrDraft();
   if (!file) return;
@@ -3229,7 +3564,7 @@ async function uploadTemplate() {
     setSelectedTemplate(
       data.upload.template_ref || "",
       data.upload.original_name || file.name,
-      "Template uploaded. You can scan slots or start intelligent drafting now.",
+      t("template.uploaded"),
     );
     state.workspacePolicy = data.policy || state.workspacePolicy;
     if (selectedCaseId()) {
@@ -3317,6 +3652,51 @@ function initializeWorkspaceBackupUi() {
   }
 }
 
+function hideContinuationTooltip() {
+  const tooltip = $("completionErrorTooltip");
+  if (tooltip) tooltip.hidden = true;
+}
+
+function updateContinuationDetails({ reason = "" } = {}) {
+  const button = $("completionErrorButton");
+  const tooltip = $("completionErrorTooltip");
+  hideContinuationTooltip();
+  if (button) button.hidden = !reason;
+  if (tooltip) tooltip.textContent = reason;
+}
+
+function initializeContinuationDetails() {
+  const button = $("completionErrorButton");
+  const tooltip = $("completionErrorTooltip");
+  if (!button || !tooltip) return;
+  const show = () => {
+    if (button.hidden || !tooltip.textContent) return;
+    const anchor = button.getBoundingClientRect();
+    if (anchor.bottom < 0 || anchor.top > window.innerHeight || anchor.right < 0 || anchor.left > window.innerWidth) {
+      hideContinuationTooltip();
+      return;
+    }
+    tooltip.hidden = false;
+    const box = tooltip.getBoundingClientRect();
+    const margin = 12;
+    tooltip.style.left = `${Math.max(margin, Math.min(anchor.left, window.innerWidth - box.width - margin))}px`;
+    const top = anchor.top - box.height - 8;
+    tooltip.style.top = `${Math.max(margin, top >= margin ? top : Math.min(anchor.bottom + 8, window.innerHeight - box.height - margin))}px`;
+  };
+  button.addEventListener("mouseenter", show);
+  button.addEventListener("focus", show);
+  button.addEventListener("mouseleave", () => {
+    if (document.activeElement !== button) hideContinuationTooltip();
+  });
+  button.addEventListener("blur", hideContinuationTooltip);
+  button.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") hideContinuationTooltip();
+  });
+  const reposition = () => { if (!tooltip.hidden) show(); };
+  window.addEventListener("resize", reposition);
+  document.addEventListener("scroll", reposition, true);
+}
+
 function initializeContinuationUi() {
   const input = $("inputText");
   const ghost = $("completionGhost");
@@ -3329,8 +3709,10 @@ function initializeContinuationUi() {
   const request = typeof window !== "undefined" && typeof window.WorkbenchContinuationRequest === "function"
     ? window.WorkbenchContinuationRequest
     : requestContinuation;
+  initializeContinuationDetails();
   if (!input || !factory) {
     if (status) status.textContent = "续写服务尚未接通";
+    updateContinuationDetails({ reason: "续写组件尚未加载，请刷新页面。" });
     return;
   }
   state.continuationController = factory({
@@ -3340,6 +3722,7 @@ function initializeContinuationUi() {
     enabled,
     request,
     delay: 650,
+    onStatus: updateContinuationDetails,
     onChange: (event) => {
       if (!undoButton) {
         return;
@@ -3351,6 +3734,7 @@ function initializeContinuationUi() {
       }
     },
   });
+  if (window.WorkbenchMotion) window.WorkbenchMotion.bindContinuation(state.continuationController);
   if (undoButton) {
     undoButton.addEventListener("click", () => {
       if (state.continuationController && state.continuationController.undo()) {
@@ -3364,6 +3748,16 @@ function initializeContinuationUi() {
 const imageImportArea = document.querySelector(".ocr-import");
 const documentImportArea = document.querySelector(".document-import");
 if (imageImportArea && documentImportArea) imageImportArea.insertAdjacentElement("afterend", documentImportArea);
+// Keep send/retry visible while materials, review panels and input scroll together.
+const composer = document.querySelector(".composer");
+if (composer) {
+  const scrollArea = document.createElement("div");
+  scrollArea.className = "composer-scroll";
+  Array.from(composer.children).forEach((child) => {
+    if (!child.classList.contains("composer-footer") && !child.classList.contains("composer-hint")) scrollArea.appendChild(child);
+  });
+  composer.insertBefore(scrollArea, composer.firstChild);
+}
 document.querySelectorAll(".accordion-trigger").forEach((button) => {
   button.addEventListener("click", () => {
     const section = button.closest(".accordion-section");
@@ -3421,6 +3815,14 @@ $("workspaceLocaleEnButton").addEventListener("click", () => applyLocale("en"));
 $("authModeLogin").addEventListener("click", () => setAuthMode("login"));
 $("authModeSignup").addEventListener("click", () => setAuthMode("signup"));
 $("loginForm").addEventListener("submit", submitAuthForm);
+$("loginPasswordToggle").addEventListener("click", toggleLoginPassword);
+$("loginRememberAccount").addEventListener("change", () => {
+  if (!$("loginRememberAccount").checked) localStorage.removeItem(LOGIN_USERNAME_KEY);
+});
+document.querySelectorAll("[data-login-info]").forEach((button) => {
+  button.addEventListener("click", () => openLoginInfo(button.dataset.loginInfo));
+});
+$("loginInfoClose").addEventListener("click", () => $("loginInfoDialog").close());
 $("logoutButton").addEventListener("click", logout);
 $("createCaseButton").addEventListener("click", createCase);
 $("saveCaseButton").addEventListener("click", saveCaseNotes);
@@ -3433,7 +3835,11 @@ $("pruneWorkspaceButton").addEventListener("click", pruneWorkspaceRetention);
 $("resetWorkspaceButton").addEventListener("click", resetWorkspace);
 $("changePasswordButton").addEventListener("click", changeWorkspacePassword);
 $("caseSelect").addEventListener("change", changeSelectedCase);
-$("ocrImageInput").addEventListener("change", previewOcrImage);
+$("materialImportButton").addEventListener("click", () => {
+  if (documentImportController && !documentImportController.canReplace()) return;
+  $("materialFileInput").click();
+});
+$("materialFileInput").addEventListener("change", previewImportedMaterial);
 documentImportController = createDocumentImportController();
 if (documentImportController) documentImportController.bind();
 $("ocrStopButton").addEventListener("click", () => {

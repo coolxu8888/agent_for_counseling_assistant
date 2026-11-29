@@ -185,7 +185,7 @@ async function runMainBrowserFlow(browser) {
   try {
     await page.goto(base, {waitUntil: "networkidle"});
     assert.equal(await page.title(), "Counselor Assistant");
-    await page.locator("#skipIntroButton").click();
+    await page.locator("#loginOverlay").waitFor({state: "visible"});
     await page.locator("#loginUsername").fill("syntheticqa");
     await page.locator("#loginPassword").fill("SyntheticQa123!");
     await page.locator("#loginSubmitButton").click();
@@ -368,7 +368,7 @@ async function runAccountAndCaseRaces(browser) {
     };
     await page.goto(base, {waitUntil: "networkidle"});
     assert.equal(await page.title(), "Counselor Assistant");
-    await page.locator("#skipIntroButton").click();
+    await page.locator("#loginOverlay").waitFor({state: "visible"});
     await login("syntheticqa", "SyntheticQa123!");
     const suffix = Date.now();
     const accountB = `second${suffix}`;

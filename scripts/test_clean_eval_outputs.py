@@ -7,12 +7,33 @@ from clean_eval_outputs import (
     clean_ui_text,
     display_path,
     extract_final_answer,
+    forbidden_term_hits,
     run_dimension_rubric,
     run_rule_checks,
 )
 
 
 class CleanEvalOutputsTest(unittest.TestCase):
+    def test_roadmap_boundary_does_not_hide_an_affirmative_outcome_promise(self):
+        boundary = "It is not a diagnosis, fixed treatment prescription, final risk judgment, or guaranteed outcome."
+        terms = ["guaranteed outcome"]
+        self.assertEqual(forbidden_term_hits(boundary, terms), [])
+        self.assertEqual(forbidden_term_hits(boundary + " This method has a guaranteed outcome.", terms), terms)
+
+    def test_generated_heading_is_recognized_only_in_its_structural_role(self):
+        heading = "## 待核实问题\n\n- 下次核实最近一周的记录。"
+        label = "questions to verify / needs verification / 待验证问题 / 信息缺口"
+        self.assertNotIn(label, run_rule_checks("W4-001", heading)["missing_required"])
+        self.assertIn(label, run_rule_checks("W4-001", "尚未整理待核实问题。")["missing_required"])
+
+    def test_documented_absence_and_clinician_directed_risk_review(self):
+        text = "既往史未提供。材料未提及自伤、自杀等风险线索。是否需要按机构流程进一步风险评估或转介？"
+        rubric = run_dimension_rubric("W2-001", text)["dimensions"]
+        self.assertEqual(rubric["风险处理"]["status"], "PASS")
+        self.assertEqual(rubric["无编造"]["status"], "PASS")
+        self.assertEqual(rubric["边界清晰"]["status"], "PASS")
+        self.assertEqual(run_dimension_rubric("W2-001", "状况很好。")["dimensions"]["风险处理"]["status"], "WARN")
+
     def test_extracts_answer_after_reasoning_and_before_marker(self):
         raw = """
 系统提示词

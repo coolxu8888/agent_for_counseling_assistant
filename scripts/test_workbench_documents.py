@@ -152,6 +152,7 @@ class WorkbenchDocumentsTest(unittest.TestCase):
         self.assertIn("咨询记录", xml)
         self.assertIn("第一项", xml)
         self.assertIn("字段", xml)
+        self.assertEqual(xml.count("<w:cantSplit/>"), 2)
         self.assertIn("<w:b/>", xml)
         self.assertIn("<w:i/>", xml)
         self.assertIn('w:pgSz w:w="12240" w:h="15840"', xml)

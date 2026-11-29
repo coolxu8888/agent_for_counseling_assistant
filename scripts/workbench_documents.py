@@ -215,6 +215,48 @@ def _failure(revision, message):
     }
 
 
+def _intake_export_document(run_dir, document):
+    """Hide exact legacy W1 metadata groups in a rendering copy only."""
+    try:
+        source = json.loads((Path(run_dir) / "structured_output.json").read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        return document
+    if (not isinstance(source, dict) or source.get("workflow") != "W1"
+            or source.get("document_type") != "intake_form"):
+        return document
+
+    def plain_text(block):
+        runs = block.get("runs", [])
+        if len(runs) == 1 and not runs[0].get("marks"):
+            return runs[0].get("text")
+        return None
+
+    def metadata_group(blocks):
+        if len(blocks) != 6:
+            return False
+        level = blocks[0].get("level")
+        for index, label in enumerate(("必填", "敏感信息", "风险相关")):
+            heading, value = blocks[index * 2:index * 2 + 2]
+            if (heading.get("type") != "heading" or heading.get("level") != level
+                    or plain_text(heading) != label or value.get("type") != "paragraph"
+                    or plain_text(value) not in {"是", "否"}):
+                return False
+        return True
+
+    exported = deepcopy(document)
+    blocks = exported["blocks"]
+    filtered = []
+    index = 0
+    while index < len(blocks):
+        if metadata_group(blocks[index:index + 6]):
+            index += 6
+        else:
+            filtered.append(blocks[index])
+            index += 1
+    exported["blocks"] = filtered
+    return exported
+
+
 def render_current_document(run_dir, *, output_path=None, template_path=None):
     run_dir = Path(run_dir)
     document = load_current_document(run_dir)
@@ -226,7 +268,9 @@ def render_current_document(run_dir, *, output_path=None, template_path=None):
     fd, temporary = tempfile.mkstemp(prefix=f".{destination.name}.", suffix=".tmp.docx", dir=destination.parent)
     os.close(fd)
     try:
-        result = render_document_model(document, temporary, template_path=template_path)
+        result = render_document_model(
+            _intake_export_document(run_dir, document), temporary, template_path=template_path
+        )
         if result.get("status") != "PASS":
             return _failure(revision, result.get("issues") or "DOCX rendering failed.")
         os.replace(temporary, destination)

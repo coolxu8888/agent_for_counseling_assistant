@@ -94,6 +94,51 @@ class RunModelEvalTest(unittest.TestCase):
         self.assertEqual(config.model, "deepseek-v4-flash")
         self.assertEqual(config.base_url, "https://api.deepseek.com")
         self.assertEqual(config.timeout_seconds, 120)
+        self.assertEqual(config.max_output_tokens, 32768)
+
+    def test_direct_deepseek_config_keeps_existing_constructor_compatible(self):
+        config = DeepSeekConfig("synthetic-key", "synthetic-model", "https://api.test", 7)
+
+        self.assertEqual(config.max_output_tokens, 32768)
+        self.assertEqual(config.timeout_seconds, 7)
+
+    def test_load_deepseek_config_reads_output_budget_from_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            env_path.write_text(
+                "DEEPSEEK_API_KEY=synthetic-key\nDEEPSEEK_MAX_OUTPUT_TOKENS=65536\n",
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {}, clear=True), patch.object(
+                run_model_eval, "DEFAULT_ENV_PATH", env_path
+            ):
+                config = load_deepseek_config()
+
+        self.assertEqual(config.max_output_tokens, 65536)
+
+    def test_process_env_overrides_file_output_budget(self):
+        with patch.dict(
+            os.environ,
+            {"DEEPSEEK_API_KEY": "synthetic-key", "DEEPSEEK_MAX_OUTPUT_TOKENS": "49152"},
+            clear=True,
+        ):
+            config = load_deepseek_config({"DEEPSEEK_MAX_OUTPUT_TOKENS": "65536"})
+
+        self.assertEqual(config.max_output_tokens, 49152)
+
+    def test_invalid_output_budgets_report_setting_and_allowed_range(self):
+        for value in ("not-an-integer", "3.5", "0", "-1", "131073", " "):
+            with self.subTest(value=value), patch.dict(os.environ, {}, clear=True):
+                with self.assertRaisesRegex(ValueError, "DEEPSEEK_MAX_OUTPUT_TOKENS.*1.*131072"):
+                    load_deepseek_config(
+                        {"DEEPSEEK_API_KEY": "synthetic-key", "DEEPSEEK_MAX_OUTPUT_TOKENS": value}
+                    )
+
+    def test_direct_config_rejects_invalid_output_budgets(self):
+        for value in (0, -1, 131073, 1.5, True, "32768"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "DEEPSEEK_MAX_OUTPUT_TOKENS.*1.*131072"):
+                    DeepSeekConfig(api_key="synthetic-key", max_output_tokens=value)
 
     def test_load_deepseek_config_reads_default_env_file_when_no_values_passed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -389,6 +434,7 @@ class RunModelEvalTest(unittest.TestCase):
                 model="deepseek-test",
                 base_url="https://api.test/",
                 timeout_seconds=7,
+                max_output_tokens=65536,
             )
 
             result = run_single_eval(
@@ -413,6 +459,8 @@ class RunModelEvalTest(unittest.TestCase):
             calls[0]["payload"]["messages"][0]["content"], "完整提示\n包含换行"
         )
         self.assertEqual(calls[0]["timeout"], 7)
+        self.assertEqual(calls[0]["payload"]["max_tokens"], 4096)
+        self.assertEqual(meta["max_tokens"], 4096)
         self.assertEqual(meta["status"], "success")
         self.assertEqual(meta["raw_file"], str(raw_path))
         self.assertEqual(meta["model"], "deepseek-test")

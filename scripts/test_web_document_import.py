@@ -54,6 +54,130 @@ class DocumentImportWebTests(unittest.TestCase):
         self.assertEqual(body["code"], "text_invalid")
         self.assertEqual(self.web.STORE.list_uploads(self.user["id"]), [])
 
+    def test_attachment_replay_revisions_and_manual_review_are_distinct(self):
+        confirmation = self.confirmation()
+        attachment = {key: value for key, value in confirmation.items() if key != "confirm"}
+        attachment["use_for_analysis"] = True
+        def forbidden(*args):
+            raise AssertionError("Saving an attachment cannot parse or call OCR")
+        with patch.object(self.web.DOCUMENT_IMPORT_SERVICE, "preparer", forbidden), patch.object(self.web.OCR_SERVICE, "provider", forbidden):
+            status, body = unpack(self.web.handle_document_import_attach(self.user, attachment))
+            self.assertEqual(status, 200, body)
+            first = body["upload"]
+            self.assertEqual(first["purpose"], "document_source")
+            self.assertEqual(first["confirmed_text"], "【第 1 页】\nReviewed")
+            self.assertEqual(first["source_manifest"]["review_status"], "unreviewed")
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                replays = list(pool.map(lambda _: unpack(self.web.handle_document_import_attach(self.user, attachment)), range(3)))
+            self.assertEqual([status for status, _ in replays], [200] * 3)
+            self.assertEqual([body["upload"] for _, body in replays], [first] * 3)
+            revised = {**attachment, "pages": [{"page_number": 1, "text": "Revised draft"}]}
+            status, body = unpack(self.web.handle_document_import_attach(self.user, revised))
+            self.assertEqual(status, 200, body)
+            self.assertNotEqual(body["upload"]["id"], first["id"])
+            self.assertEqual(body["upload"]["source_manifest"]["review_status"], "unreviewed")
+            reviewed = unpack(self.web.handle_document_import_confirm(self.user, confirmation))[1]["upload"]
+            self.assertNotEqual(reviewed["id"], first["id"])
+            self.assertEqual(reviewed["source_manifest"]["review_status"], "reviewed")
+            self.assertEqual(unpack(self.web.handle_document_import_confirm(self.user, confirmation))[1]["upload"], reviewed)
+        saved = self.web.STORE.get_upload(self.user["id"], first["id"])
+        self.assertEqual(saved["confirmed_text"], first["confirmed_text"])
+        self.assertEqual(Path(saved["stored_path"]).read_bytes(), self.raw)
+        self.assertEqual(len(self.web.STORE.list_uploads(self.user["id"])), 3)
+
+    def test_attachment_requires_intent_and_preserves_receipt_and_scan_guards(self):
+        confirmation = self.confirmation()
+        attachment = {key: value for key, value in confirmation.items() if key != "confirm"}
+        attachment["use_for_analysis"] = True
+        for delta, expected in [({"use_for_analysis": False, "confirm": True}, "analysis_attachment_required"),
+                                ({"receipt": attachment["receipt"] + "x"}, "receipt_invalid"),
+                                ({"content_base64": encoded(b"%PDF-other")}, "document_conflict"),
+                                ({"pages": [{"page_number": 2, "text": "Draft"}]}, "pages_invalid"),
+                                ({"pages": [{"page_number": 1, "text": " " * 50001}]}, "text_invalid")]:
+            with self.subTest(expected=expected):
+                status, body = unpack(self.web.handle_document_import_attach(self.user, {**attachment, **delta}))
+                self.assertGreaterEqual(status, 400)
+                self.assertEqual(body["code"], expected)
+        self.assertEqual(unpack(self.web.handle_document_import_attach(self.other, attachment))[0], 404)
+        other_case = self.web.STORE.create_case(self.other["id"], "Other document")
+        self.assertEqual(unpack(self.web.handle_document_import_attach(self.other, {**attachment, "case_id": other_case["id"]}))[1]["code"], "receipt_invalid")
+        with patch.object(self.web.DOCUMENT_IMPORT_SERVICE, "clock", return_value=99999999999):
+            self.assertEqual(unpack(self.web.handle_document_import_attach(self.user, attachment))[1]["code"], "receipt_invalid")
+        with patch("workbench_store.os.fsync", side_effect=OSError("synthetic fsync failure")):
+            status, body = unpack(self.web.handle_document_import_attach(self.user, attachment))
+        self.assertEqual((status, body["code"]), (502, "save_failed"))
+        self.assertEqual(self.web.STORE.list_uploads(self.user["id"]), [])
+        self.assertEqual(list(self.web.STORE.upload_root.rglob("*.pdf")), [])
+        raw = synthetic_pdf([{"image": True}, {"image": True}])
+        draft = unpack(self.web.handle_document_import_preview(self.user, {**self.payload, "content_base64": encoded(raw)}))[1]["draft"]
+        scanned = {**attachment, "receipt": draft["receipt"], "content_base64": encoded(raw),
+                   "pages": [{"page_number": 1, "text": "Scan one"}, {"page_number": 2, "text": "Scan two"}]}
+        self.assertEqual(unpack(self.web.handle_document_import_attach(self.user, scanned))[1]["code"], "receipt_invalid")
+        self.web.OCR_SERVICE.provider = lambda image: "Synthetic recognition"
+        for index, page in enumerate(draft["pages"]):
+            result = unpack(self.web.handle_document_import_recognize_page(self.user, {
+                "case_id": self.case["id"], "receipt": draft["receipt"], "page_number": page["page_number"],
+                "image_base64": page["image_base64"]}))[1]["page"]
+            scanned["pages"][index]["ocr_receipt"] = result["ocr_receipt"]
+        swapped = {**scanned, "pages": [{**scanned["pages"][0], "ocr_receipt": scanned["pages"][1]["ocr_receipt"]}, scanned["pages"][1]]}
+        self.assertEqual(unpack(self.web.handle_document_import_attach(self.user, swapped))[1]["code"], "receipt_invalid")
+        status, body = unpack(self.web.handle_document_import_attach(self.user, {**scanned, "confirm": True}))
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["upload"]["source_manifest"]["review_status"], "unreviewed")
+        self.assertEqual([page["method"] for page in body["upload"]["source_manifest"]["pages"]], ["ocr", "ocr"])
+
+    def test_attachment_review_status_survives_backup_and_legacy_defaults_reviewed(self):
+        confirmation = self.confirmation()
+        attachment = {key: value for key, value in confirmation.items() if key != "confirm"}
+        status, body = unpack(self.web.handle_document_import_attach(self.user, {**attachment, "use_for_analysis": True}))
+        self.assertEqual(status, 200, body)
+        upload = body["upload"]
+        original = self.web.STORE.get_upload(self.user["id"], upload["id"])
+        manifest = json.loads(original["source_manifest"])
+        legacy_manifest = {key: value for key, value in manifest.items() if key != "review_status"}
+        legacy = {**original, "source_manifest": json.dumps(legacy_manifest, ensure_ascii=False, sort_keys=True, separators=(",", ":"))}
+        self.web.validate_backup_document_source(legacy, self.raw)
+        self.assertEqual(self.web.serialize_document_upload(legacy)["source_manifest"]["review_status"], "reviewed")
+        for value in (None, "automatic", [], True):
+            invalid = {**manifest, "review_status": value}
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.web.validate_backup_document_source({**original, "source_manifest": json.dumps(invalid, ensure_ascii=False, sort_keys=True, separators=(",", ":"))}, self.raw)
+        self.web.build_workspace_backup_bundle(self.user)
+        backup = next(self.web.RUN_ROOT.rglob("workspace-backup-*.zip"))
+        outside_run = self.root / "attachment-restore-input.zip"
+        outside_run.write_bytes(backup.read_bytes())
+        self.web.restore_workspace_backup_bundle(self.user, outside_run)
+        restored = self.web.STORE.list_uploads(self.user["id"])
+        self.assertEqual(len(restored), 1)
+        self.assertEqual(restored[0]["source_manifest"], original["source_manifest"])
+        status, body = unpack(self.web.handle_document_import_material(self.user, restored[0]["id"]))
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["upload"]["source_manifest"]["review_status"], "unreviewed")
+        self.assertEqual(body["pages"][0]["text"], "Reviewed")
+
+    def test_native_word_attachment_keeps_original_without_claiming_review(self):
+        source = io.BytesIO()
+        with zipfile.ZipFile(source, "w") as archive:
+            archive.writestr("word/document.xml", "<document>Synthetic Word</document>")
+        raw = source.getvalue()
+        prepared = self.web.DOCUMENT_IMPORT_SERVICE.preparer(self.raw, "notes.pdf")
+        prepared.update(filename="notes.docx", content_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        size_bytes=len(raw), source_sha256=hashlib.sha256(raw).hexdigest())
+        with patch.object(self.web.DOCUMENT_IMPORT_SERVICE, "preparer", return_value=prepared):
+            draft = unpack(self.web.handle_document_import_preview(self.user, {
+                **self.payload, "filename": "notes.docx", "content_base64": encoded(raw)}))[1]["draft"]
+        status, body = unpack(self.web.handle_document_import_attach(self.user, {
+            "case_id": self.case["id"], "receipt": draft["receipt"], "content_base64": encoded(raw),
+            "use_for_analysis": True, "pages": [{"page_number": 1, "text": "Word parsed text"}]}))
+        self.assertEqual(status, 200, body)
+        upload = body["upload"]
+        self.assertEqual(upload["source_manifest"]["review_status"], "unreviewed")
+        self.assertEqual(upload["source_manifest"]["pages"][0]["method"], "native")
+        self.assertEqual(len(upload["source_manifest"]["warnings"]), 1)
+        saved = self.web.STORE.get_upload(self.user["id"], upload["id"])
+        self.assertEqual(Path(saved["stored_path"]).read_bytes(), raw)
+        self.web.validate_backup_document_source(saved, raw)
+
     def test_duplicate_content_length_is_rejected_before_reading(self):
         headers = Message()
         headers.add_header("Content-Length", "2")
@@ -334,6 +458,9 @@ class DocumentImportWebTests(unittest.TestCase):
                 return response.status, dict(response.getheaders()), response.read()
             finally:
                 conn.close()
+        status, headers, raw = request("POST", "/api/documents/attach", b"{}")
+        self.assertEqual(status, 401, raw)
+        self.assertEqual(json.loads(raw).get("code"), "authentication_required")
         for endpoint in ("preview", "recognize-page", "confirm"):
             status, headers, _ = request("POST", "/api/documents/" + endpoint, None, {"Content-Length": "99999999"})
             self.assertEqual(status, 401)
@@ -357,9 +484,18 @@ class DocumentImportWebTests(unittest.TestCase):
         confirm = {"case_id": self.case["id"], "receipt": draft["receipt"],
                    "content_base64": encoded(self.raw), "confirm": True,
                    "pages": [{"page_number": 1, "text": "Saved"}]}
+        attachment = {key: value for key, value in confirm.items() if key != "confirm"}
+        status, headers, raw = request("POST", "/api/documents/attach",
+                                       json.dumps({**attachment, "use_for_analysis": True}), {"Cookie": cookie})
+        self.assertEqual(status, 200, raw)
+        attached = json.loads(raw)["upload"]
+        self.assertEqual(attached["source_manifest"]["review_status"], "unreviewed")
+        self.assertEqual(headers["Cache-Control"], "no-store")
         status, _, raw = request("POST", "/api/documents/confirm", json.dumps(confirm), {"Cookie": cookie})
         self.assertEqual(status, 200, raw)
         upload = json.loads(raw)["upload"]
+        self.assertNotEqual(upload["id"], attached["id"])
+        self.assertEqual(upload["source_manifest"]["review_status"], "reviewed")
         status, _, raw = request("GET", "/api/documents/materials/" + str(upload["id"]), headers={"Cookie": cookie})
         self.assertEqual(status, 200, raw)
         self.assertEqual(json.loads(raw)["pages"][0]["text"], "Saved")

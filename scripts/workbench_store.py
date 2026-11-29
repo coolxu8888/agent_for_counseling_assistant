@@ -683,8 +683,8 @@ class WorkbenchStore:
             return None
 
         uploads = self.list_uploads(user_id, case_id=case_id)
-        run_artifacts = self.list_run_artifacts(user_id, case_id=case_id, limit=1000)
-        audit_logs = self.list_audit_logs(user_id, case_id=case_id, limit=1000)
+        run_artifacts = self.list_run_artifacts(user_id, case_id=case_id, limit=None)
+        audit_logs = self.list_audit_logs(user_id, case_id=case_id, limit=None)
 
         for upload in uploads:
             stored_path = Path(str(upload.get("stored_path") or ""))
@@ -879,29 +879,21 @@ class WorkbenchStore:
             )
 
     def list_audit_logs(self, user_id, limit=50, case_id=None):
+        """List owned audit records; None requests the complete authorized set."""
+        conditions = "user_id = ?"
+        parameters = [user_id]
+        if case_id is not None:
+            conditions += " AND case_id = ?"
+            parameters.append(case_id)
+        query = (
+            "SELECT id, case_id, action, details, created_at FROM audit_logs "
+            f"WHERE {conditions} ORDER BY id DESC"
+        )
+        if limit is not None:
+            query += " LIMIT ?"
+            parameters.append(limit)
         with self.connect() as conn:
-            if case_id is not None:
-                rows = conn.execute(
-                    """
-                    SELECT id, case_id, action, details, created_at
-                    FROM audit_logs
-                    WHERE user_id = ? AND case_id = ?
-                    ORDER BY id DESC
-                    LIMIT ?
-                    """,
-                    (user_id, case_id, limit),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT id, case_id, action, details, created_at
-                    FROM audit_logs
-                    WHERE user_id = ?
-                    ORDER BY id DESC
-                    LIMIT ?
-                    """,
-                    (user_id, limit),
-                ).fetchall()
+            rows = conn.execute(query, parameters).fetchall()
             return [row_to_dict(row) for row in rows]
 
     def register_run_artifact(self, user_id, run_dir, workflow="", case_id=None, source_action="", created_at=None):
@@ -1066,29 +1058,21 @@ class WorkbenchStore:
             return row_to_dict(row)
 
     def list_run_artifacts(self, user_id, case_id=None, limit=100):
+        """List owned runs; None requests the complete authorized set."""
+        conditions = "user_id = ?"
+        parameters = [user_id]
+        if case_id is not None:
+            conditions += " AND case_id = ?"
+            parameters.append(case_id)
+        query = (
+            "SELECT run_dir, user_id, case_id, workflow, source_action, created_at "
+            f"FROM run_artifacts WHERE {conditions} ORDER BY created_at DESC, run_dir DESC"
+        )
+        if limit is not None:
+            query += " LIMIT ?"
+            parameters.append(limit)
         with self.connect() as conn:
-            if case_id is not None:
-                rows = conn.execute(
-                    """
-                    SELECT run_dir, user_id, case_id, workflow, source_action, created_at
-                    FROM run_artifacts
-                    WHERE user_id = ? AND case_id = ?
-                    ORDER BY created_at DESC, run_dir DESC
-                    LIMIT ?
-                    """,
-                    (user_id, case_id, limit),
-                ).fetchall()
-            else:
-                rows = conn.execute(
-                    """
-                    SELECT run_dir, user_id, case_id, workflow, source_action, created_at
-                    FROM run_artifacts
-                    WHERE user_id = ?
-                    ORDER BY created_at DESC, run_dir DESC
-                    LIMIT ?
-                    """,
-                    (user_id, limit),
-                ).fetchall()
+            rows = conn.execute(query, parameters).fetchall()
             return [row_to_dict(row) for row in rows]
 
     def list_run_artifacts_for_case(self, case_id, limit=100):

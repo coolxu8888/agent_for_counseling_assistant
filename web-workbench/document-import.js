@@ -2,6 +2,7 @@
   "use strict";
 
   const MAX_BYTES = 8 * 1024 * 1024;
+  const WORD_PREVIEW_WARNING = "Word 已在本地转换为页面预览，版式可能与原文不同，请逐页核对。";
   const TYPES = {
     doc: ["application/msword"],
     docx: ["application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
@@ -23,7 +24,9 @@
     let pageIndex = 0;
     let busy = false;
     let recognizingIndex = -1;
-    let savedAppended = false;
+    let attachmentActive = false;
+    let attachmentFilename = "";
+    let reviewOpen = false;
     let expired = false;
 
     const el = (id) => byId(adapter, id);
@@ -64,13 +67,37 @@
     const canConfirm = () => Boolean(draft && !busy && !expired && draft.pages.every((page) => page.recognized)
       && totalText().trim() && totalText().length <= 50000);
 
+    function getAttachmentState() {
+      if (!attachmentActive) return null;
+      const list = pages();
+      const pendingPages = list.filter((page) => !page.recognized).map((page) => page.page_number);
+      const status = busy ? "processing" : expired || !list.length ? "error" : pendingPages.length ? "needs_ocr"
+        : !totalText().trim() || totalText().length > 50000 ? "error" : "ready";
+      return { filename: (draft || saved)?.filename || attachmentFilename, status, pageCount: list.length, pendingPages };
+    }
+
+    function renderAttachment() {
+      const attachment = getAttachmentState();
+      el("documentAttachmentCard").hidden = !attachment;
+      el("documentAttachmentName").textContent = attachment?.filename || "";
+      el("documentAttachmentStatus").textContent = !attachment ? "" : attachment.status === "ready" ? `已附加 · ${attachment.pageCount} 页`
+        : attachment.status === "processing" ? "正在处理文档…" : attachment.status === "needs_ocr" ? `${attachment.pendingPages.length} 页待识别` : "附件暂不可用于生成";
+      el("documentAttachmentReviewButton").textContent = reviewOpen ? "收起文字" : "查看文字";
+      el("documentAttachmentReviewButton").setAttribute("aria-expanded", String(reviewOpen));
+      el("documentAttachmentReviewButton").disabled = isSaving() || !pages().length;
+      el("documentAttachmentRemoveButton").disabled = isSaving();
+      if (adapter.onAttachmentChange) adapter.onAttachmentChange(attachment);
+    }
+
     function render() {
       const list = pages();
       const visible = list.length > 0;
       const confirming = isSaving();
-      el("documentFileInput").disabled = confirming;
+      el("materialFileInput").disabled = confirming;
+      el("materialImportButton").disabled = confirming;
       el("documentCancelButton").disabled = confirming;
-      el("documentReviewPanel").hidden = !visible;
+      el("documentReviewPanel").hidden = !visible || !reviewOpen;
+      renderAttachment();
       if (!visible) return;
       const item = list[pageIndex] || list[0];
       const pageNumber = item.page_number;
@@ -94,8 +121,11 @@
       text.value = item.text;
       text.readOnly = isMaterial() || busy && (recognizingIndex === -1 || recognizingIndex === pageIndex);
       el("documentPageState").textContent = isMaterial() ? "已保存文字（只读）" : item.requires_ocr && !item.recognized ? "待识别" : item.method === "blank" ? "空白页" : "可编辑文字";
-      el("documentWordNotice").hidden = !(draft || saved).filename.toLowerCase().match(/\.docx?$/);
-      el("documentWarnings").textContent = ((draft || saved).warnings || []).join("；");
+      const material = draft || saved;
+      const warnings = [...new Set((material.warnings || []).map((warning) => warning.trim()).filter(Boolean))];
+      if (/\.docx?$/i.test(material.filename) && !warnings.includes(WORD_PREVIEW_WARNING)) warnings.push(WORD_PREVIEW_WARNING);
+      el("documentWarnings").textContent = warnings.join("；");
+      el("documentWarnings").hidden = warnings.length === 0;
       el("documentOcrCount").textContent = isMaterial() ? "" : `${list.filter((page) => page.requires_ocr && !page.recognized).length} 页待识别（需调用模型）`;
       el("documentRecognizeAllButton").hidden = isMaterial() || !list.some((page) => page.requires_ocr && !page.recognized);
       el("documentRecognizeAllButton").disabled = busy;
@@ -105,7 +135,7 @@
       el("documentConfirmButton").hidden = isMaterial();
       el("documentConfirmButton").disabled = !canConfirm();
       el("documentAppendButton").hidden = !isMaterial();
-      el("documentAppendButton").disabled = savedAppended || busy;
+      el("documentAppendButton").disabled = attachmentActive || busy;
       const download = el("documentDownloadLink");
       download.hidden = !saved || !safeDownload(saved.download_url);
       download.href = download.hidden ? "#" : saved.download_url;
@@ -113,22 +143,25 @@
 
     function clear({ clearStatus = true } = {}) {
       epoch++; abort(); draft = null; sourceBase64 = ""; saved = null;
-      pageIndex = 0; busy = false; recognizingIndex = -1; savedAppended = false; expired = false;
-      el("documentFileInput").value = "";
+      pageIndex = 0; busy = false; recognizingIndex = -1; attachmentActive = false; attachmentFilename = ""; reviewOpen = false; expired = false;
+      el("materialFileInput").value = "";
       el("documentPreviewImage").src = ""; el("documentOpenImageLink").href = "#";
       el("documentPageText").value = ""; el("documentReviewPanel").hidden = true;
-      el("documentFileInput").disabled = false; el("documentCancelButton").disabled = false;
+      el("materialFileInput").disabled = false; el("materialImportButton").disabled = false;
+      el("documentCancelButton").disabled = false;
+      el("documentWarnings").textContent = ""; el("documentWarnings").hidden = true;
       if (clearStatus) setStatus();
+      renderAttachment();
     }
 
-    async function preview() {
+    async function preview(file = el("materialFileInput").files?.[0]) {
       if (!canReplace()) return;
-      const file = el("documentFileInput").files?.[0];
       clear(); adapter.clearImageDraft();
       if (!file) return;
       if (!adapter.currentUser() || !adapter.currentCaseId()) { setStatus("请先登录并选择个案。", "error"); return; }
       if (!validFile(file)) { setStatus("请选择不超过 8 MiB 的单个 .doc、.docx 或 .pdf 文件。", "error"); return; }
       const context = capture(); const ctl = controller(); busy = true;
+      attachmentActive = true; attachmentFilename = file.name; render();
       setStatus("正在提取页面并生成预览…", "running");
       try {
         const contentBase64 = await adapter.fileToBase64(file);
@@ -146,7 +179,8 @@
         }
         draft = { ...incoming, pages: incoming.pages.map((page, index) => normalizePage(page, index)) };
         sourceBase64 = contentBase64; pageIndex = 0;
-        setStatus("请逐页核对并修订文字；确认保存前不会加入输入区或生成结果。", "success");
+        reviewOpen = draft.pages.some((page) => !page.recognized || page.reading_order_uncertain === true);
+        setStatus();
       } catch (error) {
         if (current(context) && error?.name !== "AbortError") setStatus(adapter.safeErrorMessage(error, "文档预览失败，请重试。"), "error");
       } finally { if (current(context)) { busy = false; requestController = null; render(); } }
@@ -176,7 +210,8 @@
           item.text = response.page.text; item.ocr_receipt = response.page.ocr_receipt; item.recognized = true;
           render();
         }
-        if (current(context)) setStatus("扫描页已识别，请逐页核对文字后明确确认保存。", "success");
+        if (current(context)) setStatus(draft.pages.every((page) => page.recognized)
+          ? "扫描页已识别，可直接生成；也可查看和修订文字。" : "本页已识别，仍有扫描页待识别。", "success");
       } catch (error) {
         if (current(context) && error?.name !== "AbortError") setStatus(adapter.safeErrorMessage(error, "页面识别失败；已完成页面和修订内容已保留，可重试。"), "error");
       } finally { if (current(context)) { busy = false; recognizingIndex = -1; requestController = null; render(); } }
@@ -189,33 +224,61 @@
       setStatus("已停止后续识别；正在处理的一页可能已发送。已完成页面与修订内容仍在。", "idle"); render();
     }
 
-    async function confirm() {
-      if (!draft || busy) return;
-      if (expired) { setStatus("预览已过期，请重新导入；当前修订仍保留供复制。", "error"); return; }
-      if (!canConfirm()) { setStatus("请先完成全部扫描页识别，并核对非空文字（最多 50000 字）。", "error"); return; }
+    const contextChanged = () => Object.assign(Error("材料上下文已切换或取消，请重新选择附件。"), { name: "AbortError" });
+    const attachmentResult = () => ({ filename: saved.filename, text: saved.confirmed_text, uploadId: saved.id, pageCount: saved.pages.length });
+
+    async function saveMaterial(manual) {
+      if (!draft || busy) throw Error("文档正在处理，请等待材料准备完成。");
+      if (expired) throw Error("预览已过期，请重新导入；当前修订仍保留供复制。");
+      if (!canConfirm()) throw Error("请先完成全部扫描页识别，并保留非空文字（最多 50000 字）。");
       const context = capture(); const ctl = controller(); busy = true; recognizingIndex = -1; render();
-      setStatus("正在保存原文件和已核对文字…", "running");
+      setStatus(manual ? "正在保存原文件和已核对文字…" : "正在保存附件…", "running");
       try {
-        const response = await adapter.postJson("/api/documents/confirm", {
-          case_id: Number(context.caseId), receipt: draft.receipt, content_base64: sourceBase64, confirm: true,
+        const response = await adapter.postJson(manual ? "/api/documents/confirm" : "/api/documents/attach", {
+          case_id: Number(context.caseId), receipt: draft.receipt, content_base64: sourceBase64,
+          ...(manual ? { confirm: true } : { use_for_analysis: true }),
           pages: draft.pages.map((page) => ({ page_number: page.page_number, text: page.text, ...(page.ocr_receipt ? { ocr_receipt: page.ocr_receipt } : {}) })),
         }, signal(ctl));
-        if (!current(context)) return;
+        if (!current(context)) throw contextChanged();
         const upload = response?.upload;
-        if (response?.status !== "success" || upload?.purpose !== "document_source"
+        if (response?.status !== "success" || upload?.purpose !== "document_source" || !Number.isSafeInteger(upload.id) || upload.id <= 0
           || !sameOwner(upload) || String(upload.case_id) !== context.caseId || typeof upload.confirmed_text !== "string"
           || !upload.confirmed_text.trim() || upload.confirmed_text.length > 50000
           || upload.confirmed_text !== totalText()) throw Error("文档保存结果无效，请重试。");
-        if (!adapter.appendOcrText(upload.confirmed_text)) throw Error("保存成功，但未能加入当前输入区；请重新打开材料追加。");
-        clear({ clearStatus: false });
-        setStatus("文档已保存并加入输入区；生成结果仍需手动点击。", "success");
-        await adapter.loadCaseDetail(context.caseId);
+        saved = { ...upload, filename: draft.filename, warnings: draft.warnings,
+          pages: draft.pages.map((page) => ({ ...page, requires_ocr: false, method: page.requires_ocr ? "ocr" : page.method })) };
+        draft = null; sourceBase64 = "";
+        setStatus(manual ? "修订已保存。" : "");
+        try { await adapter.loadCaseDetail(context.caseId); }
+        catch (_error) { if (current(context)) setStatus("文档已保存；个案历史刷新失败，请稍后刷新历史。", "warning"); }
+        if (!current(context)) throw contextChanged();
+        return attachmentResult();
       } catch (error) {
-        if (!current(context) || error?.name === "AbortError") return;
+        if (!current(context) || error?.name === "AbortError") throw contextChanged();
         if (["receipt_invalid", "receipt_expired", "expired"].includes(error?.code)) {
           expired = true; setStatus("预览已过期，请重新导入；当前修订仍保留供复制。", "error");
         } else setStatus(adapter.safeErrorMessage(error, "保存失败；当前修订仍在，可重试。"), "error");
+        throw error;
       } finally { if (current(context)) { busy = false; requestController = null; render(); } }
+    }
+
+    async function confirm() {
+      if (!draft || busy) return;
+      try { await saveMaterial(true); }
+      catch (error) {
+        if (error?.name !== "AbortError") setStatus(expired ? "预览已过期，请重新导入；当前修订仍保留供复制。"
+          : adapter.safeErrorMessage(error, "保存失败；当前修订仍在，可重试。"), "error");
+      }
+    }
+
+    async function prepareForRun() {
+      const attachment = getAttachmentState();
+      if (!attachment) throw Error("请先选择文档附件。");
+      if (expired) throw Error("预览已过期，请重新导入；当前修订仍保留供复制。");
+      if (attachment.status === "needs_ocr") throw Error("附件仍有扫描页待识别，请先启动识别。");
+      if (attachment.status !== "ready") throw Error("附件尚未准备完成，请完成处理并检查文字后再生成。");
+      if (saved) return attachmentResult();
+      return saveMaterial(false);
     }
 
     async function openMaterial(uploadId) {
@@ -237,8 +300,8 @@
         const savedPages = response.pages.map((page, index) => normalizePage(page, index, true));
         if (canonicalText(savedPages) !== upload.confirmed_text) throw Error("已保存材料的页面文字与确认文本不一致。");
         saved = { ...upload, filename: upload.original_name || upload.filename || "已保存文档", warnings: response.warnings, pages: savedPages };
-        savedAppended = false; pageIndex = 0;
-        setStatus("已保存文字只读展示；追加到输入区不会自动生成结果。", "success");
+        pageIndex = 0; reviewOpen = true;
+        setStatus("已保存文字只读展示。点击“用作附件”可随下次生成使用。", "success");
         return upload;
       } catch (error) {
         if (current(context) && error?.name !== "AbortError") setStatus(adapter.safeErrorMessage(error, "无法打开材料；仍可从附件列表下载原文件。"), "error");
@@ -246,15 +309,12 @@
       } finally { if (current(context)) { busy = false; requestController = null; render(); } }
     }
     function appendOpenedMaterial() {
-      if (!saved || savedAppended || busy) return;
-      if (adapter.appendOcrText(saved.confirmed_text)) {
-        savedAppended = true; render(); setStatus("已加入输入区；生成结果仍需手动点击。", "success");
-      }
+      if (!saved || attachmentActive || busy) return;
+      attachmentActive = true; reviewOpen = false; render(); setStatus();
     }
     async function appendSavedMaterial(uploadId) { if (await openMaterial(uploadId)) appendOpenedMaterial(); }
 
     function bind() {
-      el("documentFileInput").addEventListener("change", preview);
       el("documentPageSelect").addEventListener("change", () => selectPage(el("documentPageSelect").value));
       el("documentPrevButton").addEventListener("click", () => selectPage(pageIndex));
       el("documentNextButton").addEventListener("click", () => selectPage(pageIndex + 2));
@@ -262,12 +322,15 @@
         if (!draft || busy && (recognizingIndex === -1 || recognizingIndex === pageIndex)) return;
         draft.pages[pageIndex].text = el("documentPageText").value;
         el("documentConfirmButton").disabled = !canConfirm();
+        renderAttachment();
       });
       el("documentRecognizeAllButton").addEventListener("click", recognizeAll);
       el("documentRecognizePageButton").addEventListener("click", recognizePage);
       el("documentStopButton").addEventListener("click", stop);
       el("documentConfirmButton").addEventListener("click", confirm);
-      el("documentCancelButton").addEventListener("click", () => { if (canReplace()) clear(); });
+      el("documentCancelButton").addEventListener("click", () => { if (!isSaving()) { reviewOpen = false; render(); } });
+      el("documentAttachmentReviewButton").addEventListener("click", () => { if (!isSaving() && pages().length) { reviewOpen = !reviewOpen; render(); } });
+      el("documentAttachmentRemoveButton").addEventListener("click", () => { if (canReplace()) clear(); });
       el("documentAppendButton").addEventListener("click", appendOpenedMaterial);
       el("documentZoomButton").addEventListener("click", () => {
         const zoom = el("documentOpenImageLink").classList.toggle("zoomed");
@@ -275,7 +338,7 @@
       });
       clear();
     }
-    return { bind, clear, isSaving, canReplace, preview, openMaterial, appendSavedMaterial, appendOpenedMaterial, recognizeAll, recognizePage, stop, confirm };
+    return { bind, clear, isSaving, canReplace, preview, openMaterial, appendSavedMaterial, appendOpenedMaterial, recognizeAll, recognizePage, stop, confirm, getAttachmentState, getAttachmentEpoch: () => epoch, prepareForRun };
   }
 
   root.WorkbenchDocumentImport = { create };

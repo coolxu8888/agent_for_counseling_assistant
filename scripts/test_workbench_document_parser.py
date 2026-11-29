@@ -24,7 +24,8 @@ def synthetic_pdf(pages, encrypted=False, xfa=False):
     for spec in pages:
         width, height = spec.get("size", (400, 300))
         content = b""
-        text = spec.get("text", "")
+        runs = spec.get("runs", [])
+        text = spec.get("text", "") or "".join(run[0] for run in runs)
         font_ref = 3
         if text:
             if text.isascii():
@@ -40,8 +41,27 @@ def synthetic_pdf(pages, encrypted=False, xfa=False):
                 objects.append(b"<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /UniGB-UCS2-H /DescendantFonts [" + str(cid_ref).encode() + b" 0 R] /ToUnicode " + str(cmap_ref).encode() + b" 0 R >>")
                 font_ref = len(objects)
                 operand = b"<" + text.encode("utf-16-be").hex().encode() + b">"
-            content += b"BT /F1 12 Tf 20 200 Td " + operand + b" Tj ET\n"
+            if not runs:
+                content += b"BT /F1 12 Tf 20 200 Td " + operand + b" Tj ET\n"
         resources = b"/Font << /F1 " + str(font_ref).encode() + b" 0 R >>"
+        if runs:
+            # Separate fonts and deliberately nonvisual object order reproduce
+            # the Word-export fallback-font defect without installed fonts.
+            objects.append(objects[font_ref - 1].replace(b"STSong-Light", b"MSung-Light"))
+            resources = b"/Font << /F1 " + str(font_ref).encode() + b" 0 R /F2 " + str(len(objects)).encode() + b" 0 R >>"
+            for run_index, (value, x, y, font, angle) in enumerate(runs):
+                operand = (b"(" + value.encode("ascii") + b")" if text.isascii()
+                           else b"<" + value.encode("utf-16-be").hex().encode() + b">")
+                operator = b" Tj ET\n"
+                if run_index in spec.get("run_gaps", {}):
+                    split, offset = spec["run_gaps"][run_index]
+                    operand = (b"[<" + value[:split].encode("utf-16-be").hex().encode() + b"> "
+                               + str(offset).encode() + b" <" + value[split:].encode("utf-16-be").hex().encode() + b">]")
+                    operator = b" TJ ET\n"
+                matrix = "0 1 -1 0" if angle == 90 else "1 0 0 1"
+                content += f"BT /F{font} 12 Tf {matrix} {x} {y} Tm ".encode() + operand + operator
+            if spec.get("table"):
+                content += b"20 180 240 40 re 140 180 m 140 220 l S\n"
         if spec.get("image"):
             data = zlib.compress(b"\x00\x00\x00\xff\xff\xff" * 2)
             objects.append(b"<< /Type /XObject /Subtype /Image /Width 2 /Height 2 /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length " + str(len(data)).encode() + b" >>\nstream\n" + data + b"\nendstream")
@@ -201,6 +221,74 @@ class DocumentImportTests(unittest.TestCase):
         result = document_import.prepare_document(synthetic_pdf([{"text": "咨询记录"}]), "中文.pdf")
         self.assertEqual(result["pages"][0]["text"], "咨询记录")
         self.assertFalse(result["pages"][0]["requires_ocr"])
+        self.assertFalse(result["pages"][0]["reading_order_uncertain"])
+        self.assertEqual(result["warnings"], [])
+
+    def test_normal_horizontal_paragraphs_do_not_raise_complex_layout_warning(self):
+        raw = synthetic_pdf([{"runs": [("咨询记录", 20, 240, 1, 0),
+                                       ("第一段 内容正常", 20, 210, 1, 0),
+                                       ("第二段 内容正常", 20, 180, 2, 0)]}])
+        result = document_import.prepare_document(raw, "paragraphs.pdf")
+        page = result["pages"][0]
+        self.assertEqual(page["text"], "咨询记录\n第一段 内容正常\n第二段 内容正常")
+        self.assertFalse(page["reading_order_adjusted"])
+        self.assertFalse(page["reading_order_uncertain"])
+        self.assertFalse(page["requires_ocr"])
+        self.assertEqual(result["warnings"], [])
+
+    def test_interleaved_fallback_fonts_restore_only_the_tight_horizontal_chinese_line(self):
+        # Visual order: 咨询记录测试材料. Content/font order: 咨 材料 询记录测试.
+        raw = synthetic_pdf([{"runs": [("咨材料", 20, 240, 1, 0),
+                                       ("询记录测试", 32, 240, 2, 0),
+                                       ("正文保持原样", 20, 200, 2, 0)], "run_gaps": {0: (1, -5000)}}])
+        result = document_import.prepare_document(raw, "mixed-fonts.pdf")
+        page = result["pages"][0]
+        self.assertEqual(page["text"], "咨询记录测试材料\n正文保持原样")
+        self.assertTrue(page["reading_order_adjusted"])
+        self.assertFalse(page["reading_order_uncertain"])
+        self.assertFalse(page["requires_ocr"])
+        self.assertTrue(any("顺序" in warning for warning in result["warnings"]))
+
+    def test_ambiguous_disjoint_cjk_runs_are_preserved_for_manual_review_without_forcing_ocr(self):
+        import pypdfium2 as pdfium
+        from contextlib import closing
+        raw = synthetic_pdf([{"runs": [("左右栏", 20, 200, 1, 0),
+                                       ("栏", 32, 200, 2, 0)], "run_gaps": {0: (1, -19000)}}])
+        with pdfium.PdfDocument(raw) as pdf, closing(pdf[0]) as page, closing(page.get_textpage()) as textpage:
+            original = textpage.get_text_bounded().replace("\r\n", "\n").strip()
+        result = document_import.prepare_document(raw, "ambiguous.pdf")
+        page = result["pages"][0]
+        self.assertEqual(page["text"], original)
+        self.assertTrue(page.get("reading_order_uncertain", False))
+        self.assertFalse(page["reading_order_adjusted"])
+        self.assertFalse(page["requires_ocr"])
+        self.assertTrue(any("人工" in warning and "顺序" in warning for warning in result["warnings"]))
+
+    def test_native_columns_tables_rotated_vertical_and_spaced_text_keep_pdfium_order(self):
+        import pypdfium2 as pdfium
+        from contextlib import closing
+        cases = {
+            "columns": {"runs": [("左栏首行", 20, 240, 1, 0), ("左栏次行", 20, 220, 1, 0),
+                                  ("右栏首行", 240, 240, 2, 0), ("右栏次行", 240, 220, 2, 0)]},
+            "table": {"table": True, "runs": [("甲 乙", 32, 200, 1, 0), ("丙 丁", 152, 200, 2, 0)]},
+            "rotated": {"runs": [("旋转文字", 120, 80, 1, 90), ("普通中文", 20, 240, 2, 0)]},
+            "vertical": {"runs": [("竖", 100, 240, 1, 0), ("排", 100, 224, 1, 0),
+                                   ("文", 84, 240, 2, 0), ("字", 84, 224, 2, 0)]},
+            "spaced": {"runs": [("咨 材料", 20, 240, 1, 0), ("询记录测试", 32, 240, 2, 0)]},
+            "overlap": {"runs": [("咨询", 20, 240, 1, 0), ("记录", 26, 240, 2, 0)]},
+        }
+        for name, spec in cases.items():
+            with self.subTest(name=name):
+                raw = synthetic_pdf([spec])
+                with pdfium.PdfDocument(raw) as pdf, closing(pdf[0]) as page, closing(page.get_textpage()) as textpage:
+                    original = textpage.get_text_bounded().replace("\r\n", "\n").strip()
+                result = document_import.prepare_document(raw, name + ".pdf")
+                self.assertEqual(result["pages"][0]["text"], original)
+                self.assertFalse(result["pages"][0].get("reading_order_adjusted", False))
+                self.assertFalse(result["pages"][0]["requires_ocr"])
+                if name in {"columns", "table", "rotated", "vertical"}:
+                    self.assertTrue(result["pages"][0]["reading_order_uncertain"], "complex geometry must request manual reading-order review")
+                    self.assertTrue(any("人工" in warning and "顺序" in warning for warning in result["warnings"]))
 
     def test_encrypted_pdf_has_explicit_safe_password_error(self):
         self.error(synthetic_pdf([{"text": "private-secret"}], encrypted=True), "encrypted.pdf", "document_encrypted", 400)

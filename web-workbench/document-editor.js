@@ -202,6 +202,7 @@
     let saveLoopPromise = null;
     let inFlightSave = null;
     const listeners = [];
+    const actionButtons = {};
 
     const root = ownerDocument.createElement("section");
     root.className = "document-editor";
@@ -231,6 +232,12 @@
 
     function render() {
       surface.innerHTML = renderDocumentHtml(current);
+      syncHistoryControls();
+    }
+
+    function syncHistoryControls() {
+      if (actionButtons.undo) actionButtons.undo.disabled = !history.length;
+      if (actionButtons.redo) actionButtons.redo.disabled = !future.length;
     }
 
     function reportError(error) {
@@ -281,6 +288,7 @@
       current = normalized;
       changeVersion += 1;
       if (renderSurface) render();
+      else syncHistoryControls();
       if (autosave) scheduleAutoSave();
       return clone(current);
     }
@@ -441,6 +449,7 @@
       button.className = `document-editor__button document-editor__button--${action}`;
       button.textContent = label;
       button.setAttribute("aria-label", label);
+      actionButtons[action] = button;
       addListener(button, "click", (event) => {
         event.preventDefault();
         handler();

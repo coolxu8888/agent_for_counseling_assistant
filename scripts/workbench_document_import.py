@@ -1,4 +1,4 @@
-"""Stateless document review receipts and explicit, page-level confirmation."""
+"""Stateless document receipts, analysis attachments, and explicit review."""
 import base64
 import hashlib
 import hmac
@@ -117,9 +117,17 @@ class DocumentImportService:
         return {"page_number": page_number, "text": text, "ocr_receipt": self._sign(ocr_claims)}
 
     def confirm(self, store, owner, payload):
+        return self._save(store, owner, payload, review_status="reviewed")
+
+    def attach(self, store, owner, payload):
+        return self._save(store, owner, payload, review_status="unreviewed")
+
+    def _save(self, store, owner, payload, *, review_status):
         case_id = self._case(store, owner, payload.get("case_id"))
-        if payload.get("confirm") is not True:
+        if review_status == "reviewed" and payload.get("confirm") is not True:
             raise DocumentError("confirmation_required", "请逐页核对并明确确认保存。")
+        if review_status == "unreviewed" and payload.get("use_for_analysis") is not True:
+            raise DocumentError("analysis_attachment_required", "请明确将文档导入为本次分析附件。")
         claims = self._verify(payload.get("receipt"), "document", owner, case_id)
         raw = _decode(payload.get("content_base64"), MAX_DOCUMENT_BYTES, "document_size")
         if len(raw) != claims["size"] or _digest(raw) != claims["sha256"]:
@@ -154,14 +162,22 @@ class DocumentImportService:
         confirmed_text = "\n\n".join(parts)
         if not confirmed_text or len(confirmed_text) > MAX_DOCUMENT_TEXT_CHARS:
             raise DocumentError("text_invalid", "确认文本不能为空且不能超过 50000 字符。")
-        manifest = {"schema": "document-source/v1", "pages": final_pages, "warnings": []}
+        manifest = {"schema": "document-source/v1", "pages": final_pages, "warnings": [],
+                    "review_status": review_status}
         if Path(claims["filename"]).suffix.lower() in {".doc", ".docx"}:
             manifest["warnings"].append("Word 已在本地转换为页面预览，版式可能与原文不同，请逐页核对。")
         if any(item["requires_ocr"] for item in claims["pages"]):
             manifest["warnings"].append("部分页面包含扫描或混合内容，需要逐页识别并人工核对；原生文字仅供对照，识别结果应替换而非重复追加。")
+        confirmation_id = claims["confirmation_id"]
+        if review_status == "unreviewed":
+            # A retry saves the same version once; edits get a separate immutable
+            # attachment without consuming the manual confirmation receipt ID.
+            version = json.dumps({"receipt_id": confirmation_id, "pages": final_pages},
+                                 ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            confirmation_id = _digest(("analysis-attachment/v1:" + version).encode("utf-8"))[:48]
         return store.store_document_upload(owner, case_id, claims["filename"], raw,
                                            claims["content_type"], confirmed_text, claims["sha256"],
-                                           claims["confirmation_id"], manifest)
+                                           confirmation_id, manifest)
 
     def material(self, store, owner, upload_id):
         if type(upload_id) is not int or not 1 <= upload_id <= (1 << 63) - 1:

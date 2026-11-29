@@ -135,7 +135,8 @@ class WebWorkbenchTest(unittest.TestCase):
         self.assertNotIn('id="jsonPane"', html)
         self.assertIn('id="localeZhButton"', html)
         self.assertIn('id="workspaceLocaleSwitch"', html)
-        self.assertIn("咨询师工作台登录", html)
+        self.assertIn('aria-labelledby="loginTitle"', html)
+        self.assertIn('id="loginTitle"', html)
         self.assertIn("demo / demo123", html)
 
     def test_resolve_download_path_allows_agent_runs_file(self):
@@ -3827,7 +3828,10 @@ class WebWorkbenchTest(unittest.TestCase):
         serialized = json.dumps(payload, ensure_ascii=False)
         self.assertEqual(status, 200)
         self.assertNotIn("usage", serialized.lower())
-        self.assertNotIn("deepseek-private", serialized)
+        self.assertEqual(payload["model_attribution"], {
+            "model_id": "deepseek-private", "display_name": "DeepSeek private", "source": "configured",
+        })
+        self.assertNotIn("metadata", payload)
         self.assertNotIn("selected_rag_chunks", serialized)
         self.assertNotIn("run_dir", payload)
         self.assertNotIn(str(run_dir), serialized)

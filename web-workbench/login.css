@@ -1,0 +1,257 @@
+/* Approved dawn/bridge concept. This surface intentionally keeps its warm paper
+   and ocean-blue palette; the authenticated workspace retains its own tokens. */
+.login-overlay {
+  --login-ink: #07516a;
+  --login-paper: #fcf4e7;
+  --login-accent: #00536b;
+  display: block;
+  padding: 0;
+  overflow: auto;
+  color: var(--login-ink);
+  background: var(--login-paper);
+  backdrop-filter: none;
+  isolation: isolate;
+}
+.login-art {
+  position: absolute;
+  inset: auto 0 0 auto;
+  z-index: -1;
+  width: auto;
+  max-width: 100%;
+  height: 100%;
+  object-fit: contain;
+  object-position: right bottom;
+  pointer-events: none;
+  user-select: none;
+}
+.login-overlay .login-drop {
+  position: absolute;
+  top: max(64px, calc(50dvh - 299px));
+  left: 6%;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: clamp(280px, 20.45vw, 360px);
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transform: none;
+}
+.login-overlay .login-drop::before { content: none; }
+.login-overlay .login-copy { position: relative; top: -7px; display: block; margin-bottom: 30px; }
+.login-overlay .login-copy h1 {
+  color: var(--login-ink);
+  font-size: clamp(30px, 2.42vw, 42px);
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: 0;
+}
+.login-overlay .login-copy p {
+  margin-top: 8px;
+  color: var(--login-ink);
+  font-size: clamp(17px, 1.345vw, 22px);
+  line-height: 30px;
+  white-space: nowrap;
+}
+.login-fields { display: grid; gap: 32px; }
+.login-overlay .login-field,
+.login-overlay .login-field > label {
+  display: grid;
+  gap: 6px;
+  color: var(--login-ink);
+  font-size: 14px;
+  line-height: 20px;
+}
+.login-overlay .login-field > span:first-child,
+.login-overlay .login-remember > span { color: var(--login-ink); font-size: inherit; }
+.login-overlay .login-input-wrap { position: relative; display: block; color: var(--login-ink); }
+.login-overlay .login-drop input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  height: 48px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid #71868d66;
+  border-radius: 4px;
+  outline: 0;
+  color: var(--login-ink);
+  background: #fffaf12b;
+  box-shadow: none;
+  font-size: 16px;
+  line-height: 24px;
+  transition: background-color 180ms, border-color 180ms, box-shadow 180ms;
+}
+.login-overlay .login-input-wrap input:not([type="checkbox"]) { padding-left: 42px; }
+.login-overlay .login-input-wrap #loginPassword { padding-right: 46px; }
+.login-overlay .login-drop input::placeholder { color: #929a9b; opacity: 1; }
+.login-overlay .login-drop input:not([type="checkbox"]):focus {
+  border-color: var(--login-accent);
+  background: #fffaf178;
+  box-shadow: 0 0 0 3px #00536b14;
+}
+.login-field-icon {
+  position: absolute;
+  top: 50%;
+  left: 13px;
+  width: 17px;
+  height: 17px;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+.login-overlay .login-eye {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 44px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--login-ink);
+  cursor: pointer;
+}
+.login-eye svg { width: 20px; height: 20px; }
+.login-eye-slash { opacity: 0; transition: opacity 160ms; }
+.login-eye[aria-pressed="true"] .login-eye-slash { opacity: 1; }
+.login-options { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 19px; min-height: 28px; }
+.login-overlay .login-remember { display: inline-flex; flex-direction: row; align-items: center; gap: 10px; color: var(--login-ink); font-size: 13px; cursor: pointer; }
+.login-overlay .login-remember input {
+  appearance: none;
+  position: relative;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--login-ink);
+  border-radius: 2px;
+  background: #fff8ee66;
+  cursor: pointer;
+  transition: background-color 160ms, box-shadow 160ms, scale 160ms;
+}
+.login-remember input:checked { background: var(--login-accent); box-shadow: inset 0 0 0 3px var(--login-paper); }
+.login-remember input:active { scale: .9; }
+.login-overlay .login-text-button,
+.login-footer button {
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  color: var(--login-ink);
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.login-overlay #loginSubmitButton {
+  display: block;
+  width: 100%;
+  height: 50px;
+  min-height: 50px;
+  margin-top: 27px;
+  padding: 0 16px;
+  border: 1px solid #00536b;
+  border-radius: 4px;
+  color: #fff;
+  background: var(--login-accent);
+  box-shadow: none;
+  font-size: 20px;
+  font-weight: 400;
+  letter-spacing: .05em;
+  transition: background-color 180ms, box-shadow 180ms, scale 180ms var(--ease-out);
+}
+.login-overlay #loginSubmitButton::before { content: none; }
+.login-overlay #loginSubmitButton:hover { background: #06485d; box-shadow: 0 6px 20px #00536b18; scale: 1.015; }
+.login-overlay #loginSubmitButton:active { scale: .985; }
+.login-overlay #loginSubmitButton:disabled { opacity: .65; cursor: wait; scale: 1; }
+.login-overlay .login-message { margin-top: 12px; color: var(--login-ink); font-size: 13px; line-height: 1.65; }
+.login-overlay .login-message:empty { display: none; }
+.login-overlay #loginCredentialHint,
+.login-overlay #replayIntroButton { display: none !important; }
+.login-overlay #authModeHint { display: none; }
+.login-overlay[data-auth-mode="signup"] #authModeHint { display: block; }
+.login-overlay .auth-segment { margin-bottom: 18px; padding: 4px; border: 1px solid #07516a22; border-radius: 5px; background: #fff7eb66; }
+.login-overlay .auth-segment .ghost-button { border-radius: 3px; color: var(--login-ink); font-size: 13px; }
+.login-overlay .auth-segment .ghost-button:disabled { background: #fffaf1bb; box-shadow: none; }
+.login-footer { position: absolute; left: 6%; bottom: 17px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 24px; color: var(--login-ink); font-size: 12px; }
+.login-footer button { font-size: 12px; min-height: 24px; }
+.login-footer > span { opacity: .75; }
+.login-overlay button:focus-visible,
+.login-overlay input[type="checkbox"]:focus-visible { outline: 2px solid var(--login-ink); outline-offset: 4px; }
+.login-overlay .login-eye:hover,
+.login-overlay .login-text-button:hover,
+.login-footer button:hover { color: #007a98; background: transparent; box-shadow: none; }
+.login-eye, .login-text-button, .login-footer button, .login-info-close { transition: color 160ms, scale 160ms var(--ease-out); }
+.login-eye:hover, .login-text-button:hover, .login-footer button:hover, .login-info-close:hover { scale: 1.025; }
+.login-eye:active, .login-text-button:active, .login-footer button:active, .login-info-close:active { scale: .97; }
+body:has(.login-overlay:not(.hidden)) { overflow: hidden; }
+body:has(.login-overlay:not(.hidden)) .global-locale-switch { top: 20px; right: 24px; gap: 8px; padding: 2px; border: 0; background: transparent; backdrop-filter: none; box-shadow: none; }
+body:has(.login-overlay:not(.hidden)) .global-locale-switch .locale-pill { min-width: 36px; min-height: 28px; border-radius: 3px; color: #07516a99; background: transparent; box-shadow: none; font-size: 12px; }
+body:has(.login-overlay:not(.hidden)) .global-locale-switch .active { color: #07516a; text-decoration: underline; text-underline-offset: 5px; }
+
+.login-info-dialog { position: fixed; width: min(420px, calc(100vw - 40px)); max-height: calc(100dvh - 48px); margin: auto; padding: 32px; border: 1px solid #07516a20; border-radius: 12px; color: #07516a; background: #fcf6ed; box-shadow: 0 20px 80px #07364d26; opacity: 0; translate: 0 8px; transition: opacity 200ms, translate 260ms var(--ease-out), display 260ms allow-discrete, overlay 260ms allow-discrete; }
+.login-info-dialog[open] { opacity: 1; translate: 0 0; }
+.login-info-dialog::backdrop { background: #082b4150; backdrop-filter: blur(6px); opacity: 0; transition: opacity 200ms, display 260ms allow-discrete, overlay 260ms allow-discrete; }
+.login-info-dialog[open]::backdrop { opacity: 1; }
+.login-info-dialog h2 { margin: 0 28px 16px 0; font-size: 22px; font-weight: 600; }
+.login-info-dialog p { margin: 0; font-size: 14px; line-height: 1.8; white-space: pre-line; }
+.login-info-close { position: absolute; top: 16px; right: 16px; display: grid; place-items: center; width: 32px; height: 32px; min-height: 0; padding: 6px; border: 0; border-radius: 4px; color: inherit; background: transparent; cursor: pointer; }
+.login-info-close svg { width: 20px; height: 20px; }
+
+/* Staggered entry and a coordinated exit preserve the illustration as a single
+   plane: no independent bobbing people or continuously moving text. */
+.login-copy, .login-fields, .login-options, .login-overlay #loginSubmitButton, .login-footer { opacity: 1; translate: 0 0; transition: opacity 280ms, translate 440ms var(--ease-out); }
+.login-overlay #loginSubmitButton { transition: opacity 280ms, translate 440ms var(--ease-out), background-color 180ms, box-shadow 180ms, scale 180ms var(--ease-out); }
+.login-overlay.hidden .login-copy,
+.login-overlay.hidden .login-fields,
+.login-overlay.hidden .login-options,
+.login-overlay.hidden #loginSubmitButton,
+.login-overlay.hidden .login-footer { opacity: 0; translate: 0 -6px; }
+@starting-style {
+  .login-overlay:not(.hidden) .login-copy,
+  .login-overlay:not(.hidden) .login-fields,
+  .login-overlay:not(.hidden) .login-options,
+  .login-overlay:not(.hidden) #loginSubmitButton,
+  .login-overlay:not(.hidden) .login-footer { opacity: 0; translate: 0 8px; }
+  .login-info-dialog[open], .login-info-dialog[open]::backdrop { opacity: 0; }
+}
+@media (min-width: 701px) and (max-height: 740px) {
+  .login-overlay .login-drop { top: max(52px, calc(50dvh - 299px)); width: 280px; }
+  .login-overlay .login-copy { margin-bottom: 24px; }
+  .login-fields { gap: 22px; }
+  .login-options { margin-top: 14px; }
+  .login-overlay #loginSubmitButton { margin-top: 18px; }
+}
+@media (min-width: 701px) and (max-width: 1150px) {
+  /* At tablet/windowed widths, retain readable controls and move the complete
+     illustration to the right instead of covering the crowd with the form. */
+  .login-art { inset: auto 0 0 auto; width: 66%; height: auto; object-fit: contain; mask-image: linear-gradient(to bottom, transparent, #000 10%); }
+  .login-overlay .login-drop { top: max(72px, calc(50dvh - 224px)); width: 280px; }
+}
+@media (max-width: 700px) {
+  .login-overlay { display: flex; flex-direction: column; min-height: 100dvh; }
+  .login-art { position: relative; inset: auto; order: 1; flex: 0 0 auto; width: 100%; height: auto; margin-top: auto; object-fit: contain; mask-image: linear-gradient(to bottom, transparent, #000 10%); }
+  .login-overlay .login-drop { position: relative; top: auto; left: auto; order: 0; flex: 0 0 auto; width: calc(100% - 64px); max-width: 360px; margin: 92px auto 36px; }
+  .login-overlay .login-copy { margin-bottom: 30px; }
+  .login-overlay .login-copy h1 { font-size: 34px; }
+  .login-overlay .login-copy p { font-size: 17px; }
+  .login-fields { gap: 24px; }
+  .login-options { margin-top: 16px; }
+  .login-overlay #loginSubmitButton { margin-top: 22px; }
+  .login-footer { position: relative; inset: auto; order: 2; flex: 0 0 auto; width: 100%; margin: 4px 0 12px; justify-content: center; gap: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-overlay *, .login-info-dialog::backdrop { transition-duration: 0s !important; animation: none !important; }
+}

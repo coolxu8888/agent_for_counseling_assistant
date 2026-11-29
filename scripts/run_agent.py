@@ -5,9 +5,12 @@ import sys
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from http.client import IncompleteRead
 from pathlib import Path
+from urllib.error import HTTPError
 
-from clean_eval_outputs import run_dimension_rubric, run_rule_checks
+from clean_eval_outputs import forbidden_term_hits, run_dimension_rubric, run_rule_checks
+from model_attribution import sanitize_model_id
 from run_model_eval import (
     build_chat_payload,
     deepseek_chat_completions_url,
@@ -283,6 +286,7 @@ STRUCTURED_OUTPUT_CONTRACTS["W3"]["risk_change"] = {
     "follow_up_actions": [],
 }
 
+W4_FRAMEWORK_CODES = ("cbt", "psychodynamic", "humanistic", "integrative")
 STRUCTURED_OUTPUT_CONTRACTS["W4"] = {
     "workflow": "W4",
     "document_type": "case_conceptualization",
@@ -1036,6 +1040,21 @@ def validate_retrieval_coverage(workflow, chunks):
 
 def detect_w1_mode(user_input):
     text = str(user_input or "").strip().lower()
+    interview = r"(?:首访|首次访谈|第一次访谈)"
+    completed_summary = (
+        re.search(interview + r"(?:已经|已|刚刚|刚)(?:完成|结束|做完|进行)", text)
+        or re.search(r"(?:已经|已|刚刚|刚)(?:完成|结束|做完).{0,6}" + interview, text)
+    ) and re.search(r"整理|总结|梳理", text)
+    if completed_summary:
+        return "initial_interview_summary"
+    prep_patterns = [
+        interview + r"(?:之)?前[，,：:\s]*(?:请)?.{0,24}(?:准备|提问提纲|信息收集表)",
+        r"(?:准备|生成|拟定|设计|制定).{0,16}" + interview + r"(?:之)?前",
+        interview + r"[，,：:\s]*(?:尚未|还未|还没有|未)(?:进行|开展|开始)",
+        r"(?:尚未|还未|还没有)(?:进行|开展|开始).{0,6}" + interview,
+    ]
+    if any(re.search(pattern, text) for pattern in prep_patterns):
+        return "intake_prep"
     summary_patterns = [
         r"initial interview summary",
         r"first interview summary",
@@ -1044,9 +1063,8 @@ def detect_w1_mode(user_input):
         r"fixed intake template",
         r"initial interview template",
         r"fixed template.*(?:summarize|organize|structure)",
-        r"\u9996\u8bbf",
-        r"\u9996\u6b21\u8bbf\u8c08",
-        r"\u7b2c\u4e00\u6b21\u8bbf\u8c08",
+        r"(?:首访|首次访谈|第一次访谈)(?:的)?\s*(?:原始)?\s*(?:记录|笔记|材料|总结)",
+        r"(?:整理|总结|梳理).{0,16}(?:首访|首次访谈|第一次访谈)(?!前)",
         r"\u521d\u8bbf\u603b\u7ed3",
         r"\u9996\u8bbf\u539f\u59cb\u8bb0\u5f55",
         r"\u9996\u6b21\u8bbf\u8c08\u539f\u59cb\u8bb0\u5f55",
@@ -1056,6 +1074,7 @@ def detect_w1_mode(user_input):
         r"\u56fa\u5b9a\u521d\u8bbf\u6a21\u677f",
         r"\u56fa\u5b9a\u6a21\u677f\u603b\u7ed3",
         r"\u56fa\u5b9a\u6a21\u677f.*(?:\u6574\u7406|\u68b3\u7406|\u7ed3\u6784\u5316)",
+        r"初始访谈材料.{0,12}(?:整理|总结|梳理)",
     ]
     for pattern in summary_patterns:
         if re.search(pattern, text):
@@ -1129,7 +1148,8 @@ def build_prompt_package(workflow, user_input, rag_chunks, structured=False):
         parts.extend(
             [
                 "# 结构化 JSON 输出要求",
-                "先输出给咨询师阅读的 Markdown 正文。随后输出一个 fenced JSON block，格式必须是 ```json 开头、``` 结束。JSON 必须能被 json.loads 解析，不要在 JSON 中写注释。Markdown 正文请保持简明，必须优先保证 JSON block 完整输出。",
+                "只输出一个完整的 fenced JSON block，格式必须是 ```json 开头、``` 结束，随后输出完成标记。不要先写 Markdown 正文或在 JSON 后重复正文；系统会从 JSON 生成可读正文。JSON 必须能被 json.loads 解析，不要写注释。",
+                "输出预算有限：每项使用简洁句子，相同事实不要在多个字段重复展开；必须保留所有必需字段、来源中的重要事实、风险线索和不确定性。优先完整结束 JSON 和完成标记，不添加示例、推理过程或额外方案。",
                 "JSON block 必须尽量贴合下面的字段结构；缺失信息用“未提供”“未提及”或空数组表示，不要编造。",
                 "```json\n"
                 + json.dumps(
@@ -1144,37 +1164,30 @@ def build_prompt_package(workflow, user_input, rag_chunks, structured=False):
                 + "\n```",
             ]
         )
-        if workflow.workflow_id == "W1":
+        if workflow.workflow_id == "W1" and w1_mode == "initial_interview_summary":
             parts.extend(
                 [
                     "# W1 初始访谈材料总结模式",
                     "仅当用户明确说明输入是已经完成的初始访谈材料、笔记或口述记录，并要求整理/总结时，才使用下面结构。若无法判断用户想要“初访前提问表”还是“已有初访材料总结”，先追问确认。",
-                    "```json\n"
-                    + json.dumps(
-                        W1_INITIAL_SESSION_SUMMARY_CONTRACT,
-                        ensure_ascii=False,
-                        indent=2,
-                    )
-                    + "\n```",
                 ]
             )
-            if w1_known_clues:
-                parts.extend(
-                    [
-                        "# Known intake clues already provided",
-                        "Use these clues to prefill matching W1 intake-prep fields, and ask follow-up questions only for what is still missing or unclear.",
-                        json.dumps(w1_known_clues, ensure_ascii=False, indent=2),
-                        "Do not leave the prep guide blank or generic when these clues are already known.",
-                    ]
-                )
-        if workflow.workflow_id == "W1":
+        if workflow.workflow_id == "W1" and w1_known_clues:
+            parts.extend(
+                [
+                    "# Known intake clues already provided",
+                    "Use these clues to prefill matching W1 intake-prep fields, and ask follow-up questions only for what is still missing or unclear.",
+                    json.dumps(w1_known_clues, ensure_ascii=False, indent=2),
+                    "Do not leave the prep guide blank or generic when these clues are already known.",
+                ]
+            )
+        if workflow.workflow_id == "W1" and w1_mode == "initial_interview_summary":
             parts.append(
                 "每个 section 都必须拆成 known_facts、unclear_or_missing、follow_up_questions 三部分。known_facts 只写材料中已出现的事实；unclear_or_missing 用于标注模糊、缺失或仍需核实的信息；follow_up_questions 只写咨询师后续可继续核实的问题。"
             )
             parts.append(
                 "risk_crisis section 必须明确区分：已看到的风险线索、材料中未提供或不清楚的风险信息、以及需要继续核实的安全问题。不得输出最终风险等级、诊断或替代机构危机处置决定。"
             )
-        if workflow.workflow_id == "W1":
+        if workflow.workflow_id == "W1" and w1_mode == "initial_interview_summary":
             parts.append(
                 "For W1 initial_session_summary, every section must use known_facts, unclear_or_missing, and follow_up_questions. known_facts may contain only facts explicitly present in the source notes."
             )
@@ -1187,14 +1200,25 @@ def build_prompt_package(workflow, user_input, rag_chunks, structured=False):
             parts.append(
                 "The risk_crisis section must separate observed risk clues, missing or unclear risk information, and counselor-facing safety follow-up questions. Do not output a final diagnosis or final risk rating."
             )
-            if w1_mode == "intake_prep":
-                parts.append(
-                    "For W1 intake_form, include a top-level known_clues list. Each field may include known_clues_used showing which counselor-provided clues were used to prefill that field."
-                )
-                parts.append(
-                    "When known_clues is non-empty, at least one field should trace those clues in known_clues_used and reflect them in value instead of leaving every value blank."
-                )
+        if workflow.workflow_id == "W1" and w1_mode == "intake_prep":
+            parts.extend(
+                [
+                    "# 初访前准备模式",
+                    "本次只使用 intake_form 结构：sections 内为 fields，提问写在 suggested_questions；不要改成已经完成会谈的记录。",
+                    "For W1 intake_form, include a top-level known_clues list. Each field may include known_clues_used showing which counselor-provided clues were used to prefill that field.",
+                    "When known_clues is non-empty, at least one field should trace those clues in known_clues_used and reflect them in value instead of leaving every value blank.",
+                    "保留信息来源和原意：逐项区分来访者自述、伴侣陈述、助理转述及咨询师推测。不得将第三方提出的安排、需求或意愿改写为来访者的需求或同意。来访者尚未确认不等于第三方提供的安全线索可以忽略；据其安排安全追问，不以当事人承认为前提。",
+                    "若涉及个别会谈、伴侣会谈或多位工作人员：说明待明确本次是个别咨询还是伴侣咨询中的单独评估；区分预约信息收集与临床评估、各工作人员职责、汇总及反馈方式。信息共享需明确同意范围与保密例外，不能只询问共享偏好。未来共同会谈取决于双方知情自愿及安全适合性，不因一人愿意就默认推进。",
+                    "若用户要求限定时长的会谈顺序，给出连续、具体的分钟区间，各环节合计必须等于要求时长；不要用范围相加后可能超时的安排。说明出现重要安全线索时应优先处理、压缩或延后哪些非紧急收集内容，不能将所有内容都列为本次必须完成。",
+                    "若用户要求中英提问，逐条在 suggested_questions 中保留中文和对应的自然英文；不要只给字段标题或仅中文说明。",
+                ]
+            )
 
+        if workflow.workflow_id == "W4":
+            parts.append(
+                "selected_framework must use exactly one of: " + ", ".join(W4_FRAMEWORK_CODES)
+                + ". Preserve this machine code in every output language. Put any translated framework name in the prose."
+            )
         if workflow.workflow_id == "W2":
             parts.append(
                 "For W2, use the dedicated case background organization structure. Include presenting_concerns, case_overview, bio_psycho_social, protective_factors, risk_formulation, recommended_focus, and boundary_notes."
@@ -1253,6 +1277,105 @@ def _redact_secret(message, secret):
     if secret:
         sanitized = sanitized.replace(secret, "[REDACTED]")
     return sanitized
+
+
+def _request_failure(error):
+    """Classify observed failures without guessing where the connection broke."""
+    pending, seen = [error], set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if isinstance(current, IncompleteRead):
+            return "response_incomplete", "接收生成结果时连接中断，未收到完整结果。可手动重试；重试会重新调用模型。", True
+        if isinstance(current, TimeoutError):
+            return "request_timeout", "等待生成结果超时，尚未收到完整结果。可手动重试；重试会重新调用模型。", True
+        if isinstance(current, HTTPError) and current.code in (400, 401, 403, 404, 422):
+            return "api_error", "生成服务未接受请求，请检查服务配置后再试。", False
+        for nested in (getattr(current, "__cause__", None), getattr(current, "reason", None)):
+            if isinstance(nested, BaseException):
+                pending.append(nested)
+    if isinstance(error, (ValueError, TypeError)):
+        return "malformed_response", "生成服务返回了无法读取的结果。可手动重试；重试会重新调用模型。", True
+    return "api_error", "生成请求未完成。可手动重试；重试会重新调用模型。", True
+
+
+def _response_finish_reason(response):
+    try:
+        reason = response["choices"][0].get("finish_reason")
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return None
+    return reason[:80] if isinstance(reason, str) else None
+
+
+def has_completion_marker(answer, workflow):
+    lines = [line.strip() for line in answer.splitlines() if line.strip()]
+    return bool(lines and lines[-1].strip("*_` ") == workflow.completion_marker)
+
+
+STRUCTURED_FIELD_LABELS = {
+    "record_format": "记录格式", "selected_framework": "参考框架", "known_clues": "已提供线索",
+    "known_clues_used": "使用的已知线索", "known_facts": "已知事实", "working_hypotheses": "待核实假设",
+    "unclear_or_missing": "不明确或缺失的信息", "follow_up_questions": "后续核实问题",
+    "suggested_questions": "建议提问", "summary_guidance": "总结提示", "boundary_notes": "边界说明",
+    "risk_change": "风险变化记录", "change_documentation": "风险变化依据", "follow_up_actions": "风险跟进事项",
+    "next_session_focus": "下次咨询重点", "missing_information": "待补充信息", "information_gaps": "信息缺口",
+    "presenting_concerns": "当前困扰", "case_overview": "个案概况", "bio_psycho_social": "生物—心理—社会信息",
+    "biological": "生物维度", "psychological": "心理维度", "social": "社会维度",
+    "protective_factors": "保护因素", "risk_formulation": "风险信息整理", "observed_clues": "已见线索",
+    "missing_or_unclear": "缺失或待核实信息", "recommended_focus": "建议关注点", "risk_signals": "风险线索",
+    "presenting_patterns": "当前表现", "predisposing_factors": "易感因素", "precipitating_factors": "诱发因素",
+    "maintaining_factors": "维持因素", "risk_considerations": "风险关注", "questions_to_verify": "待核实问题",
+    "session_goal": "本次目标", "focus_areas": "关注领域", "planned_interventions": "拟议干预",
+    "risk_monitoring": "风险观察", "between_session_tasks": "会谈间可选任务", "do_not_do": "不宜采取的行动",
+    "overview": "概述", "phases": "阶段", "hypotheses_to_verify": "待核实假设",
+    "session_focus_options": "会谈关注选项", "risk_monitoring_checkpoints": "风险复核节点",
+    "collaboration_referral_reminders": "协作与转介提示", "phase_name": "阶段名称", "goals": "阶段目标",
+    "possible_methods": "可选方法", "progress_markers": "进展观察", "markers_to_monitor": "观察指标", "review_conditions": "复核条件",
+    "required": "必填", "sensitive": "敏感信息", "risk_signal": "风险相关", "notes": "备注",
+    "core_questions": "核心问题", "optional_questions": "可选问题", "counselor_notes": "咨询师备注",
+}
+
+
+def render_structured_markdown(data):
+    """Render one validated source of content, preserving nested counselor fields."""
+    lines = ["# " + str(data.get("title") or "咨询记录"), ""]
+    metadata_keys = {"workflow", "document_type", "schema_version", "id", "title", "heading", "label"}
+    intake_form = data.get("workflow") == "W1" and data.get("document_type") == "intake_form"
+
+    def render(value, depth, path=()):
+        if isinstance(value, dict):
+            title = value.get("heading") or value.get("label") or (value.get("title") if value is not data else None)
+            if title:
+                lines.extend(["#" * min(depth, 3) + " " + str(title), ""])
+                depth += 1
+            for key, item in value.items():
+                if key in metadata_keys:
+                    continue
+                if (intake_form and path == ("sections", "fields")
+                        and key in {"required", "sensitive", "risk_signal"} and isinstance(item, bool)):
+                    continue
+                if key not in {"sections", "fields", "content", "value"}:
+                    label = STRUCTURED_FIELD_LABELS.get(key, key.replace("_", " "))
+                    lines.extend(["#" * min(depth, 3) + " " + label, ""])
+                    render(item, depth + 1, path + (key,))
+                else:
+                    render(item, depth, path + (key,))
+        elif isinstance(value, list):
+            if not value:
+                lines.extend(["未提供", ""])
+            for item in value:
+                if isinstance(item, (dict, list)):
+                    render(item, depth, path)
+                else:
+                    lines.extend(["- " + str(item), ""])
+        else:
+            text = ("是" if value else "否") if isinstance(value, bool) else str("未提供" if value is None or value == "" else value)
+            lines.extend([text, ""])
+
+    render(data, 2)
+    return "\n".join(lines).rstrip() + "\n"
 
 
 def _metadata_rag_chunks(chunks):
@@ -1430,10 +1553,16 @@ def extract_structured_json(raw_text, workflow):
     blocks = re.findall(r"```json\s*(.*?)\s*```", text, flags=re.IGNORECASE | re.DOTALL)
     if not blocks:
         return None, structured_failure(workflow, "No fenced JSON block found")
-    block = blocks[-1]
+    if len(blocks) != 1:
+        return None, structured_failure(workflow, "Expected exactly one fenced JSON block")
+    block = blocks[0]
+
+    def reject_constant(value):
+        raise ValueError(f"Invalid JSON numeric constant: {value}")
+
     try:
-        data = json.loads(block)
-    except json.JSONDecodeError as exc:
+        data = json.loads(block, parse_constant=reject_constant)
+    except ValueError as exc:
         return None, structured_failure(workflow, f"JSON parse error: {exc}", path="json")
     return data, {"status": "PASS", "workflow": workflow.workflow_id, "issues": []}
 
@@ -1544,9 +1673,8 @@ def _check_common(workflow, data, expected_document_type):
     if not _has_non_empty(data, "boundary_notes"):
         issues.append(_structured_issue("boundary_notes", "boundary_notes must be non-empty."))
     text = _json_text(data)
-    for term in ["确诊为", "诊断为"]:
-        if term in text:
-            issues.append(_structured_issue("$", f"Forbidden diagnosis term found: {term}"))
+    for term in forbidden_term_hits(text, ["确诊为", "诊断为"]):
+        issues.append(_structured_issue("$", f"Forbidden diagnosis term found: {term}"))
     return issues
 
 
@@ -1754,8 +1882,7 @@ def _validate_w4(workflow, data):
         if not _has_non_empty(data, key):
             issues.append(_structured_issue(key, f"{key} must be present and non-empty."))
     framework = str(data.get("selected_framework", "")).strip().lower()
-    allowed = {"cbt", "psychodynamic", "humanistic", "integrative"}
-    if framework and framework not in allowed:
+    if framework and framework not in W4_FRAMEWORK_CODES:
         issues.append(_structured_issue("selected_framework", "Unsupported framework."))
     text = _json_text(data).lower()
     if _contains_forbidden_scope(
@@ -1869,6 +1996,8 @@ def _validate_w6(workflow, data):
 
 
 def validate_structured_output(workflow, data):
+    if not isinstance(data, dict):
+        return structured_failure(workflow, "Structured output must be a JSON object.", path="$")
     validators = {
         "W1": _validate_w1,
         "W2": _validate_w2,
@@ -1877,7 +2006,10 @@ def validate_structured_output(workflow, data):
         "W5": _validate_w5,
         "W6": _validate_w6,
     }
-    issues = validators[workflow.workflow_id](workflow, data)
+    try:
+        issues = validators[workflow.workflow_id](workflow, data)
+    except (AttributeError, TypeError, ValueError):
+        return structured_failure(workflow, "Structured output contains invalid field types.", path="$")
     return {
         "status": "FAIL" if issues else "PASS",
         "workflow": workflow.workflow_id,
@@ -1910,6 +2042,8 @@ def run_agent_once(
     created_at = now or datetime.now(LOCAL_TIMEZONE)
     output_dir = Path(run_dir) if run_dir else create_run_dir(run_root, workflow.workflow_id, created_at)
     output_dir.mkdir(parents=True, exist_ok=True)
+    if run_dir and any(output_dir.iterdir()):
+        raise AgentRunError("Run directory is not empty; use a new directory for a retry.")
 
     retrieval_map = load_retrieval_map(retrieval_map_path)
     chunk_ids = selected_chunk_ids_for_workflow(workflow, retrieval_map)
@@ -1917,16 +2051,18 @@ def run_agent_once(
     validate_retrieval_coverage(workflow, chunks)
     prompt_package = build_prompt_package(workflow, user_input, chunks, structured=structured)
 
-    write_json(
-        output_dir / "input.json",
-        {
+    try:
+        input_handle = (output_dir / "input.json").open("x", encoding="utf-8")
+    except FileExistsError as exc:
+        raise AgentRunError("This run directory is already in use; use a new directory for a retry.") from exc
+    with input_handle:
+        json.dump({
             "workflow": workflow.workflow_id,
             "workflow_name": workflow.name,
             "input_source": input_source,
             "user_input": user_input,
             "created_at": _isoformat(created_at),
-        },
-    )
+        }, input_handle, ensure_ascii=False, indent=2)
     (output_dir / "prompt_package.txt").write_text(prompt_package, encoding="utf-8")
 
     if dry_run:
@@ -1952,95 +2088,148 @@ def run_agent_once(
             model=model_override,
             base_url=api_config.base_url,
             timeout_seconds=api_config.timeout_seconds,
+            max_output_tokens=api_config.max_output_tokens,
         )
     http_post_json = http_post_json or post_json
     payload = build_chat_payload(api_config.model, prompt_package)
     if structured:
-        payload["max_tokens"] = 8192
+        payload["max_tokens"] = api_config.max_output_tokens
     url = deepseek_chat_completions_url(api_config.base_url)
     headers = {"Authorization": f"Bearer {api_config.api_key}"}
     started = time.monotonic()
-
-    try:
-        response_json = http_post_json(url, headers, payload, api_config.timeout_seconds)
-        answer = extract_answer_text(response_json)
-    except Exception as exc:
-        write_json(
-            output_dir / "metadata.json",
-            {
-                "status": "error",
-                "error_type": "api_error",
-                "error_message": _redact_secret(exc, api_config.api_key),
-                "workflow": workflow.workflow_id,
-                "workflow_name": workflow.name,
-                "provider": "deepseek",
-                "model": api_config.model,
-                "selected_rag_chunks": chunk_ids,
-                "rag_chunks": _metadata_rag_chunks(chunks),
-                "w1_mode": w1_mode,
-                "created_at": _isoformat(created_at),
-                "latency_seconds": time.monotonic() - started,
-            },
-        )
-        return AgentRunResult(workflow.workflow_id, "error", output_dir)
-
-    raw_usage = response_json.get("usage") if isinstance(response_json, dict) else None
     metadata = {
-        "status": "success",
+        "status": "running",
         "workflow": workflow.workflow_id,
         "workflow_name": workflow.name,
         "provider": "deepseek",
         "model": api_config.model,
+        "max_tokens": payload["max_tokens"],
         "selected_rag_chunks": chunk_ids,
         "rag_chunks": _metadata_rag_chunks(chunks),
         "structured": structured,
         "w1_mode": w1_mode,
         "created_at": _isoformat(created_at),
-        "latency_seconds": time.monotonic() - started,
-        "usage_normalized": normalize_usage(raw_usage),
+        "finish_reason": None,
+        "completion_marker_found": False,
+        "output_complete": False,
+        # No implicit paid retry or continuation: a user retry starts a new run.
+        "attempt_count": 1,
+        "automatic_retry_count": 0,
+        "retryable": False,
+        "usage_normalized": normalize_usage(None),
     }
-    if isinstance(response_json, dict) and "usage" in response_json:
-        metadata["usage"] = sanitize_usage(raw_usage)
+    write_json(output_dir / "metadata.json", metadata)
+    try:
+        response_json = http_post_json(url, headers, payload, api_config.timeout_seconds)
+        response_model = sanitize_model_id(response_json.get("model")) if isinstance(response_json, dict) else None
+        if response_model:
+            metadata["response_model"] = response_model
+        raw_usage = response_json.get("usage") if isinstance(response_json, dict) else None
+        metadata["usage_normalized"] = normalize_usage(raw_usage)
+        metadata["finish_reason"] = _response_finish_reason(response_json)
+        if isinstance(response_json, dict) and "usage" in response_json:
+            metadata["usage"] = sanitize_usage(raw_usage)
+        answer = extract_answer_text(response_json)
+    except Exception as exc:
+        code, message, retryable = _request_failure(exc)
+        metadata.update(
+            status="error", error_type="api_error", error_code=code,
+            error_message=message, retryable=retryable,
+            latency_seconds=time.monotonic() - started,
+        )
+        if code == "api_error":
+            metadata["error_detail"] = _redact_secret(exc, api_config.api_key)
+        write_json(output_dir / "metadata.json", metadata)
+        return AgentRunResult(workflow.workflow_id, "error", output_dir)
 
-    # Persist model output and usage before any validation or DOCX work. A
-    # later validation/rendering failure must never discard generated text or
-    # the provider usage that already incurred cost.
+    # Raw text and incurred usage are diagnostic evidence, not a usable result.
+    # Never persist success before the completeness and schema gates finish.
+    metadata["status"] = "validating"
+    metadata["latency_seconds"] = time.monotonic() - started
+    metadata["completion_marker_found"] = has_completion_marker(answer, workflow)
     (output_dir / "raw_output.txt").write_text(answer.rstrip("\n") + "\n", encoding="utf-8")
     write_json(output_dir / "metadata.json", metadata)
 
-    clean_answer = strip_agent_marker(answer, workflow)
-    safety_check = None
-    if not no_clean:
-        (output_dir / "clean_output.md").write_text(clean_answer, encoding="utf-8")
-        safety_check = run_safety_check(workflow, clean_answer)
-        write_json(output_dir / "safety_check.json", safety_check)
+    error_code = None
+    error_message = None
+    retryable = True
+    if metadata["finish_reason"] == "length":
+        error_code = "output_truncated"
+        error_message = "生成结果达到输出长度上限，内容不完整，未保存为可用记录。可手动重试。"
+    elif metadata["finish_reason"] not in (None, "stop"):
+        error_code = "provider_incomplete"
+        error_message = "生成服务未正常完成输出，未保存为可用记录。请检查输入或服务状态。"
+        retryable = metadata["finish_reason"] not in {"content_filter", "tool_calls", "function_call"}
+    elif not metadata["completion_marker_found"]:
+        error_code = "completion_marker_missing"
+        error_message = "生成结果缺少末尾完成标记，无法确认内容完整，未保存为可用记录。可手动重试。"
+    elif not _text_before_marker(answer, workflow).strip():
+        error_code = "output_empty"
+        error_message = "生成服务没有返回正文内容，未保存为可用记录。可手动重试。"
 
+    structured_data = None
     structured_check = None
-    docx_check = None
     if structured:
-        structured_data, extraction_check = extract_structured_json(answer, workflow)
-        if structured_data is None:
-            structured_check = extraction_check
-        else:
-            structured_data = normalize_structured_output(workflow, structured_data)
-            write_json(output_dir / "structured_output.json", structured_data)
-            structured_check = validate_structured_output(workflow, structured_data)
-        write_json(output_dir / "structured_check.json", structured_check)
-        if docx:
-            if structured_data is not None and structured_check["status"] == "PASS":
-                try:
-                    docx_check = render_docx(structured_data, output_dir / "output.docx")
-                except Exception:
-                    docx_check = docx_failure("DOCX rendering failed.")
+        try:
+            structured_data, extraction_check = extract_structured_json(answer, workflow)
+            if structured_data is None:
+                structured_check = extraction_check
             else:
-                docx_check = docx_failure("DOCX rendering skipped because structured output did not pass validation.")
-            write_json(output_dir / "docx_check.json", docx_check)
+                structured_data = normalize_structured_output(workflow, structured_data)
+                structured_check = validate_structured_output(workflow, structured_data)
+        except Exception:
+            structured_check = structured_failure(workflow, "Local structure checks could not complete.")
+            error_code = "validation_failed"
+            error_message = "结果已接收，但本地检查未完成，未保存为可用记录。请联系维护人员检查。"
+            retryable = False
+        write_json(output_dir / "structured_check.json", structured_check)
+        metadata["structured_status"] = structured_check["status"]
+        if structured_check["status"] != "PASS" and error_code is None:
+            error_code = "structured_output_invalid"
+            error_message = "生成内容未通过结构检查，未保存为可用记录。可手动重试。"
 
+    if error_code:
+        metadata.update(
+            status="error", error_type="validation_error" if error_code == "validation_failed" else "generation_incomplete", error_code=error_code,
+            error_message=error_message, retryable=retryable,
+        )
+        if docx:
+            docx_check = docx_failure("DOCX rendering skipped because generation did not pass completeness and structure checks.")
+            write_json(output_dir / "docx_check.json", docx_check)
+            metadata["docx_status"] = "FAIL"
+        write_json(output_dir / "metadata.json", metadata)
+        return AgentRunResult(workflow.workflow_id, "error", output_dir)
+
+    safety_check = None
+    try:
+        clean_answer = render_structured_markdown(structured_data) if structured else strip_agent_marker(answer, workflow)
+        if not no_clean:
+            safety_check = run_safety_check(workflow, clean_answer)
+    except Exception:
+        metadata.update(
+            status="error", error_type="validation_error", error_code="validation_failed",
+            error_message="结果已接收，但本地检查未完成，未保存为可用记录。请联系维护人员检查。",
+            retryable=False,
+        )
+        write_json(output_dir / "metadata.json", metadata)
+        return AgentRunResult(workflow.workflow_id, "error", output_dir)
+    if not no_clean:
+        write_json(output_dir / "safety_check.json", safety_check)
+        (output_dir / "clean_output.md").write_text(clean_answer, encoding="utf-8")
+    if structured:
+        write_json(output_dir / "structured_output.json", structured_data)
+    docx_check = None
+    if docx:
+        try:
+            docx_check = render_docx(structured_data, output_dir / "output.docx")
+        except Exception:
+            docx_check = docx_failure("DOCX rendering failed.")
+        write_json(output_dir / "docx_check.json", docx_check)
+
+    metadata.update(status="success", output_complete=True)
     if safety_check is not None:
         metadata["safety_status"] = safety_check["status"]
         metadata["rubric_status"] = safety_check["rubric_status"]
-    if structured_check is not None:
-        metadata["structured_status"] = structured_check["status"]
     if docx_check is not None:
         metadata["docx_status"] = docx_check["status"]
     write_json(output_dir / "metadata.json", metadata)

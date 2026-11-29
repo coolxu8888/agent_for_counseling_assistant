@@ -12,6 +12,7 @@ import tempfile
 import unicodedata
 import zipfile
 from contextlib import closing
+from ctypes import c_double
 from pathlib import Path
 from threading import RLock
 from xml.etree import ElementTree
@@ -220,6 +221,115 @@ def convert_word_to_pdf(raw, suffix):
         raise DocumentError("document_conversion_failed", "Word 文档转换失败，请稍后重试或另存为 PDF。") from None
 
 
+def _is_cjk_ideograph(char):
+    code = ord(char)
+    return (0x3400 <= code <= 0x4DBF or 0x4E00 <= code <= 0x9FFF
+            or 0xF900 <= code <= 0xFAFF or 0x20000 <= code <= 0x323AF)
+
+
+def _native_text_with_reading_order(textpage, pdfium):
+    """Repair only tightly interleaved horizontal CJK glyphs, never page layout.
+
+    Some Word exports put the start/end of a line in one font object and its
+    middle in another. PDFium then emits object order and generated spaces.
+    Preserve PDFium's line/column order and explicit spaces. Ambiguous geometry
+    remains untouched and gets a manual-review warning, not an OCR obligation.
+    """
+    def normalized(value):
+        return value.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+    original = normalized(textpage.get_text_bounded(errors="replace"))
+    if not any(_is_cjk_ideograph(char) for char in original):
+        return original, False, False
+    raw = pdfium.raw
+    try:
+        # Unicode scalars retain supplementary CJK. GetTextRange is UCS-2 and
+        # its offsets need not match PDFium's internal character indices.
+        chars = [chr(raw.FPDFText_GetUnicode(textpage, index)) for index in range(textpage.count_chars())]
+        internal = "".join(chars)
+        if normalized(internal) != original:
+            # Excluded characters, ligature expansion or mappings can break the
+            # index correspondence. Do not replace the full-Unicode extraction.
+            return original, False, True
+        replacements = []
+        uncertain = False
+        previous_line = None
+        vertical_streak = 0
+        for line in re.finditer(r"[^\r\n]+", internal):
+            indices = [i for i in range(line.start(), line.end()) if not chars[i].isspace()]
+            if not indices or not any(_is_cjk_ideograph(chars[i]) for i in indices):
+                continue
+            glyphs = []
+            for index in indices:
+                x, y = c_double(), c_double()
+                if not raw.FPDFText_GetCharOrigin(textpage, index, x, y):
+                    raise ValueError("missing glyph origin")
+                box = textpage.get_charbox(index)
+                size = raw.FPDFText_GetFontSize(textpage, index)
+                angle = raw.FPDFText_GetCharAngle(textpage, index)
+                if not all(math.isfinite(value) for value in (*box, x.value, y.value, size, angle)):
+                    raise ValueError("invalid glyph geometry")
+                glyphs.append((index, x.value, y.value, box, size, angle))
+            # Rotated/vertical lines have no left-to-right assumption. Keep
+            # their original order; this helper does not flatten their layout.
+            sizes = sorted(glyph[4] for glyph in glyphs)
+            em = sizes[len(sizes) // 2]
+            if (em <= 0 or any(abs(glyph[5]) > 0.01 for glyph in glyphs)
+                    or max(glyph[2] for glyph in glyphs) - min(glyph[2] for glyph in glyphs) > max(0.5, em * 0.08)):
+                uncertain = True
+                continue
+            # A return to a higher baseline, widely separated cells, or tightly
+            # stacked single glyphs may be columns/tables/vertical writing.
+            # Only warn: preserving PDFium order is safer than flattening these.
+            ordered = sorted(glyphs, key=lambda glyph: glyph[1])
+            baseline = sum(glyph[2] for glyph in glyphs) / len(glyphs)
+            tolerance = max(0.5, em * 0.08)
+            vertical_streak = 1 if len(glyphs) == 1 else 0
+            if previous_line is not None:
+                previous_y, previous_x, previous_right, previous_count, previous_streak = previous_line
+                if (baseline > previous_y + tolerance
+                        or (abs(baseline - previous_y) <= tolerance
+                            and ordered[0][3][0] - previous_right > em * 2)):
+                    uncertain = True
+                if (len(glyphs) == previous_count == 1
+                        and abs(ordered[0][1] - previous_x) <= tolerance
+                        and em * 0.75 <= previous_y - baseline <= em * 1.5):
+                    vertical_streak = previous_streak + 1
+            previous_line = (baseline, ordered[0][1], max(glyph[3][2] for glyph in glyphs),
+                             len(glyphs), vertical_streak)
+            if vertical_streak >= 3 or any(
+                    right[3][0] - left[3][2] > em * 2 for left, right in zip(ordered, ordered[1:])):
+                uncertain = True
+            if len(indices) < 3:
+                continue
+            if not any(right[1] < left[1] - em * 0.25 for left, right in zip(glyphs, glyphs[1:])):
+                continue
+            spaces = [i for i in range(line.start(), line.end()) if chars[i].isspace()]
+            # A safe candidate starts at the visual left edge and has a font
+            # fragment inserted between already-emitted glyphs. Gaps, overlap,
+            # explicit whitespace, mixed scripts or unequal sizes are not proof
+            # of a single CJK phrase (they can be columns, tables or overlays).
+            safe = (all(_is_cjk_ideograph(chars[i]) for i in indices)
+                    and spaces and all(raw.FPDFText_IsGenerated(textpage, i) == 1 for i in spaces)
+                    and ordered[0][0] == glyphs[0][0]
+                    and sizes[0] >= em * 0.9 and sizes[-1] <= em * 1.1
+                    and all(glyph[3][2] > glyph[3][0] and glyph[3][3] > glyph[3][1] for glyph in glyphs)
+                    and all(em * 0.75 <= right[1] - left[1] <= em * 1.25
+                            and right[3][0] >= left[3][2] - em * 0.05
+                            for left, right in zip(ordered, ordered[1:])))
+            if safe:
+                replacements.append((line.start(), line.end(), "".join(chars[glyph[0]] for glyph in ordered)))
+            else:
+                uncertain = True
+        for start, end, replacement in reversed(replacements):
+            internal = internal[:start] + replacement + internal[end:]
+        return normalized(internal), bool(replacements), uncertain
+    except (ValueError, OverflowError, pdfium.PdfiumError):
+        # Geometry/mapping is an optional local repair, not a reason to discard
+        # readable text or its preview. Manual comparison remains available.
+        return original, False, True
+
+
 def _render_document_pages(raw):
     # Import, construction, inspection, rendering and destruction all stay inside
     # one lock: PDFium is not thread-safe, including across distinct documents.
@@ -259,7 +369,7 @@ def _render_document_pages(raw):
                             indexed_text_chars += textpage.count_chars()
                             if indexed_text_chars > MAX_DOCUMENT_TEXT_CHARS:
                                 raise DocumentError("document_text", "文档文字超过 50000 字符，请拆分后重试。", 413)
-                            text = textpage.get_text_bounded(errors="replace").replace("\r\n", "\n").replace("\r", "\n").strip()
+                            text, order_adjusted, order_uncertain = _native_text_with_reading_order(textpage, pdfium)
                         text_chars += len(text)
                         if text_chars > MAX_DOCUMENT_TEXT_CHARS:
                             raise DocumentError("document_text", "文档文字超过 50000 字符，请拆分后重试。", 413)
@@ -315,6 +425,8 @@ def _render_document_pages(raw):
                             pages.append({"page_number": index + 1, "text": text,
                                           "image_base64": base64.b64encode(binary).decode("ascii"),
                                           "width": image.width, "height": image.height,
+                                          "reading_order_adjusted": order_adjusted,
+                                          "reading_order_uncertain": order_uncertain,
                                           "requires_ocr": requires_ocr, "method": method})
                         finally:
                             image.close()
@@ -347,6 +459,10 @@ def prepare_document(raw, filename):
     warnings = []
     if suffix != ".pdf":
         warnings.append("Word 已在本地转换为页面预览，版式可能与原文不同，请逐页核对。")
+    if any(page["reading_order_adjusted"] for page in pages):
+        warnings.append("部分中文行已按同一行内的字形位置调整文字顺序，请对照页面预览核对后确认。")
+    if any(page["reading_order_uncertain"] for page in pages):
+        warnings.append("部分页面的文字顺序无法可靠判断，已保留提取结果；请对照页面预览人工核对并修订后确认。")
     if any(page["requires_ocr"] for page in pages):
         warnings.append("部分页面包含扫描或混合内容，需要逐页识别并人工核对；原生文字仅供对照，识别结果应替换而非重复追加。")
     return {"filename": name, "content_type": _DOCUMENT_MIMES[suffix],
