@@ -1,4 +1,4 @@
-﻿import tempfile
+import tempfile
 import unittest
 import json
 import contextlib

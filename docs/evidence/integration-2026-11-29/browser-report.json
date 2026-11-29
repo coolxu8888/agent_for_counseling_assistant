@@ -1,0 +1,143 @@
+{
+  "status": "PASS",
+  "verdict": "PASS",
+  "process_exit_code": 0,
+  "source_commit": "46571d9532e8d7147262597796bafa48de8b15df",
+  "browser": {
+    "name": "Microsoft Edge",
+    "version": "158.0.4370.45"
+  },
+  "viewports": [
+    {
+      "width": 1440,
+      "height": 1000
+    },
+    {
+      "width": 390,
+      "height": 844
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "desktop-main-flow",
+      "status": "PASS"
+    },
+    {
+      "name": "mobile-document-layout",
+      "status": "PASS"
+    },
+    {
+      "name": "synthetic-continuation-and-failure-retry",
+      "status": "PASS"
+    },
+    {
+      "name": "identity-and-console-health",
+      "status": "PASS"
+    },
+    {
+      "name": "account-and-case-races",
+      "status": "PASS"
+    }
+  ],
+  "console_errors": [],
+  "api_status_summary": [
+    {
+      "endpoint": "/api/session",
+      "status": 200,
+      "count": 3,
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/login",
+      "status": 200,
+      "count": 3,
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/cases",
+      "status": 200,
+      "count": 24,
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/workspace",
+      "status": 200,
+      "count": 5,
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/run",
+      "status": 200,
+      "count": 3,
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/documents",
+      "status": 200,
+      "count": 2,
+      "method": "GET"
+    },
+    {
+      "endpoint": "/api/documents",
+      "status": 200,
+      "count": 2,
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/runs",
+      "status": 200,
+      "count": 1,
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/continue",
+      "status": 200,
+      "count": 2,
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/run",
+      "status": 500,
+      "count": 2,
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/logout",
+      "status": 500,
+      "count": 1,
+      "method": "POST"
+    },
+    {
+      "endpoint": "/api/logout",
+      "status": 200,
+      "count": 1,
+      "method": "POST"
+    }
+  ],
+  "screenshots": [
+    "desktop-initial.png",
+    "desktop-edited.png",
+    "mobile-document.png",
+    "mobile-conversation.png",
+    "logout-failed-local-clean.png",
+    "case-switch-safe.png",
+    "account-switch-safe.png"
+  ],
+  "edited_docx": "edited-current.docx",
+  "screenshot_failures": [],
+  "synthetic_model_only": true,
+  "synthetic_components": [
+    "run_agent_once",
+    "run_continuation"
+  ],
+  "provider_error_events": [
+    "synthetic provider timeout",
+    "synthetic provider timeout"
+  ],
+  "remaining_limitations": [
+    "Model execution and continuation transport use deterministic synthetic providers.",
+    "Physical operating-system IME composition is not exercised; browser composition events are.",
+    "Real-model, Word desktop-visual, and target-host/deployment behavior remain unverified."
+  ],
+  "report_file": "report.json"
+}

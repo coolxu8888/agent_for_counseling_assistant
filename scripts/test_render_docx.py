@@ -346,7 +346,10 @@ class RenderDocxTest(unittest.TestCase):
             },
             "字符串线索仍按原文保留。",
         ]
-        data["sections"][0]["fields"][0]["known_clues_used"] = ["K1"]
+        risk = data["sections"][0]
+        risk["content"] = "风险信息仍待核实。"
+        risk["fields"][0]["notes"] = "保留原话与信息来源。"
+        risk["fields"][0]["known_clues_used"] = ["K1"]
         with tempfile.TemporaryDirectory() as tmp:
             output_path = Path(tmp) / "w1-object-clues.docx"
             render_docx(data, output_path)
@@ -358,12 +361,17 @@ class RenderDocxTest(unittest.TestCase):
             "来源类型：counselor_input",
             "extra_context：补充内容 <A & B>。",
             "字符串线索仍按原文保留。",
+            "风险信息仍待核实。",
+            "自杀意念",
+            "保留原话与信息来源。",
+            "本表不构成诊断。",
         ]:
             self.assertIn(expected, text)
         self.assertNotIn("source_type:", text)
         self.assertNotIn("content:", text)
         self.assertNotIn("内容：偏好阅读", text)
-        self.assertNotIn("状态：reported", text)
+        for marker in ("status", "reported", "状态", "必填", "敏感", "风险信号"):
+            self.assertNotIn(marker, text)
         self.assertIn("使用的已知线索：K1", text)
         self.assertLess(text.index("风险评估"), text.index("已提供线索"))
         self.assertLess(text.index("边界说明"), text.index("已提供线索"))

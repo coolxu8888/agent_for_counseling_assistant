@@ -1,8 +1,8 @@
 # 咨询师助理 Agent
 
-当前优先开发 **Web 端咨询师产品**：`web-workbench/` 与 `scripts/web_workbench.py` 组成独立的 Web/API 单服务。当前阶段为“Web 首发开发中”，不是功能齐全或已完成生产上线。`ios-app/` 的原生客户端代码与方案保留，暂停开发和上架工作。
+当前优先开发 **Web 端咨询师产品**：`web-workbench/` 与 `scripts/web_workbench.py` 组成独立的 Web/API 单服务。当前阶段为“本地可演示、发布准备中”，尚未部署到中国大陆目标环境。`ios-app/` 的原生客户端代码与方案保留，暂停开发和上架工作。
 
-开发主干为本地 `main`。方向、优先级和当前状态统一以 [Web 产品唯一权威方案](docs/web-product-authority.md) 为准；交互按 [Web 界面设计](docs/superpowers/specs/2026-07-28-web-agent-rehearsal-ui-design.md) 推进。Loop Engineering 方案暂存，不作为执行规则。聊天式工作台、可编辑文档区、智能续写和个案进展时间线尚未全部实现，不能把方案当作交付。
+2026-11-29 的已确认功能与远端首访修复在 `codex/confirmed-web-integration-20261129` 分支整合；原本地工作区和远端 `main` 保留。方向、优先级和当前状态统一以 [Web 产品唯一权威方案](docs/web-product-authority.md) 为准；交互按 [Web 界面设计](docs/superpowers/specs/2026-07-28-web-agent-rehearsal-ui-design.md) 推进。Loop Engineering 方案暂存，不作为执行规则。聊天式工作台、可编辑文档区和智能续写已有实现；个案进展时间线尚未实现，W3→W5 衔接和防御性生成框架仍在方案阶段。
 
 文件名、路径、schema 或 API 中的 `v0.1` / `0.1.0` / `MVP` 仅为历史兼容标识。版本与目录边界以 [目录契约](docs/product-editions-and-directory-contract.md) 为准；iOS 的 `1.0.0 (1)` 仅是保留的工程配置，不代表发布就绪。
 
@@ -31,12 +31,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\run-web-workbench.ps
 
 结构化生成默认输出额度为 32768 tokens，可通过进程环境或 `.env` 中的 `DEEPSEEK_MAX_OUTPUT_TOKENS` 调整（整数 1–131072，进程环境优先）。运行记录的 `max_tokens` 保存实际请求额度；额度达到上限而截断的内容仍会被拒收，不会自动付费重试。独立评测和智能续写分别保持 4096、512 tokens。W1 Word 导出包含逐条建议提问（保留原文及中英文）、字段来源、已知线索和备注，采用整页段落布局。
 
-图片笔记：登录并选择个案后，在材料输入区选择“导入笔记图片”（单张 JPG/PNG/WebP，最大 4 MiB）。对照压缩图片修订转写，再“确认并保存”；系统保存压缩图片和确认文字，并追加到原有输入，不自动开始分析。已保存内容可从关联文件重新打开。OCR 使用服务端配置的 DeepSeek，图片处理依赖 Pillow；更改代码或依赖后需重启本地服务。不支持批量图片。
+材料输入区统一使用“导入材料”按钮，按文件类型进入图片转写或文档附件流程。
 
-Word/PDF 咨询记录：使用单独的“导入 Word / PDF”入口，直接上传旧版 `.doc`、`.docx` 或 `.pdf`（每次一个文件，最大 8 MiB、12 页，确认文字最多 50000 字符）。有正文文字的页面先本地提取；扫描、图片混排或可见批注页需手动点击识别，再逐页核对。核对完成后“确认保存并加入输入区”，然后手动点击“生成结果”，进入现有结构化笔记/概念化等流程。导入不是模板上传，也不会自动生成分析或更新时间线。
+图片笔记：登录并选择个案后导入单张 JPG/PNG/WebP（最大 4 MiB）。对照压缩图片修订转写，再“确认并保存”；系统保存压缩图片和确认文字，并追加到原有输入。已保存内容可从关联文件重新打开。OCR 使用服务端配置的 DeepSeek，图片处理依赖 Pillow；更改代码或依赖后需重启本地服务。图片确认不会自动开始分析，不支持批量图片。
+
+Word/PDF 咨询记录：导入旧版 `.doc`、`.docx` 或 `.pdf`（每次一个文件，最大 8 MiB、12 页，提取或修订后的文字最多 50000 字符）。原生正文先本地提取，随后直接显示附件卡片；输入要求并点击“生成结果”即可随请求提交全文，无需再次加入输入框。扫描、图片混排或可见批注页先手动启动识别，完成后可生成；查看文字和核对后保存是可选操作。生成前自动保存原件和页文字，保存失败会保留附件供重试。导入仍与 Word 模板上传分开，选择文件不会自动生成分析或更新时间线。
 
 - Word 转换依赖服务器安装 LibreOffice；页面预览可能因字体、分页而不同，请核对正文。可设置进程环境变量 `WORKBENCH_LIBREOFFICE` 为 `soffice` 可执行文件的绝对路径；未设置时尝试 PATH 与常见安装目录。本机已验证 `D:/Program Files/LibreOffice/program/soffice.com`。PDF 解析依赖 `requirements.txt` 中的 `pypdfium2`。
-- 确认后仅持久保存一份原文件和逐页确认文字；转换 PDF 和压缩页面预览不长期存储。重新打开时按需渲染预览，文字仍以保存版本为准。材料可随个案导出、工作区备份恢复和删除，不可用作生成模板。
+- 自动挂载保存与人工核对保存均保留原文件和逐页文字，并分别记录“未人工核对”或“已核对”状态；同版自动保存可重试，修订另存新版本。转换 PDF 和压缩页面预览不长期存储。重新打开时沿用保存文字，可直接“用作附件”；材料随个案导出、工作区备份恢复和删除，不可用作生成模板。
 - 超限、加密、损坏文件或缺少转换组件会明确报错，不截断后冒充完整导入。普通可填写 PDF（AcroForm）的已填内容包含在页面预览中，需 OCR 后复核；不支持的 XFA 动态表单明确拒绝，请先导出/打印为普通 PDF。预览凭据约 30 分钟有效，失效须重新导入；失败不会主动清空当前核对文字。
 - 目标服务器也必须安装 LibreOffice、所需字体和 Python 依赖，并在受限、无外网访问的转换运行环境中验收。当前转换的超时、独立临时配置和宏禁用不等于操作系统安全沙箱；现有 `render.yaml` 不负责安装这些组件，也不是中国大陆上线完成的证据。
 
@@ -62,7 +64,7 @@ python scripts/workflow_completion.py --check
 
 ## Web 部署状态
 
-首发目标为中国大陆服务与存储，实际服务器、域名、持久存储与恢复验收尚待落实。本次主线统一没有推送或部署。
+首发目标为中国大陆服务与存储，实际服务器、域名、持久存储与恢复验收尚待落实。本次只整合并同步独立 GitHub 分支，暂不合入远端 `main`，不部署。
 
 现有 `render.yaml` 只声明 `counselor-agent-web`。现有代码合同中的参考地址为 `https://counselor-agent-web.onrender.com`，不是已完成验收的中国大陆生产地址；W1–W6 托管证据仍标记为过期、待重验。下列命令保留用于该参考环境，实际首发需替换目标地址并重新验收。
 
@@ -103,6 +105,7 @@ python scripts/hosted_smoke.py --base-url https://counselor-agent-web.onrender.c
 - `DEEPSEEK_BASE_URL`
 - `DEEPSEEK_MODEL`
 - `DEEPSEEK_TIMEOUT_SECONDS`
+- `DEEPSEEK_MAX_OUTPUT_TOKENS`（结构化输出默认 32768）
 
 首发按“管理员创建或邀请账号”配置并验收，不开放自由注册。`WORKBENCH_ALLOW_SIGNUP` 与 `WORKBENCH_SIGNUP_INVITE_CODE` 是现有配置入口，不代表完整管理员后台已完成；不得无邀请码直接开放注册。邮箱验证、二次验证和手机号/微信接入不作为当前前置功能。
 

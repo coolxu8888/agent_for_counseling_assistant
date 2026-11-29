@@ -1,0 +1,968 @@
+[
+  {
+    "viewport": {
+      "width": 900,
+      "height": 660
+    },
+    "name": "result",
+    "messages": {
+      "top": 223,
+      "bottom": 399.8125,
+      "height": 177,
+      "scrollHeight": 875
+    },
+    "composer": {
+      "top": 414.8125,
+      "bottom": 510,
+      "height": 95,
+      "scrollHeight": 221
+    },
+    "send": {
+      "top": 567,
+      "bottom": 605,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 642,
+      "height": 536,
+      "scrollHeight": 536
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 900,
+    "width": 900,
+    "height": 660
+  },
+  {
+    "viewport": {
+      "width": 900,
+      "height": 660
+    },
+    "name": "review-expanded",
+    "messages": {
+      "top": 223,
+      "bottom": 399.8125,
+      "height": 177,
+      "scrollHeight": 875
+    },
+    "composer": {
+      "top": 414.8125,
+      "bottom": 510,
+      "height": 95,
+      "scrollHeight": 616
+    },
+    "send": {
+      "top": 567,
+      "bottom": 605,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 642,
+      "height": 536,
+      "scrollHeight": 536
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 900,
+    "width": 900,
+    "height": 660
+  },
+  {
+    "viewport": {
+      "width": 900,
+      "height": 660
+    },
+    "name": "input-editing",
+    "messages": {
+      "top": 223,
+      "bottom": 399.8125,
+      "height": 177,
+      "scrollHeight": 875
+    },
+    "composer": {
+      "top": 414.8125,
+      "bottom": 510,
+      "height": 95,
+      "scrollHeight": 616
+    },
+    "send": {
+      "top": 567,
+      "bottom": 605,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 642,
+      "height": 536,
+      "scrollHeight": 536
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 900,
+    "width": 900,
+    "height": 660
+  },
+  {
+    "viewport": {
+      "width": 900,
+      "height": 660
+    },
+    "name": "running",
+    "messages": {
+      "top": 223,
+      "bottom": 399.8125,
+      "height": 177,
+      "scrollHeight": 1049
+    },
+    "composer": {
+      "top": 414.8125,
+      "bottom": 510,
+      "height": 95,
+      "scrollHeight": 616
+    },
+    "send": {
+      "top": 567,
+      "bottom": 605,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 642,
+      "height": 536,
+      "scrollHeight": 536
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 900,
+    "width": 900,
+    "height": 660
+  },
+  {
+    "viewport": {
+      "width": 900,
+      "height": 660
+    },
+    "name": "error",
+    "messages": {
+      "top": 223,
+      "bottom": 351.8125,
+      "height": 129,
+      "scrollHeight": 964
+    },
+    "composer": {
+      "top": 414.8125,
+      "bottom": 510,
+      "height": 95,
+      "scrollHeight": 616
+    },
+    "send": {
+      "top": 567,
+      "bottom": 605,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 642,
+      "height": 536,
+      "scrollHeight": 536
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 900,
+    "width": 900,
+    "height": 660
+  },
+  {
+    "viewport": {
+      "width": 900,
+      "height": 660
+    },
+    "name": "history",
+    "messages": {
+      "top": 223,
+      "bottom": 399.8125,
+      "height": 177,
+      "scrollHeight": 1216
+    },
+    "composer": {
+      "top": 414.8125,
+      "bottom": 510,
+      "height": 95,
+      "scrollHeight": 221
+    },
+    "send": {
+      "top": 566.5250244140625,
+      "bottom": 605.4749755859375,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 642,
+      "height": 536,
+      "scrollHeight": 536
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 900,
+    "width": 900,
+    "height": 660
+  },
+  {
+    "viewport": {
+      "width": 900,
+      "height": 660
+    },
+    "name": "long-case-error-notice",
+    "messages": {
+      "top": 223,
+      "bottom": 351.8125,
+      "height": 129,
+      "scrollHeight": 1216
+    },
+    "composer": {
+      "top": 414.8125,
+      "bottom": 510,
+      "height": 95,
+      "scrollHeight": 221
+    },
+    "send": {
+      "top": 566.5250244140625,
+      "bottom": 605.4749755859375,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 642,
+      "height": 536,
+      "scrollHeight": 536
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 900,
+    "width": 900,
+    "height": 660
+  },
+  {
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "name": "result",
+    "messages": {
+      "top": 223,
+      "bottom": 432.8125,
+      "height": 210,
+      "scrollHeight": 875
+    },
+    "composer": {
+      "top": 447.8125,
+      "bottom": 620,
+      "height": 172,
+      "scrollHeight": 221
+    },
+    "send": {
+      "top": 627,
+      "bottom": 665,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 702,
+      "height": 596,
+      "scrollHeight": 596
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 1280,
+    "width": 1280,
+    "height": 720
+  },
+  {
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "name": "review-expanded",
+    "messages": {
+      "top": 223,
+      "bottom": 432.8125,
+      "height": 210,
+      "scrollHeight": 875
+    },
+    "composer": {
+      "top": 447.8125,
+      "bottom": 620,
+      "height": 172,
+      "scrollHeight": 635
+    },
+    "send": {
+      "top": 627,
+      "bottom": 665,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 702,
+      "height": 596,
+      "scrollHeight": 596
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 1280,
+    "width": 1280,
+    "height": 720
+  },
+  {
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "name": "input-editing",
+    "messages": {
+      "top": 223,
+      "bottom": 432.8125,
+      "height": 210,
+      "scrollHeight": 875
+    },
+    "composer": {
+      "top": 447.8125,
+      "bottom": 620,
+      "height": 172,
+      "scrollHeight": 635
+    },
+    "send": {
+      "top": 627,
+      "bottom": 665,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 702,
+      "height": 596,
+      "scrollHeight": 596
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 1280,
+    "width": 1280,
+    "height": 720
+  },
+  {
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "name": "running",
+    "messages": {
+      "top": 223,
+      "bottom": 432.8125,
+      "height": 210,
+      "scrollHeight": 1049
+    },
+    "composer": {
+      "top": 447.8125,
+      "bottom": 620,
+      "height": 172,
+      "scrollHeight": 635
+    },
+    "send": {
+      "top": 627,
+      "bottom": 665,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 702,
+      "height": 596,
+      "scrollHeight": 596
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 1280,
+    "width": 1280,
+    "height": 720
+  },
+  {
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "name": "error",
+    "messages": {
+      "top": 223,
+      "bottom": 384.8125,
+      "height": 162,
+      "scrollHeight": 964
+    },
+    "composer": {
+      "top": 447.8125,
+      "bottom": 620,
+      "height": 172,
+      "scrollHeight": 635
+    },
+    "send": {
+      "top": 626.5250244140625,
+      "bottom": 665.4749755859375,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 702,
+      "height": 596,
+      "scrollHeight": 596
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 1280,
+    "width": 1280,
+    "height": 720
+  },
+  {
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "name": "history",
+    "messages": {
+      "top": 223,
+      "bottom": 432.8125,
+      "height": 210,
+      "scrollHeight": 1216
+    },
+    "composer": {
+      "top": 447.8125,
+      "bottom": 620,
+      "height": 172,
+      "scrollHeight": 221
+    },
+    "send": {
+      "top": 626.5250244140625,
+      "bottom": 665.4749755859375,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 702,
+      "height": 596,
+      "scrollHeight": 596
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 1280,
+    "width": 1280,
+    "height": 720
+  },
+  {
+    "viewport": {
+      "width": 1280,
+      "height": 720
+    },
+    "name": "long-case-error-notice",
+    "messages": {
+      "top": 223,
+      "bottom": 384.8125,
+      "height": 162,
+      "scrollHeight": 1216
+    },
+    "composer": {
+      "top": 447.8125,
+      "bottom": 620,
+      "height": 172,
+      "scrollHeight": 221
+    },
+    "send": {
+      "top": 626.5250244140625,
+      "bottom": 665.4749755859375,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 104,
+      "bottom": 702,
+      "height": 596,
+      "scrollHeight": 596
+    },
+    "topbar": {
+      "top": 18,
+      "bottom": 92,
+      "height": 72,
+      "scrollHeight": 72
+    },
+    "brandTitle": {
+      "top": 34.203125,
+      "bottom": 55.796875,
+      "height": 22,
+      "scrollHeight": 22
+    },
+    "pageWidth": 1280,
+    "width": 1280,
+    "height": 720
+  },
+  {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "name": "result",
+    "messages": {
+      "top": 124.390625,
+      "bottom": 463.5,
+      "height": 339,
+      "scrollHeight": 863
+    },
+    "composer": {
+      "top": 476.5,
+      "bottom": 662.390625,
+      "height": 186,
+      "scrollHeight": 221
+    },
+    "send": {
+      "top": 759.390625,
+      "bottom": 797.390625,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 10.390625,
+      "bottom": 834.390625,
+      "height": 822,
+      "scrollHeight": 822
+    },
+    "topbar": {
+      "top": -514,
+      "bottom": -351.609375,
+      "height": 160,
+      "scrollHeight": 160
+    },
+    "brandTitle": {
+      "top": -501,
+      "bottom": -480.609375,
+      "height": 20,
+      "scrollHeight": 21
+    },
+    "pageWidth": 390,
+    "width": 390,
+    "height": 844
+  },
+  {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "name": "review-expanded",
+    "messages": {
+      "top": 124.390625,
+      "bottom": 463.5,
+      "height": 339,
+      "scrollHeight": 863
+    },
+    "composer": {
+      "top": 476.5,
+      "bottom": 662.390625,
+      "height": 186,
+      "scrollHeight": 655
+    },
+    "send": {
+      "top": 759.390625,
+      "bottom": 797.390625,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 10.390625,
+      "bottom": 834.390625,
+      "height": 822,
+      "scrollHeight": 822
+    },
+    "topbar": {
+      "top": -514,
+      "bottom": -351.609375,
+      "height": 160,
+      "scrollHeight": 160
+    },
+    "brandTitle": {
+      "top": -501,
+      "bottom": -480.609375,
+      "height": 20,
+      "scrollHeight": 21
+    },
+    "pageWidth": 390,
+    "width": 390,
+    "height": 844
+  },
+  {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "name": "input-editing",
+    "messages": {
+      "top": 124.390625,
+      "bottom": 463.5,
+      "height": 339,
+      "scrollHeight": 863
+    },
+    "composer": {
+      "top": 476.5,
+      "bottom": 662.390625,
+      "height": 186,
+      "scrollHeight": 655
+    },
+    "send": {
+      "top": 759.390625,
+      "bottom": 797.390625,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 10.390625,
+      "bottom": 834.390625,
+      "height": 822,
+      "scrollHeight": 822
+    },
+    "topbar": {
+      "top": -514,
+      "bottom": -351.609375,
+      "height": 160,
+      "scrollHeight": 160
+    },
+    "brandTitle": {
+      "top": -501,
+      "bottom": -480.609375,
+      "height": 20,
+      "scrollHeight": 21
+    },
+    "pageWidth": 390,
+    "width": 390,
+    "height": 844
+  },
+  {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "name": "running",
+    "messages": {
+      "top": 124.390625,
+      "bottom": 463.5,
+      "height": 339,
+      "scrollHeight": 1037
+    },
+    "composer": {
+      "top": 476.5,
+      "bottom": 662.390625,
+      "height": 186,
+      "scrollHeight": 655
+    },
+    "send": {
+      "top": 759.390625,
+      "bottom": 797.390625,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 10.390625,
+      "bottom": 834.390625,
+      "height": 822,
+      "scrollHeight": 822
+    },
+    "topbar": {
+      "top": -514,
+      "bottom": -351.609375,
+      "height": 160,
+      "scrollHeight": 160
+    },
+    "brandTitle": {
+      "top": -501,
+      "bottom": -480.609375,
+      "height": 20,
+      "scrollHeight": 21
+    },
+    "pageWidth": 390,
+    "width": 390,
+    "height": 844
+  },
+  {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "name": "error",
+    "messages": {
+      "top": 124.390625,
+      "bottom": 397.5,
+      "height": 273,
+      "scrollHeight": 952
+    },
+    "composer": {
+      "top": 476.5,
+      "bottom": 662.390625,
+      "height": 186,
+      "scrollHeight": 655
+    },
+    "send": {
+      "top": 758.9156494140625,
+      "bottom": 797.8656005859375,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 10.390625,
+      "bottom": 834.390625,
+      "height": 822,
+      "scrollHeight": 822
+    },
+    "topbar": {
+      "top": -514,
+      "bottom": -351.609375,
+      "height": 160,
+      "scrollHeight": 160
+    },
+    "brandTitle": {
+      "top": -501,
+      "bottom": -480.609375,
+      "height": 20,
+      "scrollHeight": 21
+    },
+    "pageWidth": 390,
+    "width": 390,
+    "height": 844
+  },
+  {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "name": "history",
+    "messages": {
+      "top": 124.390625,
+      "bottom": 463.5,
+      "height": 339,
+      "scrollHeight": 1229
+    },
+    "composer": {
+      "top": 476.5,
+      "bottom": 662.390625,
+      "height": 186,
+      "scrollHeight": 221
+    },
+    "send": {
+      "top": 758.9156494140625,
+      "bottom": 797.8656005859375,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 10.390625,
+      "bottom": 834.390625,
+      "height": 822,
+      "scrollHeight": 822
+    },
+    "topbar": {
+      "top": -507,
+      "bottom": -351.609375,
+      "height": 153,
+      "scrollHeight": 153
+    },
+    "brandTitle": {
+      "top": -494,
+      "bottom": -473.609375,
+      "height": 20,
+      "scrollHeight": 21
+    },
+    "pageWidth": 390,
+    "width": 390,
+    "height": 844
+  },
+  {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "name": "long-case-error-notice",
+    "messages": {
+      "top": 124.390625,
+      "bottom": 397.5,
+      "height": 273,
+      "scrollHeight": 1229
+    },
+    "composer": {
+      "top": 476.5,
+      "bottom": 662.390625,
+      "height": 186,
+      "scrollHeight": 221
+    },
+    "send": {
+      "top": 758.9156494140625,
+      "bottom": 797.8656005859375,
+      "height": 36,
+      "scrollHeight": 36
+    },
+    "conversation": {
+      "top": 10.390625,
+      "bottom": 834.390625,
+      "height": 822,
+      "scrollHeight": 822
+    },
+    "topbar": {
+      "top": -507,
+      "bottom": -351.609375,
+      "height": 153,
+      "scrollHeight": 153
+    },
+    "brandTitle": {
+      "top": -494,
+      "bottom": -473.609375,
+      "height": 20,
+      "scrollHeight": 21
+    },
+    "pageWidth": 390,
+    "width": 390,
+    "height": 844
+  }
+]

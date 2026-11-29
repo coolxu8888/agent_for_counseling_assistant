@@ -1204,7 +1204,7 @@ def build_prompt_package(workflow, user_input, rag_chunks, structured=False):
             parts.extend(
                 [
                     "# 初访前准备模式",
-                    "本次只使用 intake_form 结构：sections 内为 fields，提问写在 suggested_questions；不要改成已经完成会谈的记录。",
+                    "初访准备使用 intake_form 结构：sections 内为 fields，逐条把提问写在 suggested_questions。供咨询师阅读的正文保留具体安全线索和优先追问，省略必填、敏感、风险相关字段的布尔标记。",
                     "For W1 intake_form, include a top-level known_clues list. Each field may include known_clues_used showing which counselor-provided clues were used to prefill that field.",
                     "When known_clues is non-empty, at least one field should trace those clues in known_clues_used and reflect them in value instead of leaving every value blank.",
                     "保留信息来源和原意：逐项区分来访者自述、伴侣陈述、助理转述及咨询师推测。不得将第三方提出的安排、需求或意愿改写为来访者的需求或同意。来访者尚未确认不等于第三方提供的安全线索可以忽略；据其安排安全追问，不以当事人承认为前提。",
@@ -2129,7 +2129,12 @@ def run_agent_once(
         metadata["finish_reason"] = _response_finish_reason(response_json)
         if isinstance(response_json, dict) and "usage" in response_json:
             metadata["usage"] = sanitize_usage(raw_usage)
-        answer = extract_answer_text(response_json)
+        try:
+            answer = extract_answer_text(response_json)
+        except ValueError:
+            if metadata["finish_reason"] != "length":
+                raise
+            answer = ""
     except Exception as exc:
         code, message, retryable = _request_failure(exc)
         metadata.update(
@@ -2175,8 +2180,16 @@ def run_agent_once(
             if structured_data is None:
                 structured_check = extraction_check
             else:
-                structured_data = normalize_structured_output(workflow, structured_data)
-                structured_check = validate_structured_output(workflow, structured_data)
+                if w1_mode == "intake_prep" and (
+                    not isinstance(structured_data, dict)
+                    or structured_data.get("document_type") != "intake_form"
+                ):
+                    structured_check = structured_failure(
+                        workflow, "Expected a W1 intake_form JSON object.", path="document_type"
+                    )
+                else:
+                    structured_data = normalize_structured_output(workflow, structured_data)
+                    structured_check = validate_structured_output(workflow, structured_data)
         except Exception:
             structured_check = structured_failure(workflow, "Local structure checks could not complete.")
             error_code = "validation_failed"

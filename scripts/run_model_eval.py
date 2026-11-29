@@ -119,6 +119,14 @@ def post_json(url, headers, payload, timeout):
     return json.loads(response_body)
 
 
+def extract_finish_reason(response_json):
+    try:
+        reason = response_json["choices"][0].get("finish_reason")
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return None
+    return reason if isinstance(reason, str) else None
+
+
 def extract_answer_text(response_json):
     try:
         answer = response_json["choices"][0]["message"]["content"]

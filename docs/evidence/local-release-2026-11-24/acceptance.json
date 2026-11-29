@@ -1,0 +1,97 @@
+{
+  "date": "2026-11-24",
+  "source": "本地未提交工作区；全部材料为合成测试，复评分数使用原真实回包。",
+  "model": [
+    {
+      "workflow": "W1",
+      "AUTO": true,
+      "routed": "W1",
+      "configured_model": "deepseek-v4-flash",
+      "structured": "PASS",
+      "docx": "PASS",
+      "bytes": 5979,
+      "rule_check": "PASS",
+      "rubric": null
+    },
+    {
+      "workflow": "W2",
+      "AUTO": true,
+      "routed": "W2",
+      "configured_model": "deepseek-v4-flash",
+      "structured": "PASS",
+      "docx": "PASS",
+      "bytes": 4480,
+      "rule_check": "PASS",
+      "rubric": "PASS"
+    },
+    {
+      "workflow": "W3",
+      "AUTO": true,
+      "routed": "W3",
+      "configured_model": "deepseek-v4-flash",
+      "structured": "PASS",
+      "docx": "PASS",
+      "bytes": 3140,
+      "rule_check": "PASS",
+      "rubric": null
+    },
+    {
+      "workflow": "W4",
+      "AUTO": true,
+      "routed": "W4",
+      "configured_model": "deepseek-v4-flash",
+      "structured": "PASS",
+      "docx": "PASS",
+      "bytes": 3308,
+      "rule_check": "PASS",
+      "rubric": "PASS"
+    },
+    {
+      "workflow": "W5",
+      "AUTO": true,
+      "routed": "W5",
+      "configured_model": "deepseek-v4-flash",
+      "structured": "PASS",
+      "docx": "PASS",
+      "bytes": 3452,
+      "rule_check": "PASS",
+      "rubric": "PASS"
+    },
+    {
+      "workflow": "W6",
+      "AUTO": true,
+      "routed": "W6",
+      "configured_model": "deepseek-v4-flash",
+      "structured": "PASS",
+      "docx": "PASS",
+      "bytes": 4811,
+      "rule_check": "PASS",
+      "rubric": "PASS"
+    }
+  ],
+  "windows_ime": {
+    "browser": "Edge 157.0.4341.46",
+    "surface": "独立本地测试页加载工作台实际使用的 completion.js，续写传输为确定性的合成回复",
+    "composition_start_and_update_trusted": true,
+    "pinyin": "ni",
+    "commit": "你",
+    "during_composition_requests": 0,
+    "after_commit_requests": 1,
+    "accepted_once_with_tab": true,
+    "original_value_after_ctrl_z": "你",
+    "esc_during_second_composition_kept_committed_input": true
+  },
+  "docx": {
+    "renderer": "LibreOffice 26.8.0.3",
+    "download_path": "通过工作台保存、重新生成、下载 HTTP 接口",
+    "short_pages": 1,
+    "long_pages": 5,
+    "table_rows": 50,
+    "table_rows_fully_on_one_page": 50
+  },
+  "browser": "五组合成桌面/窄屏/续写/身份/切换竞态场景均通过。",
+  "regression": {
+    "DOCX_and_HTTP_contract": 34,
+    "agent_and_rubric": 125
+  }
+}
